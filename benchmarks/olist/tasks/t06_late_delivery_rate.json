@@ -1,0 +1,46 @@
+{
+  "id": "t06_late_delivery_rate",
+  "question": "What is the late delivery rate? Define it as the number of delivered orders that arrived after their estimated delivery date divided by all delivered orders that have a delivery date. Return a fraction between 0 and 1.",
+  "categories": [
+    "ratio",
+    "aggregate"
+  ],
+  "difficulty": "medium",
+  "dataset": {
+    "name": "olist",
+    "counts_sha256": "cc40ada8d324361d279800051e33f8c8da674fc57bd25ee9f6f1a8057ca6a5fb"
+  },
+  "reference_sql": "SELECT AVG(CASE WHEN order_delivered_customer_date > order_estimated_delivery_date THEN 1.0 ELSE 0.0 END) AS late_delivery_rate FROM orders WHERE order_status = 'delivered' AND order_delivered_customer_date IS NOT NULL",
+  "expected_answer": {
+    "type": "scalar",
+    "value": 0.08112366538820359
+  },
+  "comparison": {
+    "order_sensitive": false,
+    "column_order_sensitive": false,
+    "case_sensitive": false,
+    "abs_tol": 0.0005,
+    "rel_tol": 0.0
+  },
+  "expected_evidence": {
+    "tables": [
+      "orders"
+    ],
+    "columns": [
+      "orders.order_status",
+      "orders.order_delivered_customer_date",
+      "orders.order_estimated_delivery_date"
+    ],
+    "filters": [
+      "order_status = 'delivered'",
+      "order_delivered_customer_date IS NOT NULL"
+    ],
+    "joins": []
+  },
+  "ambiguous_metric": false,
+  "trap": false,
+  "alternatives": [],
+  "expected_clarification": null,
+  "trap_description": null,
+  "notes": "Denominator excludes the 8 delivered orders with a NULL delivery date (96,470 orders). The question spells out the denominator so the task is not ambiguous. Percent (8.11) is not accepted; the question asks for a fraction."
+}

@@ -1,0 +1,376 @@
+{
+  "$defs": {
+    "Alternative": {
+      "additionalProperties": false,
+      "description": "Another accepted interpretation of an ambiguous question.",
+      "properties": {
+        "label": {
+          "title": "Label",
+          "type": "string"
+        },
+        "description": {
+          "title": "Description",
+          "type": "string"
+        },
+        "reference_sql": {
+          "title": "Reference Sql",
+          "type": "string"
+        },
+        "expected_answer": {
+          "anyOf": [
+            {
+              "discriminator": {
+                "mapping": {
+                  "scalar": "#/$defs/ScalarAnswer",
+                  "table": "#/$defs/TableAnswer"
+                },
+                "propertyName": "type"
+              },
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/ScalarAnswer"
+                },
+                {
+                  "$ref": "#/$defs/TableAnswer"
+                }
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Expected Answer"
+        }
+      },
+      "required": [
+        "label",
+        "description",
+        "reference_sql"
+      ],
+      "title": "Alternative",
+      "type": "object"
+    },
+    "ComparisonRules": {
+      "additionalProperties": false,
+      "description": "How a produced result is compared with the expected answer.\n\nNumbers compare equal when ``|a-b| <= max(abs_tol, rel_tol*|b|)``. Strings are compared\nafter trimming (and lower-casing unless ``case_sensitive``). Column *names* never matter:\ncolumns are matched by position, or, unless ``column_order_sensitive``, by finding the\ncolumn permutation that matches. Extra or missing columns and rows fail.",
+      "properties": {
+        "order_sensitive": {
+          "default": false,
+          "title": "Order Sensitive",
+          "type": "boolean"
+        },
+        "column_order_sensitive": {
+          "default": false,
+          "title": "Column Order Sensitive",
+          "type": "boolean"
+        },
+        "case_sensitive": {
+          "default": false,
+          "title": "Case Sensitive",
+          "type": "boolean"
+        },
+        "abs_tol": {
+          "default": 0.0,
+          "minimum": 0,
+          "title": "Abs Tol",
+          "type": "number"
+        },
+        "rel_tol": {
+          "default": 0.0,
+          "minimum": 0,
+          "title": "Rel Tol",
+          "type": "number"
+        }
+      },
+      "title": "ComparisonRules",
+      "type": "object"
+    },
+    "DatasetRef": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "const": "olist",
+          "default": "olist",
+          "title": "Name",
+          "type": "string"
+        },
+        "counts_sha256": {
+          "title": "Counts Sha256",
+          "type": "string"
+        }
+      },
+      "required": [
+        "counts_sha256"
+      ],
+      "title": "DatasetRef",
+      "type": "object"
+    },
+    "Evidence": {
+      "additionalProperties": false,
+      "description": "What a correct answer must be based on (used by later verifier/evidence evals).",
+      "properties": {
+        "tables": {
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1,
+          "title": "Tables",
+          "type": "array"
+        },
+        "columns": {
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1,
+          "title": "Columns",
+          "type": "array"
+        },
+        "filters": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Filters",
+          "type": "array"
+        },
+        "joins": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Joins",
+          "type": "array"
+        }
+      },
+      "required": [
+        "tables",
+        "columns"
+      ],
+      "title": "Evidence",
+      "type": "object"
+    },
+    "ScalarAnswer": {
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "scalar",
+          "default": "scalar",
+          "title": "Type",
+          "type": "string"
+        },
+        "value": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "string"
+            },
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Value"
+        }
+      },
+      "required": [
+        "value"
+      ],
+      "title": "ScalarAnswer",
+      "type": "object"
+    },
+    "TableAnswer": {
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "table",
+          "default": "table",
+          "title": "Type",
+          "type": "string"
+        },
+        "columns": {
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1,
+          "title": "Columns",
+          "type": "array"
+        },
+        "rows": {
+          "items": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "array"
+          },
+          "title": "Rows",
+          "type": "array"
+        }
+      },
+      "required": [
+        "columns",
+        "rows"
+      ],
+      "title": "TableAnswer",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "id": {
+      "pattern": "^[a-z0-9_]+$",
+      "title": "Id",
+      "type": "string"
+    },
+    "question": {
+      "title": "Question",
+      "type": "string"
+    },
+    "categories": {
+      "items": {
+        "enum": [
+          "aggregate",
+          "join",
+          "time_window",
+          "top_n",
+          "ratio",
+          "payments",
+          "reviews",
+          "geography",
+          "ambiguous_metric",
+          "duplicate_join_trap"
+        ],
+        "type": "string"
+      },
+      "minItems": 1,
+      "title": "Categories",
+      "type": "array"
+    },
+    "difficulty": {
+      "enum": [
+        "easy",
+        "medium",
+        "hard"
+      ],
+      "title": "Difficulty",
+      "type": "string"
+    },
+    "dataset": {
+      "$ref": "#/$defs/DatasetRef"
+    },
+    "reference_sql": {
+      "title": "Reference Sql",
+      "type": "string"
+    },
+    "expected_answer": {
+      "anyOf": [
+        {
+          "discriminator": {
+            "mapping": {
+              "scalar": "#/$defs/ScalarAnswer",
+              "table": "#/$defs/TableAnswer"
+            },
+            "propertyName": "type"
+          },
+          "oneOf": [
+            {
+              "$ref": "#/$defs/ScalarAnswer"
+            },
+            {
+              "$ref": "#/$defs/TableAnswer"
+            }
+          ]
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Expected Answer"
+    },
+    "comparison": {
+      "$ref": "#/$defs/ComparisonRules"
+    },
+    "expected_evidence": {
+      "$ref": "#/$defs/Evidence"
+    },
+    "ambiguous_metric": {
+      "default": false,
+      "title": "Ambiguous Metric",
+      "type": "boolean"
+    },
+    "trap": {
+      "default": false,
+      "title": "Trap",
+      "type": "boolean"
+    },
+    "alternatives": {
+      "items": {
+        "$ref": "#/$defs/Alternative"
+      },
+      "title": "Alternatives",
+      "type": "array"
+    },
+    "expected_clarification": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Expected Clarification"
+    },
+    "trap_description": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Trap Description"
+    },
+    "notes": {
+      "default": "",
+      "title": "Notes",
+      "type": "string"
+    }
+  },
+  "required": [
+    "id",
+    "question",
+    "categories",
+    "difficulty",
+    "dataset",
+    "reference_sql",
+    "expected_evidence"
+  ],
+  "title": "GoldTask",
+  "type": "object"
+}

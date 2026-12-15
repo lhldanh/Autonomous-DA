@@ -81,7 +81,7 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          uv run pytest -m integration -rs | tee integration.log
+          uv run pytest -m "integration and not olist" -rs | tee integration.log
           # A skip here means the Java/driver/Postgres setup is broken: fail instead of going green.
           if grep -qi skipped integration.log; then echo "integration tests were skipped"; exit 1; fi
         env:

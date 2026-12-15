@@ -1,0 +1,96 @@
+{
+  "id": "t04_monthly_orders_2017",
+  "question": "How many orders were placed in each month of 2017? Return the month number and the order count, ordered by month.",
+  "categories": [
+    "time_window",
+    "aggregate"
+  ],
+  "difficulty": "medium",
+  "dataset": {
+    "name": "olist",
+    "counts_sha256": "cc40ada8d324361d279800051e33f8c8da674fc57bd25ee9f6f1a8057ca6a5fb"
+  },
+  "reference_sql": "SELECT EXTRACT(MONTH FROM order_purchase_timestamp) AS month, COUNT(*) AS orders FROM orders WHERE EXTRACT(YEAR FROM order_purchase_timestamp) = 2017 GROUP BY EXTRACT(MONTH FROM order_purchase_timestamp) ORDER BY month",
+  "expected_answer": {
+    "type": "table",
+    "columns": [
+      "month",
+      "orders"
+    ],
+    "rows": [
+      [
+        1.0,
+        800
+      ],
+      [
+        2.0,
+        1780
+      ],
+      [
+        3.0,
+        2682
+      ],
+      [
+        4.0,
+        2404
+      ],
+      [
+        5.0,
+        3700
+      ],
+      [
+        6.0,
+        3245
+      ],
+      [
+        7.0,
+        4026
+      ],
+      [
+        8.0,
+        4331
+      ],
+      [
+        9.0,
+        4285
+      ],
+      [
+        10.0,
+        4631
+      ],
+      [
+        11.0,
+        7544
+      ],
+      [
+        12.0,
+        5673
+      ]
+    ]
+  },
+  "comparison": {
+    "order_sensitive": true,
+    "column_order_sensitive": false,
+    "case_sensitive": false,
+    "abs_tol": 0.0,
+    "rel_tol": 0.0
+  },
+  "expected_evidence": {
+    "tables": [
+      "orders"
+    ],
+    "columns": [
+      "orders.order_purchase_timestamp"
+    ],
+    "filters": [
+      "year(order_purchase_timestamp) = 2017"
+    ],
+    "joins": []
+  },
+  "ambiguous_metric": false,
+  "trap": false,
+  "alternatives": [],
+  "expected_clarification": null,
+  "trap_description": null,
+  "notes": "Counts all orders by purchase timestamp regardless of status. Months are 1-12; all twelve months have orders."
+}

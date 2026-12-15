@@ -1,0 +1,42 @@
+{
+  "id": "t01_delivered_order_count",
+  "question": "How many orders have been delivered?",
+  "categories": [
+    "aggregate"
+  ],
+  "difficulty": "easy",
+  "dataset": {
+    "name": "olist",
+    "counts_sha256": "cc40ada8d324361d279800051e33f8c8da674fc57bd25ee9f6f1a8057ca6a5fb"
+  },
+  "reference_sql": "SELECT COUNT(*) AS delivered_orders FROM orders WHERE order_status = 'delivered'",
+  "expected_answer": {
+    "type": "scalar",
+    "value": 96478
+  },
+  "comparison": {
+    "order_sensitive": false,
+    "column_order_sensitive": false,
+    "case_sensitive": false,
+    "abs_tol": 0.0,
+    "rel_tol": 0.0
+  },
+  "expected_evidence": {
+    "tables": [
+      "orders"
+    ],
+    "columns": [
+      "orders.order_status"
+    ],
+    "filters": [
+      "order_status = 'delivered'"
+    ],
+    "joins": []
+  },
+  "ambiguous_metric": false,
+  "trap": false,
+  "alternatives": [],
+  "expected_clarification": null,
+  "trap_description": null,
+  "notes": "Status 'delivered' is the only completed state; 8 delivered orders have no delivery timestamp but still count here."
+}

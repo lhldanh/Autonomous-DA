@@ -1,4 +1,4 @@
-.PHONY: install lint format typecheck test check up down api migrate
+.PHONY: eval install lint format typecheck test check up down api migrate
 
 install:
 	uv sync --all-groups
@@ -31,3 +31,7 @@ api:
 
 migrate:
 	uv run alembic upgrade head
+
+# Naive baseline over the gold set; needs Postgres with Olist loaded, Java 17 and .env (LLM_*)
+eval:
+	uv run python -m dataworker.eval --solver naive --runs 3

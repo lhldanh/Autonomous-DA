@@ -224,3 +224,8 @@ __marimo__/
 
 # Datasets (never commit data)
 data/
+
+# Eval run dumps and ad-hoc results; only the committed baseline summary is tracked
+benchmarks/results/*
+!benchmarks/results/baseline_v0.md
+!benchmarks/results/baseline_v0.json

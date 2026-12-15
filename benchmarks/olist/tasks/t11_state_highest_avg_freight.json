@@ -1,0 +1,57 @@
+{
+  "id": "t11_state_highest_avg_freight",
+  "question": "Which customer state has the highest average freight value per order item? Return the state and that average.",
+  "categories": [
+    "geography",
+    "join",
+    "top_n"
+  ],
+  "difficulty": "medium",
+  "dataset": {
+    "name": "olist",
+    "counts_sha256": "cc40ada8d324361d279800051e33f8c8da674fc57bd25ee9f6f1a8057ca6a5fb"
+  },
+  "reference_sql": "SELECT c.customer_state, AVG(oi.freight_value) AS avg_freight FROM order_items oi JOIN orders o ON o.order_id = oi.order_id JOIN customers c ON c.customer_id = o.customer_id GROUP BY c.customer_state ORDER BY avg_freight DESC LIMIT 1",
+  "expected_answer": {
+    "type": "table",
+    "columns": [
+      "customer_state",
+      "avg_freight"
+    ],
+    "rows": [
+      [
+        "RR",
+        42.98442307692308
+      ]
+    ]
+  },
+  "comparison": {
+    "order_sensitive": false,
+    "column_order_sensitive": false,
+    "case_sensitive": false,
+    "abs_tol": 0.01,
+    "rel_tol": 0.0
+  },
+  "expected_evidence": {
+    "tables": [
+      "order_items",
+      "orders",
+      "customers"
+    ],
+    "columns": [
+      "order_items.freight_value",
+      "customers.customer_state"
+    ],
+    "filters": [],
+    "joins": [
+      "order_items.order_id = orders.order_id",
+      "orders.customer_id = customers.customer_id"
+    ]
+  },
+  "ambiguous_metric": false,
+  "trap": false,
+  "alternatives": [],
+  "expected_clarification": null,
+  "trap_description": null,
+  "notes": "State is the customer's (destination) state. Average is per order item row. RR leads PB by about 0.26, so there is no tie."
+}
