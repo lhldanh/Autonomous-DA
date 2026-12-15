@@ -35,6 +35,15 @@ Category = Literal[
     "geography",
     "ambiguous_metric",
     "duplicate_join_trap",
+    # added with gold suite v1 (ADA-233)
+    "multi_hop_join",
+    "window_function",
+    "cohort",
+    "conditional_aggregate",
+    "percentile",
+    "date_arithmetic",
+    "set_logic",
+    "data_quality_trap",
 ]
 
 

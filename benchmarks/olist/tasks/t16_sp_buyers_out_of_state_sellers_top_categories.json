@@ -1,0 +1,94 @@
+{
+  "id": "t16_sp_buyers_out_of_state_sellers_top_categories",
+  "question": "Considering delivered orders placed by customers in the state of SP, which 5 product categories (English names) brought in the most item revenue (price, excluding freight) from sellers located outside SP? Show the category, the revenue and the number of distinct orders.",
+  "categories": [
+    "multi_hop_join",
+    "join",
+    "top_n",
+    "aggregate"
+  ],
+  "difficulty": "hard",
+  "dataset": {
+    "name": "olist",
+    "counts_sha256": "cc40ada8d324361d279800051e33f8c8da674fc57bd25ee9f6f1a8057ca6a5fb"
+  },
+  "reference_sql": "SELECT t.product_category_name_english AS category, SUM(oi.price) AS revenue, COUNT(DISTINCT o.order_id) AS orders FROM customers c JOIN orders o ON o.customer_id = c.customer_id JOIN order_items oi ON oi.order_id = o.order_id JOIN sellers s ON s.seller_id = oi.seller_id JOIN products p ON p.product_id = oi.product_id JOIN product_category_translation t ON t.product_category_name = p.product_category_name WHERE o.order_status = 'delivered' AND c.customer_state = 'SP' AND s.seller_state <> 'SP' GROUP BY t.product_category_name_english ORDER BY revenue DESC, category LIMIT 5",
+  "expected_answer": {
+    "type": "table",
+    "columns": [
+      "category",
+      "revenue",
+      "orders"
+    ],
+    "rows": [
+      [
+        "computers_accessories",
+        196711.44,
+        1321
+      ],
+      [
+        "health_beauty",
+        166637.77,
+        1005
+      ],
+      [
+        "sports_leisure",
+        125203.82,
+        1010
+      ],
+      [
+        "housewares",
+        86379.89,
+        663
+      ],
+      [
+        "furniture_decor",
+        77013.04,
+        634
+      ]
+    ]
+  },
+  "comparison": {
+    "order_sensitive": true,
+    "column_order_sensitive": false,
+    "case_sensitive": false,
+    "abs_tol": 0.01,
+    "rel_tol": 0.0
+  },
+  "expected_evidence": {
+    "tables": [
+      "customers",
+      "orders",
+      "order_items",
+      "sellers",
+      "products",
+      "product_category_translation"
+    ],
+    "columns": [
+      "customers.customer_state",
+      "sellers.seller_state",
+      "order_items.price",
+      "products.product_category_name",
+      "product_category_translation.product_category_name_english",
+      "orders.order_status"
+    ],
+    "filters": [
+      "order_status = 'delivered'",
+      "customer_state = 'SP'",
+      "seller_state <> 'SP'"
+    ],
+    "joins": [
+      "orders.customer_id = customers.customer_id",
+      "order_items.order_id = orders.order_id",
+      "order_items.seller_id = sellers.seller_id",
+      "order_items.product_id = products.product_id",
+      "products.product_category_name = product_category_translation.product_category_name"
+    ]
+  },
+  "ambiguous_metric": false,
+  "trap": false,
+  "alternatives": [],
+  "expected_clarification": null,
+  "trap_description": null,
+  "notes": "Six-table chain customers -> orders -> order_items -> sellers/products -> translation. Items of products without an English translation are dropped by the inner join (see t17)."
+}

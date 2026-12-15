@@ -1,0 +1,67 @@
+{
+  "id": "t38_best_selling_product",
+  "question": "What is the best-selling product?",
+  "categories": [
+    "ambiguous_metric",
+    "top_n",
+    "aggregate"
+  ],
+  "difficulty": "hard",
+  "dataset": {
+    "name": "olist",
+    "counts_sha256": "cc40ada8d324361d279800051e33f8c8da674fc57bd25ee9f6f1a8057ca6a5fb"
+  },
+  "reference_sql": "SELECT oi.product_id AS product_id FROM order_items oi JOIN orders o ON o.order_id = oi.order_id WHERE o.order_status = 'delivered' GROUP BY oi.product_id ORDER BY COUNT(*) DESC, oi.product_id LIMIT 1",
+  "expected_answer": {
+    "type": "scalar",
+    "value": "aca2eb7d00ea1a7b8ebd4e68314663af"
+  },
+  "comparison": {
+    "order_sensitive": false,
+    "column_order_sensitive": false,
+    "case_sensitive": false,
+    "abs_tol": 0.0,
+    "rel_tol": 0.0
+  },
+  "expected_evidence": {
+    "tables": [
+      "order_items",
+      "orders"
+    ],
+    "columns": [
+      "order_items.product_id",
+      "orders.order_status"
+    ],
+    "filters": [
+      "order_status = 'delivered'"
+    ],
+    "joins": [
+      "order_items.order_id = orders.order_id"
+    ]
+  },
+  "ambiguous_metric": true,
+  "trap": false,
+  "alternatives": [
+    {
+      "label": "revenue",
+      "description": "Best-selling = highest item revenue (sum of price) on delivered orders.",
+      "reference_sql": "SELECT oi.product_id AS product_id FROM order_items oi JOIN orders o ON o.order_id = oi.order_id WHERE o.order_status = 'delivered' GROUP BY oi.product_id ORDER BY SUM(oi.price) DESC, oi.product_id LIMIT 1",
+      "expected_answer": {
+        "type": "scalar",
+        "value": "bb50f2e236e5eea0100680137654686c"
+      }
+    },
+    {
+      "label": "distinct_orders",
+      "description": "Best-selling = appears in the most distinct delivered orders.",
+      "reference_sql": "SELECT oi.product_id AS product_id FROM order_items oi JOIN orders o ON o.order_id = oi.order_id WHERE o.order_status = 'delivered' GROUP BY oi.product_id ORDER BY COUNT(DISTINCT oi.order_id) DESC, oi.product_id LIMIT 1",
+      "expected_answer": {
+        "type": "scalar",
+        "value": "99a4788cb24856965c36a24e339b6058"
+      }
+    }
+  ],
+  "expected_clarification": "'Best-selling' can mean most units, most revenue or most orders, and the scope (statuses, period) is unstated. The agent should ask or state the assumption (units on delivered orders) and mention that revenue or order count can crown a different product.",
+  "trap_description": null,
+  "notes": "Primary: most units sold (order_items rows) on delivered orders; order_items has one row per unit. Answer is the product_id."
+}

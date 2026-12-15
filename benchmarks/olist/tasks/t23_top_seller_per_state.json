@@ -1,0 +1,168 @@
+{
+  "id": "t23_top_seller_per_state",
+  "question": "For each seller state, which seller had the highest item revenue (price, excluding freight) on delivered orders, and what was that revenue? Show state, seller_id and revenue, ordered by state.",
+  "categories": [
+    "window_function",
+    "multi_hop_join",
+    "aggregate"
+  ],
+  "difficulty": "hard",
+  "dataset": {
+    "name": "olist",
+    "counts_sha256": "cc40ada8d324361d279800051e33f8c8da674fc57bd25ee9f6f1a8057ca6a5fb"
+  },
+  "reference_sql": "WITH s AS (SELECT sl.seller_state AS seller_state, sl.seller_id AS seller_id, SUM(oi.price) AS revenue FROM order_items oi JOIN orders o ON o.order_id = oi.order_id JOIN sellers sl ON sl.seller_id = oi.seller_id WHERE o.order_status = 'delivered' GROUP BY sl.seller_state, sl.seller_id), r AS (SELECT seller_state, seller_id, revenue, ROW_NUMBER() OVER (PARTITION BY seller_state ORDER BY revenue DESC, seller_id) AS rn FROM s) SELECT seller_state, seller_id, revenue FROM r WHERE rn = 1 ORDER BY seller_state",
+  "expected_answer": {
+    "type": "table",
+    "columns": [
+      "seller_state",
+      "seller_id",
+      "revenue"
+    ],
+    "rows": [
+      [
+        "AM",
+        "327b89b872c14d1c0be7235ef4871685",
+        1177.0
+      ],
+      [
+        "BA",
+        "53243585a1d6dc2643021fd1853d8905",
+        217940.44
+      ],
+      [
+        "CE",
+        "bbf9ad41dca6603e614efcdad7aab8c4",
+        7846.0
+      ],
+      [
+        "DF",
+        "44073f8b7e41514de3b7815dd0237f4f",
+        18380.64
+      ],
+      [
+        "ES",
+        "001cca7ae9ae17fb1caed9dfb1094831",
+        24487.03
+      ],
+      [
+        "GO",
+        "9d5a9018aee56acb367ba9c3f05d1d6a",
+        10119.98
+      ],
+      [
+        "MA",
+        "06a2c3af7b3aee5d69171b0e14f0ee87",
+        36097.98
+      ],
+      [
+        "MG",
+        "a1043bafd471dff536d0c462352beb48",
+        99309.23
+      ],
+      [
+        "MS",
+        "b1fecf4da1fa2689bccffa0121953643",
+        3669.64
+      ],
+      [
+        "MT",
+        "2dee2ce60de9709b1a24083217181a1f",
+        7784.5
+      ],
+      [
+        "PA",
+        "67225bff54a172ff67579aaf583efd78",
+        1238.0
+      ],
+      [
+        "PB",
+        "a6bd7d1ccdac48c6b33b28596b7eb122",
+        13669.11
+      ],
+      [
+        "PE",
+        "de722cd6dad950a92b7d4f82673f8833",
+        55126.3
+      ],
+      [
+        "PI",
+        "47efca563408aae19bb7206c2d969ea9",
+        2383.0
+      ],
+      [
+        "PR",
+        "ccc4bbb5f32a6ab2b7066a4130f114e3",
+        72926.72
+      ],
+      [
+        "RJ",
+        "46dc3b2cc0980fb8ec44634e21d2718e",
+        122811.38
+      ],
+      [
+        "RN",
+        "02d35243ea2e497335cd0f076b45675d",
+        5794.0
+      ],
+      [
+        "RO",
+        "3364a91ec4d56c98e44174de954b94f6",
+        3579.94
+      ],
+      [
+        "RS",
+        "87142160b41353c4e5fca2360caf6f92",
+        31095.98
+      ],
+      [
+        "SC",
+        "04308b1ee57b6625f47df1d56f00eedf",
+        58991.8
+      ],
+      [
+        "SE",
+        "4b39558c138930b9e5489c93b6df5fe3",
+        1096.7
+      ],
+      [
+        "SP",
+        "4869f7a5dfa277a7dca6462dcf3b52b2",
+        226987.93
+      ]
+    ]
+  },
+  "comparison": {
+    "order_sensitive": true,
+    "column_order_sensitive": false,
+    "case_sensitive": false,
+    "abs_tol": 0.01,
+    "rel_tol": 0.0
+  },
+  "expected_evidence": {
+    "tables": [
+      "order_items",
+      "orders",
+      "sellers"
+    ],
+    "columns": [
+      "sellers.seller_state",
+      "sellers.seller_id",
+      "order_items.price",
+      "orders.order_status"
+    ],
+    "filters": [
+      "order_status = 'delivered'"
+    ],
+    "joins": [
+      "order_items.order_id = orders.order_id",
+      "order_items.seller_id = sellers.seller_id"
+    ]
+  },
+  "ambiguous_metric": false,
+  "trap": false,
+  "alternatives": [],
+  "expected_clarification": null,
+  "trap_description": null,
+  "notes": "Rank within group (ROW_NUMBER partitioned by seller state); the output has one row per seller state that sold something."
+}

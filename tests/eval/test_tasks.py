@@ -34,7 +34,7 @@ OLIST_TABLES = {
 
 
 def test_task_count_and_unique_ids() -> None:
-    assert 12 <= len(TASKS) <= 15
+    assert 30 <= len(TASKS) <= 50
     ids = [t.id for t in TASKS]
     assert len(ids) == len(set(ids))
     assert [p.stem for p in sorted(TASKS_DIR.glob("*.json"))] == sorted(ids)
@@ -57,7 +57,45 @@ def test_covers_required_categories_and_flags() -> None:
     # flags and categories agree
     for t in TASKS:
         assert t.ambiguous_metric == ("ambiguous_metric" in t.categories)
-        assert t.trap == ("duplicate_join_trap" in t.categories)
+        trap_cats = {"duplicate_join_trap", "data_quality_trap"}
+        assert t.trap == bool(trap_cats & set(t.categories))
+
+
+def test_suite_is_diverse_enough() -> None:
+    """Gold suite v1 (ADA-233): hard, varied, with several ambiguous tasks and traps."""
+    cats = {c for t in TASKS for c in t.categories}
+    assert {
+        "multi_hop_join",
+        "window_function",
+        "cohort",
+        "conditional_aggregate",
+        "percentile",
+        "date_arithmetic",
+        "set_logic",
+        "data_quality_trap",
+    } <= cats
+    assert sum(t.ambiguous_metric for t in TASKS) >= 4
+    assert sum(t.trap for t in TASKS) >= 8
+    assert sum(t.difficulty == "hard" for t in TASKS) >= 15
+    assert sum(isinstance(t.expected_answer, TableAnswer) for t in TASKS) >= 15
+
+
+@pytest.mark.parametrize("task", [t for t in TASKS if t.ambiguous_metric], ids=lambda t: t.id)
+def test_ambiguous_interpretations_are_distinguishable(task: GoldTask) -> None:
+    """Each interpretation is matched by its own answer only (the label is informative)."""
+    for label, answer in task.accepted_answers:
+        if isinstance(answer, TableAnswer):
+            cols, rows = answer.columns, answer.rows
+        else:
+            cols, rows = ["v"], [[answer.value]]
+        assert compare_to_task(task, cols, [list(r) for r in rows]).matched == label
+
+
+def test_every_task_is_complete() -> None:
+    for t in TASKS:
+        assert t.reference_sql.strip() and t.categories and t.difficulty
+        assert t.expected_answer is not None
+        assert t.question.strip()
 
 
 def test_json_schema_file_is_current() -> None:
@@ -108,7 +146,12 @@ def test_answers_present_and_self_consistent(task: GoldTask) -> None:
 def test_ordered_tasks_are_top_n_or_series() -> None:
     for t in TASKS:
         sql = t.reference_sql.upper()
-        if "ORDER BY" in sql and "LIMIT" in sql and t.id != "t11_state_highest_avg_freight":
+        if (
+            "ORDER BY" in sql
+            and "LIMIT" in sql
+            and t.id != "t11_state_highest_avg_freight"
+            and isinstance(t.expected_answer, TableAnswer)
+        ):
             assert t.comparison.order_sensitive, t.id
 
 

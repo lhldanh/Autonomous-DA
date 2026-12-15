@@ -1,0 +1,57 @@
+{
+  "id": "t41_credit_card_installment_profile",
+  "question": "Among credit card payments, what percentage were paid in 6 or more installments, and what is the average payment value (2 decimals) of payments in 6 or more installments versus single-installment payments?",
+  "categories": [
+    "payments",
+    "conditional_aggregate",
+    "ratio"
+  ],
+  "difficulty": "medium",
+  "dataset": {
+    "name": "olist",
+    "counts_sha256": "cc40ada8d324361d279800051e33f8c8da674fc57bd25ee9f6f1a8057ca6a5fb"
+  },
+  "reference_sql": "SELECT ROUND(100.0 * SUM(CASE WHEN payment_installments >= 6 THEN 1 ELSE 0 END) / COUNT(*), 2) AS pct_6plus_installments, ROUND(AVG(CASE WHEN payment_installments >= 6 THEN payment_value END), 2) AS avg_value_6plus, ROUND(AVG(CASE WHEN payment_installments = 1 THEN payment_value END), 2) AS avg_value_single FROM order_payments WHERE payment_type = 'credit_card'",
+  "expected_answer": {
+    "type": "table",
+    "columns": [
+      "pct_6plus_installments",
+      "avg_value_6plus",
+      "avg_value_single"
+    ],
+    "rows": [
+      [
+        21.0,
+        304.21,
+        95.87
+      ]
+    ]
+  },
+  "comparison": {
+    "order_sensitive": false,
+    "column_order_sensitive": false,
+    "case_sensitive": false,
+    "abs_tol": 0.01,
+    "rel_tol": 0.0
+  },
+  "expected_evidence": {
+    "tables": [
+      "order_payments"
+    ],
+    "columns": [
+      "order_payments.payment_type",
+      "order_payments.payment_installments",
+      "order_payments.payment_value"
+    ],
+    "filters": [
+      "payment_type = 'credit_card'"
+    ],
+    "joins": []
+  },
+  "ambiguous_metric": false,
+  "trap": false,
+  "alternatives": [],
+  "expected_clarification": null,
+  "trap_description": null,
+  "notes": "Unit is the payment row (an order can have several)."
+}

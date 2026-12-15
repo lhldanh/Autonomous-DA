@@ -96,6 +96,48 @@ def test_traps_really_trap(pg: psycopg.Connection) -> None:
     ).correct
 
 
+NAIVE_TRAPS = {
+    # task id -> the tempting wrong query (must NOT be accepted by the comparator)
+    "t19_orders_without_items_by_status": (
+        "SELECT o.order_status, COUNT(*) FROM orders o "
+        "JOIN order_items oi ON oi.order_id = o.order_id "
+        "WHERE oi.order_id IS NULL GROUP BY o.order_status"
+    ),
+    "t20_repeat_buyers": (
+        "SELECT COUNT(*) FROM (SELECT customer_id FROM orders GROUP BY customer_id "
+        "HAVING COUNT(*) > 1) t"
+    ),
+    "t32_customers_in_both_2017_and_2018": (
+        "SELECT COUNT(*) FROM (SELECT customer_id FROM orders WHERE order_status = 'delivered' "
+        "AND EXTRACT(YEAR FROM order_purchase_timestamp) IN (2017, 2018) GROUP BY customer_id "
+        "HAVING COUNT(DISTINCT EXTRACT(YEAR FROM order_purchase_timestamp)) = 2) t"
+    ),
+    "t33_sellers_without_five_star_reviews": (
+        "SELECT COUNT(DISTINCT oi.seller_id) FROM order_items oi "
+        "JOIN order_reviews r ON r.order_id = oi.order_id WHERE r.review_score <> 5"
+    ),
+    "t35_customers_with_geolocation_match": (
+        "SELECT COUNT(*), 0 FROM customers c JOIN geolocation g "
+        "ON g.geolocation_zip_code_prefix = c.customer_zip_code_prefix"
+    ),
+    "t36_orders_with_multiple_payment_types": (
+        "SELECT COUNT(*) FROM (SELECT order_id FROM order_payments GROUP BY order_id "
+        "HAVING COUNT(*) > 1) t"
+    ),
+    "t40_active_customers_2018": (
+        "SELECT COUNT(DISTINCT o.customer_id) FROM orders o WHERE o.order_status = 'delivered' "
+        "AND EXTRACT(YEAR FROM o.order_purchase_timestamp) = 2018"
+    ),
+    "t42_distinct_review_ids": "SELECT COUNT(*), COUNT(review_id) FROM order_reviews",
+}
+
+
+@pytest.mark.parametrize("task_id", sorted(NAIVE_TRAPS))
+def test_gold_suite_v1_traps_really_trap(pg: psycopg.Connection, task_id: str) -> None:
+    cols, rows = run_reference(pg, NAIVE_TRAPS[task_id])
+    assert not compare_to_task(BY_ID[task_id], cols, rows).correct
+
+
 def test_revenue_interpretations_really_differ(pg: psycopg.Connection) -> None:
     t = BY_ID["t12_total_revenue_2017"]
     answers: list[Any] = [a.value for _, a in t.accepted_answers if a.type == "scalar"]

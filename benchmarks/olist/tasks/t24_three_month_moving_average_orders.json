@@ -1,0 +1,152 @@
+{
+  "id": "t24_three_month_moving_average_orders",
+  "question": "For delivered orders purchased from January 2017 through August 2018, give the number of orders per month (YYYYMM) and the 3-month moving average of that count (current month and the two before it; use the months available for the first two), rounded to 1 decimal. Order by month.",
+  "categories": [
+    "window_function",
+    "time_window",
+    "aggregate"
+  ],
+  "difficulty": "hard",
+  "dataset": {
+    "name": "olist",
+    "counts_sha256": "cc40ada8d324361d279800051e33f8c8da674fc57bd25ee9f6f1a8057ca6a5fb"
+  },
+  "reference_sql": "WITH m AS (SELECT EXTRACT(YEAR FROM o.order_purchase_timestamp) * 100 + EXTRACT(MONTH FROM o.order_purchase_timestamp) AS ym, COUNT(*) AS orders FROM orders o WHERE o.order_status = 'delivered' AND o.order_purchase_timestamp >= CAST('2017-01-01' AS TIMESTAMP) AND o.order_purchase_timestamp < CAST('2018-09-01' AS TIMESTAMP) GROUP BY EXTRACT(YEAR FROM o.order_purchase_timestamp) * 100 + EXTRACT(MONTH FROM o.order_purchase_timestamp)) SELECT ym, orders, ROUND(AVG(orders) OVER (ORDER BY ym ROWS BETWEEN 2 PRECEDING AND CURRENT ROW), 1) AS moving_avg_3m FROM m ORDER BY ym",
+  "expected_answer": {
+    "type": "table",
+    "columns": [
+      "ym",
+      "orders",
+      "moving_avg_3m"
+    ],
+    "rows": [
+      [
+        201701.0,
+        750,
+        750.0
+      ],
+      [
+        201702.0,
+        1653,
+        1201.5
+      ],
+      [
+        201703.0,
+        2546,
+        1649.7
+      ],
+      [
+        201704.0,
+        2303,
+        2167.3
+      ],
+      [
+        201705.0,
+        3546,
+        2798.3
+      ],
+      [
+        201706.0,
+        3135,
+        2994.7
+      ],
+      [
+        201707.0,
+        3872,
+        3517.7
+      ],
+      [
+        201708.0,
+        4193,
+        3733.3
+      ],
+      [
+        201709.0,
+        4150,
+        4071.7
+      ],
+      [
+        201710.0,
+        4478,
+        4273.7
+      ],
+      [
+        201711.0,
+        7289,
+        5305.7
+      ],
+      [
+        201712.0,
+        5513,
+        5760.0
+      ],
+      [
+        201801.0,
+        7069,
+        6623.7
+      ],
+      [
+        201802.0,
+        6555,
+        6379.0
+      ],
+      [
+        201803.0,
+        7003,
+        6875.7
+      ],
+      [
+        201804.0,
+        6798,
+        6785.3
+      ],
+      [
+        201805.0,
+        6749,
+        6850.0
+      ],
+      [
+        201806.0,
+        6099,
+        6548.7
+      ],
+      [
+        201807.0,
+        6159,
+        6335.7
+      ],
+      [
+        201808.0,
+        6351,
+        6203.0
+      ]
+    ]
+  },
+  "comparison": {
+    "order_sensitive": true,
+    "column_order_sensitive": false,
+    "case_sensitive": false,
+    "abs_tol": 0.1,
+    "rel_tol": 0.0
+  },
+  "expected_evidence": {
+    "tables": [
+      "orders"
+    ],
+    "columns": [
+      "orders.order_purchase_timestamp",
+      "orders.order_status"
+    ],
+    "filters": [
+      "order_status = 'delivered'",
+      "purchase month between 2017-01 and 2018-08"
+    ],
+    "joins": []
+  },
+  "ambiguous_metric": false,
+  "trap": false,
+  "alternatives": [],
+  "expected_clarification": null,
+  "trap_description": null,
+  "notes": "Moving average with ROWS BETWEEN 2 PRECEDING AND CURRENT ROW."
+}

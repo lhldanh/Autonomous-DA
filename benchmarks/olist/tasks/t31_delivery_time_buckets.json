@@ -1,0 +1,68 @@
+{
+  "id": "t31_delivery_time_buckets",
+  "question": "Bucket delivered orders (with a delivery date) by full days between purchase and delivery to the customer and count the orders in each bucket. Use the labels '0-7', '8-14', '15-30' and '31+', in that order.",
+  "categories": [
+    "date_arithmetic",
+    "conditional_aggregate",
+    "aggregate"
+  ],
+  "difficulty": "medium",
+  "dataset": {
+    "name": "olist",
+    "counts_sha256": "cc40ada8d324361d279800051e33f8c8da674fc57bd25ee9f6f1a8057ca6a5fb"
+  },
+  "reference_sql": "SELECT CASE WHEN t.days <= 7 THEN '0-7' WHEN t.days <= 14 THEN '8-14' WHEN t.days <= 30 THEN '15-30' ELSE '31+' END AS bucket, COUNT(*) AS orders FROM (SELECT EXTRACT(DAY FROM (o.order_delivered_customer_date - o.order_purchase_timestamp)) AS days FROM orders o WHERE o.order_status = 'delivered' AND o.order_delivered_customer_date IS NOT NULL) t GROUP BY CASE WHEN t.days <= 7 THEN '0-7' WHEN t.days <= 14 THEN '8-14' WHEN t.days <= 30 THEN '15-30' ELSE '31+' END ORDER BY MIN(t.days)",
+  "expected_answer": {
+    "type": "table",
+    "columns": [
+      "bucket",
+      "orders"
+    ],
+    "rows": [
+      [
+        "0-7",
+        33696
+      ],
+      [
+        "8-14",
+        36397
+      ],
+      [
+        "15-30",
+        22260
+      ],
+      [
+        "31+",
+        4117
+      ]
+    ]
+  },
+  "comparison": {
+    "order_sensitive": true,
+    "column_order_sensitive": false,
+    "case_sensitive": false,
+    "abs_tol": 0.0,
+    "rel_tol": 0.0
+  },
+  "expected_evidence": {
+    "tables": [
+      "orders"
+    ],
+    "columns": [
+      "orders.order_delivered_customer_date",
+      "orders.order_purchase_timestamp",
+      "orders.order_status"
+    ],
+    "filters": [
+      "order_status = 'delivered'",
+      "order_delivered_customer_date IS NOT NULL"
+    ],
+    "joins": []
+  },
+  "ambiguous_metric": false,
+  "trap": false,
+  "alternatives": [],
+  "expected_clarification": null,
+  "trap_description": null,
+  "notes": "Bucket labels are part of the question because string cells are compared."
+}

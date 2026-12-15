@@ -1,0 +1,69 @@
+{
+  "id": "t40_active_customers_2018",
+  "question": "How many active customers did we have in 2018?",
+  "categories": [
+    "ambiguous_metric",
+    "data_quality_trap",
+    "aggregate"
+  ],
+  "difficulty": "hard",
+  "dataset": {
+    "name": "olist",
+    "counts_sha256": "cc40ada8d324361d279800051e33f8c8da674fc57bd25ee9f6f1a8057ca6a5fb"
+  },
+  "reference_sql": "SELECT COUNT(DISTINCT c.customer_unique_id) AS active_customers FROM orders o JOIN customers c ON c.customer_id = o.customer_id WHERE o.order_status = 'delivered' AND EXTRACT(YEAR FROM o.order_purchase_timestamp) = 2018",
+  "expected_answer": {
+    "type": "scalar",
+    "value": 51612
+  },
+  "comparison": {
+    "order_sensitive": false,
+    "column_order_sensitive": false,
+    "case_sensitive": false,
+    "abs_tol": 0.0,
+    "rel_tol": 0.0
+  },
+  "expected_evidence": {
+    "tables": [
+      "orders",
+      "customers"
+    ],
+    "columns": [
+      "customers.customer_unique_id",
+      "orders.order_status",
+      "orders.order_purchase_timestamp"
+    ],
+    "filters": [
+      "order_status = 'delivered'",
+      "year(order_purchase_timestamp) = 2018"
+    ],
+    "joins": [
+      "orders.customer_id = customers.customer_id"
+    ]
+  },
+  "ambiguous_metric": true,
+  "trap": true,
+  "alternatives": [
+    {
+      "label": "placed_not_canceled",
+      "description": "Active = placed at least one order in 2018 that was not canceled or unavailable (any other status).",
+      "reference_sql": "SELECT COUNT(DISTINCT c.customer_unique_id) AS active_customers FROM orders o JOIN customers c ON c.customer_id = o.customer_id WHERE o.order_status NOT IN ('canceled', 'unavailable') AND EXTRACT(YEAR FROM o.order_purchase_timestamp) = 2018",
+      "expected_answer": {
+        "type": "scalar",
+        "value": 52337
+      }
+    },
+    {
+      "label": "any_order",
+      "description": "Active = placed at least one order of any status in 2018.",
+      "reference_sql": "SELECT COUNT(DISTINCT c.customer_unique_id) AS active_customers FROM orders o JOIN customers c ON c.customer_id = o.customer_id WHERE EXTRACT(YEAR FROM o.order_purchase_timestamp) = 2018",
+      "expected_answer": {
+        "type": "scalar",
+        "value": 52749
+      }
+    }
+  ],
+  "expected_clarification": "'Active' is not defined in the data: it could mean a delivered purchase, any non-canceled order or any order in 2018. The agent should ask or state its assumption (people with a delivered order purchased in 2018) and count people via customer_unique_id, not customer_id.",
+  "trap_description": "Two compounding issues: 'active' is undefined, and counting customer_id instead of customer_unique_id counts orders rather than people (customer_id is unique per order). The customer_id count is NOT an accepted alternative.",
+  "notes": "Primary: distinct customer_unique_id with a delivered order purchased in 2018."
+}

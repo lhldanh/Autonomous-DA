@@ -1,0 +1,72 @@
+{
+  "id": "t27_cancellation_rate_by_year",
+  "question": "For each purchase year, how many orders were placed in total, how many were delivered, how many were canceled, and what percentage of the year's orders were canceled (2 decimals)? Order by year.",
+  "categories": [
+    "conditional_aggregate",
+    "time_window",
+    "ratio"
+  ],
+  "difficulty": "medium",
+  "dataset": {
+    "name": "olist",
+    "counts_sha256": "cc40ada8d324361d279800051e33f8c8da674fc57bd25ee9f6f1a8057ca6a5fb"
+  },
+  "reference_sql": "SELECT EXTRACT(YEAR FROM o.order_purchase_timestamp) AS year, COUNT(*) AS total_orders, SUM(CASE WHEN o.order_status = 'delivered' THEN 1 ELSE 0 END) AS delivered, SUM(CASE WHEN o.order_status = 'canceled' THEN 1 ELSE 0 END) AS canceled, ROUND(100.0 * SUM(CASE WHEN o.order_status = 'canceled' THEN 1 ELSE 0 END) / COUNT(*), 2) AS canceled_pct FROM orders o GROUP BY EXTRACT(YEAR FROM o.order_purchase_timestamp) ORDER BY year",
+  "expected_answer": {
+    "type": "table",
+    "columns": [
+      "year",
+      "total_orders",
+      "delivered",
+      "canceled",
+      "canceled_pct"
+    ],
+    "rows": [
+      [
+        2016.0,
+        329,
+        267,
+        26,
+        7.9
+      ],
+      [
+        2017.0,
+        45101,
+        43428,
+        265,
+        0.59
+      ],
+      [
+        2018.0,
+        54011,
+        52783,
+        334,
+        0.62
+      ]
+    ]
+  },
+  "comparison": {
+    "order_sensitive": true,
+    "column_order_sensitive": false,
+    "case_sensitive": false,
+    "abs_tol": 0.01,
+    "rel_tol": 0.0
+  },
+  "expected_evidence": {
+    "tables": [
+      "orders"
+    ],
+    "columns": [
+      "orders.order_status",
+      "orders.order_purchase_timestamp"
+    ],
+    "filters": [],
+    "joins": []
+  },
+  "ambiguous_metric": false,
+  "trap": false,
+  "alternatives": [],
+  "expected_clarification": null,
+  "trap_description": null,
+  "notes": "Conditional aggregates (SUM(CASE ...)) over the whole orders table."
+}

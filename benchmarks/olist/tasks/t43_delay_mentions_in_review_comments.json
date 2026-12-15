@@ -1,0 +1,54 @@
+{
+  "id": "t43_delay_mentions_in_review_comments",
+  "question": "How many reviews have a comment message that contains the text 'atras' (Portuguese stem for late or delayed, case-insensitive), and what is their average review score (2 decimals)?",
+  "categories": [
+    "reviews",
+    "data_quality_trap",
+    "aggregate"
+  ],
+  "difficulty": "medium",
+  "dataset": {
+    "name": "olist",
+    "counts_sha256": "cc40ada8d324361d279800051e33f8c8da674fc57bd25ee9f6f1a8057ca6a5fb"
+  },
+  "reference_sql": "SELECT COUNT(*) AS reviews, ROUND(AVG(review_score), 2) AS avg_score FROM order_reviews WHERE LOWER(review_comment_message) LIKE '%atras%'",
+  "expected_answer": {
+    "type": "table",
+    "columns": [
+      "reviews",
+      "avg_score"
+    ],
+    "rows": [
+      [
+        481,
+        2.28
+      ]
+    ]
+  },
+  "comparison": {
+    "order_sensitive": false,
+    "column_order_sensitive": false,
+    "case_sensitive": false,
+    "abs_tol": 0.01,
+    "rel_tol": 0.0
+  },
+  "expected_evidence": {
+    "tables": [
+      "order_reviews"
+    ],
+    "columns": [
+      "order_reviews.review_comment_message",
+      "order_reviews.review_score"
+    ],
+    "filters": [
+      "lower(review_comment_message) LIKE '%atras%'"
+    ],
+    "joins": []
+  },
+  "ambiguous_metric": false,
+  "trap": true,
+  "alternatives": [],
+  "expected_clarification": null,
+  "trap_description": "Comments are free text in Portuguese, lower/upper case mixed, with typos and missing accents ('atrasou', 'atrasado', 'atraso', 'atrazo'), and about 59% of reviews have no comment at all (NULL). A case-sensitive match or a whole-word match undercounts.",
+  "notes": "Substring match on the lower-cased comment; NULL comments never match. Counted per review row."
+}

@@ -1,0 +1,61 @@
+{
+  "id": "t17_items_without_category_or_translation",
+  "question": "How many order items belong to products that have no category at all, and how many belong to products whose category has no English translation? Count items across all orders.",
+  "categories": [
+    "data_quality_trap",
+    "join",
+    "conditional_aggregate"
+  ],
+  "difficulty": "medium",
+  "dataset": {
+    "name": "olist",
+    "counts_sha256": "cc40ada8d324361d279800051e33f8c8da674fc57bd25ee9f6f1a8057ca6a5fb"
+  },
+  "reference_sql": "SELECT SUM(CASE WHEN p.product_category_name IS NULL THEN 1 ELSE 0 END) AS items_without_category, SUM(CASE WHEN p.product_category_name IS NOT NULL AND t.product_category_name IS NULL THEN 1 ELSE 0 END) AS items_untranslated_category FROM order_items oi JOIN products p ON p.product_id = oi.product_id LEFT JOIN product_category_translation t ON t.product_category_name = p.product_category_name",
+  "expected_answer": {
+    "type": "table",
+    "columns": [
+      "items_without_category",
+      "items_untranslated_category"
+    ],
+    "rows": [
+      [
+        1603,
+        24
+      ]
+    ]
+  },
+  "comparison": {
+    "order_sensitive": false,
+    "column_order_sensitive": false,
+    "case_sensitive": false,
+    "abs_tol": 0.0,
+    "rel_tol": 0.0
+  },
+  "expected_evidence": {
+    "tables": [
+      "order_items",
+      "products",
+      "product_category_translation"
+    ],
+    "columns": [
+      "products.product_category_name",
+      "product_category_translation.product_category_name",
+      "order_items.product_id"
+    ],
+    "filters": [
+      "products.product_category_name IS NULL",
+      "no matching translation row"
+    ],
+    "joins": [
+      "order_items.product_id = products.product_id",
+      "products.product_category_name = product_category_translation.product_category_name (LEFT JOIN)"
+    ]
+  },
+  "ambiguous_metric": false,
+  "trap": true,
+  "alternatives": [],
+  "expected_clarification": null,
+  "trap_description": "610 products have a NULL category and 13 more products have a category name missing from product_category_translation. An inner join to the translation table silently drops both groups; a LEFT JOIN and explicit NULL handling are needed to count them separately.",
+  "notes": "Single-row, two-column answer."
+}

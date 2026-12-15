@@ -1,0 +1,52 @@
+{
+  "id": "t42_distinct_review_ids",
+  "question": "How many distinct review IDs are there in the reviews data, and how many of them are attached to more than one order?",
+  "categories": [
+    "reviews",
+    "data_quality_trap",
+    "aggregate"
+  ],
+  "difficulty": "medium",
+  "dataset": {
+    "name": "olist",
+    "counts_sha256": "cc40ada8d324361d279800051e33f8c8da674fc57bd25ee9f6f1a8057ca6a5fb"
+  },
+  "reference_sql": "SELECT COUNT(*) AS distinct_review_ids, SUM(CASE WHEN t.n_orders > 1 THEN 1 ELSE 0 END) AS shared_across_orders FROM (SELECT review_id, COUNT(DISTINCT order_id) AS n_orders FROM order_reviews GROUP BY review_id) t",
+  "expected_answer": {
+    "type": "table",
+    "columns": [
+      "distinct_review_ids",
+      "shared_across_orders"
+    ],
+    "rows": [
+      [
+        98410,
+        789
+      ]
+    ]
+  },
+  "comparison": {
+    "order_sensitive": false,
+    "column_order_sensitive": false,
+    "case_sensitive": false,
+    "abs_tol": 0.0,
+    "rel_tol": 0.0
+  },
+  "expected_evidence": {
+    "tables": [
+      "order_reviews"
+    ],
+    "columns": [
+      "order_reviews.review_id",
+      "order_reviews.order_id"
+    ],
+    "filters": [],
+    "joins": []
+  },
+  "ambiguous_metric": false,
+  "trap": true,
+  "alternatives": [],
+  "expected_clarification": null,
+  "trap_description": "review_id is not a key: the table has 99,224 rows but fewer distinct review_ids because the same review_id is repeated (814 duplicate rows in the source), sometimes across different orders. COUNT(*) or COUNT(review_id) overcounts reviews.",
+  "notes": "Two-column single-row answer."
+}

@@ -1,0 +1,62 @@
+{
+  "id": "t26_second_order_within_90_days",
+  "question": "Among customers (people) whose first delivered order was placed in 2017, how many are there, how many placed a second delivered order within 90 days of the first, and what percentage is that (2 decimals)?",
+  "categories": [
+    "cohort",
+    "date_arithmetic",
+    "window_function"
+  ],
+  "difficulty": "hard",
+  "dataset": {
+    "name": "olist",
+    "counts_sha256": "cc40ada8d324361d279800051e33f8c8da674fc57bd25ee9f6f1a8057ca6a5fb"
+  },
+  "reference_sql": "WITH o AS (SELECT c.customer_unique_id AS uid, o.order_purchase_timestamp AS ts, ROW_NUMBER() OVER (PARTITION BY c.customer_unique_id ORDER BY o.order_purchase_timestamp, o.order_id) AS rn FROM orders o JOIN customers c ON c.customer_id = o.customer_id WHERE o.order_status = 'delivered'), p AS (SELECT uid, MAX(CASE WHEN rn = 1 THEN ts END) AS first_ts, MAX(CASE WHEN rn = 2 THEN ts END) AS second_ts FROM o WHERE rn <= 2 GROUP BY uid) SELECT COUNT(*) AS first_time_customers, SUM(CASE WHEN second_ts <= first_ts + INTERVAL '90' DAY THEN 1 ELSE 0 END) AS repeat_within_90_days, ROUND(100.0 * SUM(CASE WHEN second_ts <= first_ts + INTERVAL '90' DAY THEN 1 ELSE 0 END) / COUNT(*), 2) AS repeat_pct FROM p WHERE EXTRACT(YEAR FROM first_ts) = 2017",
+  "expected_answer": {
+    "type": "table",
+    "columns": [
+      "first_time_customers",
+      "repeat_within_90_days",
+      "repeat_pct"
+    ],
+    "rows": [
+      [
+        42131,
+        1024,
+        2.43
+      ]
+    ]
+  },
+  "comparison": {
+    "order_sensitive": false,
+    "column_order_sensitive": false,
+    "case_sensitive": false,
+    "abs_tol": 0.01,
+    "rel_tol": 0.0
+  },
+  "expected_evidence": {
+    "tables": [
+      "orders",
+      "customers"
+    ],
+    "columns": [
+      "customers.customer_unique_id",
+      "orders.order_purchase_timestamp",
+      "orders.order_status"
+    ],
+    "filters": [
+      "order_status = 'delivered'",
+      "first order year = 2017",
+      "second order within 90 days of the first"
+    ],
+    "joins": [
+      "orders.customer_id = customers.customer_id"
+    ]
+  },
+  "ambiguous_metric": false,
+  "trap": false,
+  "alternatives": [],
+  "expected_clarification": null,
+  "trap_description": null,
+  "notes": "Second order is the next delivered order by purchase timestamp; the window is measured from the first purchase timestamp (90 x 24h)."
+}

@@ -1,0 +1,86 @@
+{
+  "id": "t30_states_with_most_sla_breaches",
+  "question": "Among customer states with at least 1,000 delivered orders (with a delivery date), which 5 had the highest percentage of orders delivered more than 5 days after the estimated delivery date? Show state, number of delivered orders and that percentage (2 decimals), highest first.",
+  "categories": [
+    "date_arithmetic",
+    "ratio",
+    "geography",
+    "top_n",
+    "conditional_aggregate"
+  ],
+  "difficulty": "hard",
+  "dataset": {
+    "name": "olist",
+    "counts_sha256": "cc40ada8d324361d279800051e33f8c8da674fc57bd25ee9f6f1a8057ca6a5fb"
+  },
+  "reference_sql": "SELECT c.customer_state AS state, COUNT(*) AS delivered_orders, ROUND(100.0 * SUM(CASE WHEN o.order_delivered_customer_date > o.order_estimated_delivery_date + INTERVAL '5' DAY THEN 1 ELSE 0 END) / COUNT(*), 2) AS breach_pct FROM orders o JOIN customers c ON c.customer_id = o.customer_id WHERE o.order_status = 'delivered' AND o.order_delivered_customer_date IS NOT NULL GROUP BY c.customer_state HAVING COUNT(*) >= 1000 ORDER BY breach_pct DESC, state LIMIT 5",
+  "expected_answer": {
+    "type": "table",
+    "columns": [
+      "state",
+      "delivered_orders",
+      "breach_pct"
+    ],
+    "rows": [
+      [
+        "CE",
+        1279,
+        11.1
+      ],
+      [
+        "RJ",
+        12350,
+        9.09
+      ],
+      [
+        "BA",
+        3256,
+        8.54
+      ],
+      [
+        "PE",
+        1593,
+        7.16
+      ],
+      [
+        "ES",
+        1995,
+        7.12
+      ]
+    ]
+  },
+  "comparison": {
+    "order_sensitive": true,
+    "column_order_sensitive": false,
+    "case_sensitive": false,
+    "abs_tol": 0.01,
+    "rel_tol": 0.0
+  },
+  "expected_evidence": {
+    "tables": [
+      "orders",
+      "customers"
+    ],
+    "columns": [
+      "customers.customer_state",
+      "orders.order_delivered_customer_date",
+      "orders.order_estimated_delivery_date",
+      "orders.order_status"
+    ],
+    "filters": [
+      "order_status = 'delivered'",
+      "order_delivered_customer_date IS NOT NULL",
+      "delivered > estimated + 5 days",
+      "orders per state >= 1000"
+    ],
+    "joins": [
+      "orders.customer_id = customers.customer_id"
+    ]
+  },
+  "ambiguous_metric": false,
+  "trap": false,
+  "alternatives": [],
+  "expected_clarification": null,
+  "trap_description": null,
+  "notes": "The SLA threshold is strictly more than 5 x 24h after the estimated timestamp."
+}

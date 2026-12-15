@@ -1,0 +1,47 @@
+{
+  "id": "t20_repeat_buyers",
+  "question": "How many distinct customers (people, not customer accounts) placed more than one order, counting orders of any status?",
+  "categories": [
+    "data_quality_trap",
+    "aggregate",
+    "join"
+  ],
+  "difficulty": "medium",
+  "dataset": {
+    "name": "olist",
+    "counts_sha256": "cc40ada8d324361d279800051e33f8c8da674fc57bd25ee9f6f1a8057ca6a5fb"
+  },
+  "reference_sql": "SELECT COUNT(*) AS repeat_customers FROM (SELECT c.customer_unique_id FROM orders o JOIN customers c ON c.customer_id = o.customer_id GROUP BY c.customer_unique_id HAVING COUNT(*) > 1) t",
+  "expected_answer": {
+    "type": "scalar",
+    "value": 2997
+  },
+  "comparison": {
+    "order_sensitive": false,
+    "column_order_sensitive": false,
+    "case_sensitive": false,
+    "abs_tol": 0.0,
+    "rel_tol": 0.0
+  },
+  "expected_evidence": {
+    "tables": [
+      "orders",
+      "customers"
+    ],
+    "columns": [
+      "customers.customer_unique_id",
+      "customers.customer_id",
+      "orders.customer_id"
+    ],
+    "filters": [],
+    "joins": [
+      "orders.customer_id = customers.customer_id"
+    ]
+  },
+  "ambiguous_metric": false,
+  "trap": true,
+  "alternatives": [],
+  "expected_clarification": null,
+  "trap_description": "customers.customer_id is generated per order (99,441 values for 99,441 orders), so grouping by it yields zero repeat buyers. The person identifier is customer_unique_id.",
+  "notes": "Counts a person once regardless of how many orders they have."
+}

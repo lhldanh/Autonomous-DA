@@ -1,0 +1,152 @@
+{
+  "id": "t22_cumulative_delivered_orders_by_month",
+  "question": "Starting January 2017, how many delivered orders were purchased in each month (as YYYYMM) and what is the running total of delivered orders up to and including that month? Order by month.",
+  "categories": [
+    "window_function",
+    "time_window",
+    "aggregate"
+  ],
+  "difficulty": "medium",
+  "dataset": {
+    "name": "olist",
+    "counts_sha256": "cc40ada8d324361d279800051e33f8c8da674fc57bd25ee9f6f1a8057ca6a5fb"
+  },
+  "reference_sql": "WITH m AS (SELECT EXTRACT(YEAR FROM o.order_purchase_timestamp) * 100 + EXTRACT(MONTH FROM o.order_purchase_timestamp) AS ym, COUNT(*) AS orders FROM orders o WHERE o.order_status = 'delivered' AND o.order_purchase_timestamp >= CAST('2017-01-01' AS TIMESTAMP) GROUP BY EXTRACT(YEAR FROM o.order_purchase_timestamp) * 100 + EXTRACT(MONTH FROM o.order_purchase_timestamp)) SELECT ym, orders, SUM(orders) OVER (ORDER BY ym ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS cumulative_orders FROM m ORDER BY ym",
+  "expected_answer": {
+    "type": "table",
+    "columns": [
+      "ym",
+      "orders",
+      "cumulative_orders"
+    ],
+    "rows": [
+      [
+        201701.0,
+        750,
+        750.0
+      ],
+      [
+        201702.0,
+        1653,
+        2403.0
+      ],
+      [
+        201703.0,
+        2546,
+        4949.0
+      ],
+      [
+        201704.0,
+        2303,
+        7252.0
+      ],
+      [
+        201705.0,
+        3546,
+        10798.0
+      ],
+      [
+        201706.0,
+        3135,
+        13933.0
+      ],
+      [
+        201707.0,
+        3872,
+        17805.0
+      ],
+      [
+        201708.0,
+        4193,
+        21998.0
+      ],
+      [
+        201709.0,
+        4150,
+        26148.0
+      ],
+      [
+        201710.0,
+        4478,
+        30626.0
+      ],
+      [
+        201711.0,
+        7289,
+        37915.0
+      ],
+      [
+        201712.0,
+        5513,
+        43428.0
+      ],
+      [
+        201801.0,
+        7069,
+        50497.0
+      ],
+      [
+        201802.0,
+        6555,
+        57052.0
+      ],
+      [
+        201803.0,
+        7003,
+        64055.0
+      ],
+      [
+        201804.0,
+        6798,
+        70853.0
+      ],
+      [
+        201805.0,
+        6749,
+        77602.0
+      ],
+      [
+        201806.0,
+        6099,
+        83701.0
+      ],
+      [
+        201807.0,
+        6159,
+        89860.0
+      ],
+      [
+        201808.0,
+        6351,
+        96211.0
+      ]
+    ]
+  },
+  "comparison": {
+    "order_sensitive": true,
+    "column_order_sensitive": false,
+    "case_sensitive": false,
+    "abs_tol": 0.0,
+    "rel_tol": 0.0
+  },
+  "expected_evidence": {
+    "tables": [
+      "orders"
+    ],
+    "columns": [
+      "orders.order_purchase_timestamp",
+      "orders.order_status"
+    ],
+    "filters": [
+      "order_status = 'delivered'",
+      "order_purchase_timestamp >= 2017-01-01"
+    ],
+    "joins": []
+  },
+  "ambiguous_metric": false,
+  "trap": false,
+  "alternatives": [],
+  "expected_clarification": null,
+  "trap_description": null,
+  "notes": "Window frame is explicit so the running total is the same on both engines."
+}

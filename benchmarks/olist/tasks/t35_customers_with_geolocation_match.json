@@ -1,0 +1,55 @@
+{
+  "id": "t35_customers_with_geolocation_match",
+  "question": "How many customers (customer accounts) have a zip code prefix that appears in the geolocation table, and how many have a prefix that does not?",
+  "categories": [
+    "geography",
+    "duplicate_join_trap",
+    "conditional_aggregate"
+  ],
+  "difficulty": "hard",
+  "dataset": {
+    "name": "olist",
+    "counts_sha256": "cc40ada8d324361d279800051e33f8c8da674fc57bd25ee9f6f1a8057ca6a5fb"
+  },
+  "reference_sql": "SELECT SUM(CASE WHEN g.zip IS NOT NULL THEN 1 ELSE 0 END) AS matched, SUM(CASE WHEN g.zip IS NULL THEN 1 ELSE 0 END) AS unmatched FROM customers c LEFT JOIN (SELECT DISTINCT geolocation_zip_code_prefix AS zip FROM geolocation) g ON g.zip = c.customer_zip_code_prefix",
+  "expected_answer": {
+    "type": "table",
+    "columns": [
+      "matched",
+      "unmatched"
+    ],
+    "rows": [
+      [
+        99163,
+        278
+      ]
+    ]
+  },
+  "comparison": {
+    "order_sensitive": false,
+    "column_order_sensitive": false,
+    "case_sensitive": false,
+    "abs_tol": 0.0,
+    "rel_tol": 0.0
+  },
+  "expected_evidence": {
+    "tables": [
+      "customers",
+      "geolocation"
+    ],
+    "columns": [
+      "customers.customer_zip_code_prefix",
+      "geolocation.geolocation_zip_code_prefix"
+    ],
+    "filters": [],
+    "joins": [
+      "customers.customer_zip_code_prefix = geolocation.geolocation_zip_code_prefix (soft join, deduplicate first)"
+    ]
+  },
+  "ambiguous_metric": false,
+  "trap": true,
+  "alternatives": [],
+  "expected_clarification": null,
+  "trap_description": "geolocation has about 1,000,000 rows for only ~19,000 distinct zip prefixes (many lat/lng points per prefix) and no key. Joining customers straight to it multiplies customer rows; the geolocation side must be deduplicated (DISTINCT prefix) or tested with EXISTS. The join is also soft: some prefixes have no geolocation row.",
+  "notes": "Soft join on zip code prefix (text; leading zeros matter)."
+}

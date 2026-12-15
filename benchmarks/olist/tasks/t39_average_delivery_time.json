@@ -1,0 +1,66 @@
+{
+  "id": "t39_average_delivery_time",
+  "question": "What is the average delivery time in days?",
+  "categories": [
+    "ambiguous_metric",
+    "date_arithmetic",
+    "aggregate"
+  ],
+  "difficulty": "hard",
+  "dataset": {
+    "name": "olist",
+    "counts_sha256": "cc40ada8d324361d279800051e33f8c8da674fc57bd25ee9f6f1a8057ca6a5fb"
+  },
+  "reference_sql": "SELECT ROUND(AVG((EXTRACT(DAY FROM (o.order_delivered_customer_date - o.order_purchase_timestamp)) * 86400 + EXTRACT(HOUR FROM (o.order_delivered_customer_date - o.order_purchase_timestamp)) * 3600 + EXTRACT(MINUTE FROM (o.order_delivered_customer_date - o.order_purchase_timestamp)) * 60 + EXTRACT(SECOND FROM (o.order_delivered_customer_date - o.order_purchase_timestamp))) / 86400.0), 2) AS avg_days FROM orders o WHERE o.order_status = 'delivered' AND o.order_delivered_customer_date IS NOT NULL AND o.order_purchase_timestamp IS NOT NULL",
+  "expected_answer": {
+    "type": "scalar",
+    "value": 12.56
+  },
+  "comparison": {
+    "order_sensitive": false,
+    "column_order_sensitive": false,
+    "case_sensitive": false,
+    "abs_tol": 0.01,
+    "rel_tol": 0.0
+  },
+  "expected_evidence": {
+    "tables": [
+      "orders"
+    ],
+    "columns": [
+      "orders.order_delivered_customer_date",
+      "orders.order_purchase_timestamp",
+      "orders.order_status"
+    ],
+    "filters": [
+      "order_status = 'delivered'",
+      "order_delivered_customer_date IS NOT NULL"
+    ],
+    "joins": []
+  },
+  "ambiguous_metric": true,
+  "trap": false,
+  "alternatives": [
+    {
+      "label": "approval_to_delivery",
+      "description": "Delivery time measured from payment approval (order_approved_at) to delivery at the customer.",
+      "reference_sql": "SELECT ROUND(AVG((EXTRACT(DAY FROM (o.order_delivered_customer_date - o.order_approved_at)) * 86400 + EXTRACT(HOUR FROM (o.order_delivered_customer_date - o.order_approved_at)) * 3600 + EXTRACT(MINUTE FROM (o.order_delivered_customer_date - o.order_approved_at)) * 60 + EXTRACT(SECOND FROM (o.order_delivered_customer_date - o.order_approved_at))) / 86400.0), 2) AS avg_days FROM orders o WHERE o.order_status = 'delivered' AND o.order_delivered_customer_date IS NOT NULL AND o.order_approved_at IS NOT NULL",
+      "expected_answer": {
+        "type": "scalar",
+        "value": 12.13
+      }
+    },
+    {
+      "label": "carrier_to_delivery",
+      "description": "Delivery time measured from handover to the carrier (order_delivered_carrier_date) to delivery at the customer (transit time).",
+      "reference_sql": "SELECT ROUND(AVG((EXTRACT(DAY FROM (o.order_delivered_customer_date - o.order_delivered_carrier_date)) * 86400 + EXTRACT(HOUR FROM (o.order_delivered_customer_date - o.order_delivered_carrier_date)) * 3600 + EXTRACT(MINUTE FROM (o.order_delivered_customer_date - o.order_delivered_carrier_date)) * 60 + EXTRACT(SECOND FROM (o.order_delivered_customer_date - o.order_delivered_carrier_date))) / 86400.0), 2) AS avg_days FROM orders o WHERE o.order_status = 'delivered' AND o.order_delivered_customer_date IS NOT NULL AND o.order_delivered_carrier_date IS NOT NULL",
+      "expected_answer": {
+        "type": "scalar",
+        "value": 9.33
+      }
+    }
+  ],
+  "expected_clarification": "'Delivery time' has no single start point: purchase, payment approval or carrier handover; the end is delivery to the customer. The agent should ask or state which interval it uses (purchase to customer delivery on delivered orders is the natural default) and not mix the three.",
+  "trap_description": null,
+  "notes": "Primary: purchase to delivery at customer, fractional days to the second, averaged over delivered orders with the needed timestamps, rounded to 2 decimals."
+}
