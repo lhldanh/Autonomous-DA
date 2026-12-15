@@ -5,13 +5,15 @@ from __future__ import annotations
 import json
 import re
 import time
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Annotated
 
+import anyio.to_thread
 from fastapi import Depends, FastAPI, Header, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
+from starlette.background import BackgroundTask
 
 from dataworker.api.errors import ApiError, install_error_handlers
 from dataworker.api.memory_routes import install_memory_routes
@@ -31,9 +33,10 @@ from dataworker.api.replay import CreateReplayRequest, ReplayAccepted, ReplayHub
 from dataworker.api.service import ApiDeps, ConflictError, RunService, ThreadRunner
 from dataworker.api.settings import ApiSettings
 from dataworker.api.static import mount_web
+from dataworker.api.streams import StreamSlots, guard
 from dataworker.db.models import AnalysisRun
 from dataworker.memory import MemoryManager
-from dataworker.replay import BodyLimitMiddleware, SecurityHeadersMiddleware
+from dataworker.replay import BodyLimitMiddleware, SecurityHeadersMiddleware, console_csp
 
 _RUN_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 _ARTIFACT_ID = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
@@ -47,6 +50,7 @@ def create_app(
     runner = deps.runner or ThreadRunner(cfg.max_concurrent_runs)
     limiter = deps.rate_limiter or InMemoryRateLimiter(cfg.rate_limit_per_minute)
     service = RunService(deps, runner)
+    slots = StreamSlots(cfg.sse_max_streams, cfg.sse_max_streams_per_client)
     hub: ReplayHub | None = None
     if cfg.demo_replay_only:  # curated fixtures are loaded and validated now, not on a request
         hub = deps.replay or ReplayHub.from_settings(cfg)
@@ -61,6 +65,7 @@ def create_app(
 
     app = FastAPI(title="DataWorker API", version="0.1.0", lifespan=lifespan)
     app.state.service = service
+    app.state.stream_slots = slots
     install_error_handlers(app)
     if origins := cfg.cors_origin_list:
         app.add_middleware(
@@ -79,7 +84,7 @@ def create_app(
     if not cfg.demo_replay_only:
         body_cap = max(body_cap, 4 * cfg.max_objective_chars + 4096)
     app.add_middleware(BodyLimitMiddleware, max_bytes=body_cap)
-    app.add_middleware(SecurityHeadersMiddleware)
+    app.add_middleware(SecurityHeadersMiddleware, csp=console_csp(cfg.csp_connect_src_list))
 
     # --- helpers ---
     def writable(request: Request) -> None:
@@ -211,6 +216,7 @@ def create_app(
     @app.get("/runs/{run_id}/events", response_model=None)
     def run_events(
         run_id: str,
+        request: Request,
         after: Annotated[int | None, Query(ge=0)] = None,
         limit: Annotated[int, Query(ge=1, le=1000)] = 200,
         last_event_id: Annotated[str | None, Header()] = None,
@@ -230,27 +236,48 @@ def create_app(
             ):
                 raise ApiError(400, "invalid_last_event_id", "Last-Event-ID must be an event seq")
             cursor = int(last_event_id)
-        if replayed and hub is not None:
-            return StreamingResponse(
-                hub.sse(run.id, cursor), media_type="text/event-stream", headers=SSE_HEADERS
+        slot = slots.acquire(client_key(request))
+        if slot is None:
+            raise ApiError(
+                429,
+                "too_many_streams",
+                "too many open event streams; close one or retry later",
+                headers={"Retry-After": str(cfg.sse_retry_after_s)},
             )
+        body = hub.sse(run.id, cursor) if replayed and hub is not None else _sse(run.id, cursor)
+        # `guard` releases the slot when the body ends or is cancelled; the background task is the
+        # backstop for a body that was never iterated (release is idempotent).
         return StreamingResponse(
-            _sse(run.id, cursor), media_type="text/event-stream", headers=SSE_HEADERS
+            guard(body, slot),
+            media_type="text/event-stream",
+            headers=SSE_HEADERS,
+            background=BackgroundTask(slot.release),
         )
 
-    def _sse(run_id: str, cursor: int) -> Iterator[str]:
+    def _poll_once(run_id: str, cursor: int) -> tuple[str, bool, list[str], int]:
+        """One blocking read (database): frames after `cursor`, in a worker thread."""
+        run = service.deps.runs.get_run(run_id)
+        status, stopped = service.stopped(run)  # status before events: nothing is missed
+        frames: list[str] = []
+        for e in service.events_after(run_id, cursor):
+            data = service.event_view(e).model_dump_json()
+            frames.append(f"id: {e.seq}\nevent: run_event\ndata: {data}\n\n")
+            cursor = e.seq
+        return status, stopped, frames, cursor
+
+    async def _sse(run_id: str, cursor: int) -> AsyncIterator[str]:
+        # Async so a disconnect cancels it at an await (a sync generator keeps a pool thread
+        # until the next poll and is only closed when garbage collected).
         started = last_write = time.monotonic()
         yield "retry: 3000\n\n"
         while True:
-            run = service.deps.runs.get_run(run_id)
-            status, stopped = service.stopped(run)  # status before events: nothing is missed
-            rows = service.events_after(run_id, cursor)
-            for e in rows:
-                data = service.event_view(e).model_dump_json()
-                yield f"id: {e.seq}\nevent: run_event\ndata: {data}\n\n"
-                cursor = e.seq
+            status, stopped, frames, cursor = await anyio.to_thread.run_sync(
+                _poll_once, run_id, cursor
+            )
+            if frames:
+                yield "".join(frames)
             now = time.monotonic()
-            if rows:
+            if frames:
                 last_write = now
             if stopped or now - started >= cfg.sse_max_s:
                 reason = status if stopped else "timeout"
@@ -260,7 +287,7 @@ def create_app(
             if now - last_write >= cfg.sse_heartbeat_s:
                 yield ": heartbeat\n\n"
                 last_write = now
-            time.sleep(cfg.sse_poll_s)
+            await anyio.sleep(cfg.sse_poll_s)
 
     # --- agents ---
     @app.get("/runs/{run_id}/agents", response_model=AgentList)
