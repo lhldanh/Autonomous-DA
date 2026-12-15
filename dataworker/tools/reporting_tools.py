@@ -50,6 +50,7 @@ class RecordFindingArgs(StrictArgs):
 
 class RecordFindingResult(BaseModel):
     finding_id: str
+    claim: str = ""  # echoed so the investigator loop can build its FindingRef from the result
     recorded: bool  # False: this call had already been recorded (replay)
     findings_in_run: int
     warnings: list[str] = Field(default_factory=list)
@@ -126,6 +127,7 @@ def register_reporting_tools(
         )
         return RecordFindingResult(
             finding_id=fid,
+            claim=args.claim,
             recorded=added,
             findings_in_run=len(ledger.list(ctx.run_id)),
             warnings=warnings,

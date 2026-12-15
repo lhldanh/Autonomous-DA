@@ -113,6 +113,35 @@ with severity, non-info L1 results and the critic verdict), idempotency key
 `verification:<finding>:<step>`; the same convention as `plan_saved`. No new `EventType` was added
 (that would need a migration).
 
+## L2b: isolated verifier agent (off by default)
+
+`dataworker/verification/agent.py`. A second, independent look at a finding: a small agent that
+re-derives the claim from the data instead of judging the investigator's work.
+
+- **Input** (`VerifierInput`, frozen, `extra="forbid"`): the question, the claim, the evidence
+  artifact ids and a `VerificationBrief` (focus points, relative/absolute tolerance, budget,
+  timeout). Nothing else exists to pass: no investigator reasoning, plan, SQL, scratchpad or
+  memory. `build_verifier_messages` yields exactly `[SystemMessage, HumanMessage]`; tests assert
+  the literal first prompt and that sentinel text in investigator state cannot be reached.
+- **Toolbox**: the registry's `verifier` role allowlist (read-only SQL tools, stats tools,
+  `execute_python`) through the same `PolicyGateway`, phase `verify`. Forbidden tools (for
+  example `record_finding`) are denied by the gateway, not by the prompt.
+- **Verdict** (`VerifierVerdict`): `confirmed | contradicted | inconclusive`, the values it
+  re-derived, per-number differences (`compare_values`: tolerance, rounding-aware, percent as
+  fraction), reasons, and the artifact ids of its own successful queries. `confirmed` needs at
+  least one own artifact and every claimed number matched; a timeout, budget stop, model error,
+  invalid reply or missing derivation is `inconclusive`, never silently confirmed.
+- **Combination**: `combine_verifier` takes the worst severity of L1/L2 and the verifier. It can
+  only downgrade a finding.
+- **Node**: `make_verifier_node(..., verifier=None)` returns the plain verify node (the default).
+  With a verifier it re-derives findings that passed L1/L2, records a separate `agent_run` row
+  (role `verifier`, parent: the orchestrator), tags its events with that `agent_run_id`, and maps
+  `contradicted` to `Verdict.REPLAN` with an error the planner can read.
+- **Budgets**: tokens, steps and SQL calls are sub-limits of the verifier's own `AgentBudget`.
+
+Tests: `tests/verification/test_agent.py` (scripted model, offline). Security view of the same
+agent: `docs/security.md`.
+
 ## Not done / follow-ups
 
 - Wiring `make_verify_node` into the real run pipeline and feeding `audit_report` into the Report

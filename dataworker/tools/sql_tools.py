@@ -34,8 +34,9 @@ from dataworker.tools.spec import (
 TOOLBOX = "sql"
 _DATA_PHASES = frozenset({Phase.EXPLORE, Phase.EXECUTE, Phase.VERIFY})
 _SCHEMA_PHASES = _DATA_PHASES | {Phase.PLAN}
-_INVESTIGATORS = frozenset({Agent.INVESTIGATOR})
-_SCHEMA_AGENTS = frozenset({Agent.INVESTIGATOR, Agent.PLANNER})
+# The verifier re-derives a finding with its own read-only queries (verification/agent.py).
+_INVESTIGATORS = frozenset({Agent.INVESTIGATOR, Agent.VERIFIER})
+_SCHEMA_AGENTS = frozenset({Agent.INVESTIGATOR, Agent.PLANNER, Agent.VERIFIER})
 
 TableName = Annotated[str, StringConstraints(pattern=r"^[A-Za-z_][A-Za-z0-9_]{0,127}$")]
 MAX_SQL_CHARS = 8_000
@@ -127,7 +128,12 @@ def register_sql_tools(registry: ToolRegistry, executor: SafeExecutor) -> None:
 
     def run(sql: str, *, preview: bool, limits: ExecutionLimits, ctx: ToolCallContext):
         scoped = SafeExecutor(
-            connector, catalog, executor.store, limits, cost_gate=executor.cost_gate
+            connector,
+            catalog,
+            executor.store,
+            limits,
+            cost_gate=executor.cost_gate,
+            result_cache=executor.result_cache,
         )
         try:
             return scoped.execute(

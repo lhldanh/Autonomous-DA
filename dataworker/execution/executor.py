@@ -24,6 +24,7 @@ from pydantic import BaseModel, Field
 from dataworker.connectors.base import Connector, ConnectorError, QueryResult
 from dataworker.connectors.typing import coerce_rows, column_kind, decimal_spec
 from dataworker.execution.artifacts import ArtifactStore, Provenance
+from dataworker.execution.cache import SqlResultCache
 from dataworker.execution.cost import CostGate
 from dataworker.execution.errors import (
     ExecutionError,
@@ -183,12 +184,16 @@ class SafeExecutor:
         limits: ExecutionLimits | None = None,
         *,
         cost_gate: CostGate | None = None,
+        result_cache: SqlResultCache | None = None,
     ) -> None:
         self.connector = connector
         self.catalog = catalog
         self.store = artifact_store
         self.limits = limits or ExecutionLimits()
         self.cost_gate = cost_gate
+        # Optional run-scoped cache of results (`docs/pipeline.md`): identical normalized SQL on
+        # the same connector runs, and is stored as an artifact, once.
+        self.result_cache = result_cache
 
     def cancel(self, query_id: str) -> bool:
         """Cancel a running query started with this ``query_id`` (from another thread)."""
@@ -225,6 +230,30 @@ class SafeExecutor:
             )
         normalized = validation.normalized_sql
 
+        if self.result_cache is None:
+            return self._run(sql, normalized, validation, cap, timeout, query_id, enforce)
+        key = self.result_cache.key(
+            self.result_cache.fingerprint_of(self.connector),
+            normalized,
+            cap,
+            self.limits.head_rows,
+            self.limits.head_cell_chars,
+        )
+        return self.result_cache.get_or_compute(
+            key, lambda: self._run(sql, normalized, validation, cap, timeout, query_id, enforce)
+        )
+
+    def _run(
+        self,
+        sql: str,
+        normalized: str,
+        validation: Any,
+        cap: int,
+        timeout: float,
+        query_id: str,
+        enforce: int | None,
+    ) -> ExecutionResult:
+        caps = self.connector.capabilities
         if self.cost_gate is not None and caps.supports_dry_run:
             self._cost_check(normalized)
 

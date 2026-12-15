@@ -38,7 +38,7 @@ def _prov(rows: int, truncated: bool = False) -> Provenance:
         truncated=truncated,
         limit_enforced=None,
         executor_version="1",
-        query_id=f"q{rows}{truncated}",
+        query_id=f"r1-q{rows}{truncated}",  # artifacts of run r1,
     )
 
 
@@ -200,7 +200,7 @@ def test_phase_agent_allowlist_and_budget(env: Env) -> None:
     assert isinstance(env.call("describe_data", args, agent=Agent.VERIFIER), ToolResult)
     limits = stats_call_limits(2)
     assert set(limits) == set(TOOL_NAMES)
-    env.ctx = RunContext("r2", ToolBudget(max_calls_per_tool=limits))
+    env.ctx = RunContext("r1", ToolBudget(max_calls_per_tool=limits))
     assert isinstance(env.call("describe_data", args), ToolResult)
     assert isinstance(env.call("describe_data", args), ToolResult)
     third = env.call("describe_data", args)

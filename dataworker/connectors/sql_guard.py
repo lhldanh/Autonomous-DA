@@ -135,6 +135,38 @@ _ALLOWED_TVF_NODES = (exp.Explode, exp.Inline, exp.Values, exp.Unnest)
 
 _ROOTS = (exp.Select, exp.SetOperation, exp.Subquery)
 
+# Statement nodes that sqlglot also parses *inside* a query (for example the body of a CTE:
+# ``WITH x AS (CACHE TABLE t) SELECT * FROM x``). Spark's own parser rejects those shapes, but the
+# guard must not depend on that parser difference, so none of them may appear anywhere in the tree.
+_STATEMENT_NODE_NAMES = (
+    "Describe",
+    "Cache",
+    "Uncache",
+    "Refresh",
+    "Analyze",
+    "LoadData",
+    "Kill",
+    "Commit",
+    "Rollback",
+    "Transaction",
+    "Pragma",
+    "Copy",
+    "TruncateTable",
+    "Grant",
+    "Revoke",
+    "Declare",
+    "Export",
+    "Attach",
+    "Detach",
+    "Install",
+    "Comment",
+    "Execute",
+    "Directory",
+)
+_STATEMENT_NODES: tuple[type[exp.Expr], ...] = tuple(
+    getattr(exp, n) for n in _STATEMENT_NODE_NAMES if hasattr(exp, n)
+)
+
 
 def _violation(message: str, code: IssueCode = IssueCode.FORBIDDEN_CONSTRUCT) -> GuardError:
     return GuardError(ErrorKind.READ_ONLY_VIOLATION, message, code)
@@ -222,6 +254,7 @@ def parse_select_only(
                 exp.Merge,
                 exp.Drop,
                 exp.Alter,
+                *_STATEMENT_NODES,
             ),
         ):
             raise _violation(f"{type(node).__name__.upper()} is not allowed")

@@ -40,6 +40,8 @@ class RunContext:
     calls_by_phase: Counter[str] = field(default_factory=Counter)
     total_calls: int = 0
     rows_returned: int = 0
+    # call id -> fingerprint of the first call that used it (see ``PolicyGateway.call``).
+    call_fingerprints: dict[str, str] = field(default_factory=dict, repr=False)
     _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
 
     def __post_init__(self) -> None:
@@ -72,6 +74,16 @@ class RunContext:
             self.calls_by_tool[tool] += 1
             self.calls_by_phase[phase] += 1
             self.total_calls += 1
+
+    def distinct_call_id(self, call_id: str, fingerprint: str) -> str:
+        """``call_id`` unless an earlier call of this run used it for something different, in
+        which case a suffix makes it unique. A replay of the same call keeps its id, so the event
+        sink still deduplicates it, while a model that reuses an id cannot hide a second call."""
+        with self._lock:
+            first = self.call_fingerprints.setdefault(call_id, fingerprint)
+            if first == fingerprint:
+                return call_id
+            return f"{call_id[:50]}~{fingerprint[:12]}"
 
     def charge_rows(self, rows: int) -> None:
         with self._lock:
