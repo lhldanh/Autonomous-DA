@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "fixtures": [
+    {
+      "id": "orders-by-status",
+      "title": "Order statuses: counts and amounts",
+      "objective": "Which order statuses are most common and what do they bring in?",
+      "description": "A two-step plan: count orders per status, then total the amount per status. Shows planning, SQL generation, verification and the final report.",
+      "tags": [
+        "sample",
+        "sql",
+        "report"
+      ],
+      "note": "Scripted sample run: replies come from a canned test model over a tiny toy orders table, with synthetic timings. Not real model output and not real data."
+    },
+    {
+      "id": "revenue-2017",
+      "title": "Revenue in 2017 (asks a clarifying question)",
+      "objective": "What was the total revenue in 2017?",
+      "description": "The analyst notices that 'revenue' is ambiguous and asks which definition to use. Pick an option: each one replays a different recorded continuation.",
+      "tags": [
+        "sample",
+        "clarification",
+        "branches"
+      ],
+      "note": "Scripted sample run: replies come from a canned test model over a tiny toy orders table, with synthetic timings. Not real model output and not real data."
+    }
+  ]
+}
