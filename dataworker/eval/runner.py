@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import random
 import time
 import uuid
 from collections import defaultdict
@@ -16,10 +17,20 @@ from pydantic import BaseModel
 
 from dataworker.connectors import Connector, ConnectorError
 from dataworker.eval.compare import comparable_rows, compare_to_task
+from dataworker.eval.judge import JudgeResult, LlmJudge, make_input
+from dataworker.eval.multirun import (
+    clarification_block,
+    judge_block,
+    pipeline_block,
+    statistics_block,
+    task_row_stats,
+)
+from dataworker.eval.results import SCHEMA_VERSION
 from dataworker.eval.solvers import Solver, SolverOutput
 from dataworker.eval.tasks import GoldTask
 
 PREVIEW_ROWS = 20
+MAX_STORED_REPORT = 20_000
 
 
 class RunRecord(BaseModel):
@@ -46,6 +57,15 @@ class RunRecord(BaseModel):
     latency_s: float
     model_versions: list[str]
     started_at: str
+    # Added in schema 2; defaults keep older dumps loadable.
+    steps: int | None = None
+    clarified: bool = False  # asked (or, non-interactive, would have asked) a clarification
+    assumptions: list[str] = []
+    answer_source: str | None = None
+    pipeline_status: str | None = None
+    report: str | None = None
+    evidence: str | None = None
+    judge: dict[str, Any] | None = None  # optional LLM judge; never used for `correct`
 
 
 @dataclass(frozen=True, slots=True)
@@ -73,6 +93,7 @@ def run_one(
     timeout_s: float = 120.0,
     pricing: Pricing | None = None,
     clock: Callable[[], float] = time.monotonic,
+    judge: LlmJudge | None = None,
 ) -> RunRecord:
     started_at = datetime.now(UTC).isoformat(timespec="seconds")
     run_id = f"{task.id}#{run_idx}-{uuid.uuid4().hex[:6]}"
@@ -90,7 +111,7 @@ def run_one(
     error_message: str | None = None
     exec_s = 0.0
     if out.answer is not None:
-        columns, rows = out.answer.columns, out.answer.rows
+        columns, rows, truncated = out.answer.columns, out.answer.rows, out.answer.truncated
     elif out.sql is not None:
         t1 = clock()
         try:
@@ -108,6 +129,13 @@ def run_one(
         correct, matched, reason = verdict.correct, verdict.matched, verdict.reason
     else:
         correct, matched, reason = False, None, error_message or "no result"
+
+    judged: JudgeResult | None = None
+    if judge is not None and out.report:
+        try:
+            judged = judge.judge(make_input(task.question, out.report, out.evidence or ""))
+        except Exception as exc:  # the judge can never fail a run
+            judged = JudgeResult(status="error", error=f"{type(exc).__name__}: {exc}"[:300])
 
     return RunRecord(
         task_id=task.id,
@@ -131,6 +159,14 @@ def run_one(
         latency_s=round(solve_s + exec_s, 3),
         model_versions=out.model_versions,
         started_at=started_at,
+        steps=out.steps,
+        clarified=out.clarified,
+        assumptions=out.assumptions,
+        answer_source=out.answer_source,
+        pipeline_status=out.pipeline_status,
+        report=out.report[:MAX_STORED_REPORT] if out.report else None,
+        evidence=out.evidence,
+        judge=judged.model_dump(mode="json") if judged is not None else None,
     )
 
 
@@ -145,7 +181,10 @@ def run_eval(
     timeout_s: float = 120.0,
     pricing: Pricing | None = None,
     on_record: Callable[[RunRecord], None] | None = None,
+    judge: LlmJudge | None = None,
+    seed: int | None = None,
 ) -> list[RunRecord]:
+    """``seed`` shuffles the task order within each run (reproducibly); None keeps file order."""
     if runs < 1:
         raise ValueError("runs must be >= 1")
     records: list[RunRecord] = []
@@ -155,7 +194,10 @@ def run_eval(
         sink = dump_path.open("w")
     try:
         for run_idx in range(runs):
-            for task in tasks:
+            order = list(tasks)
+            if seed is not None:
+                random.Random(f"{seed}:{run_idx}").shuffle(order)
+            for task in order:
                 rec = run_one(
                     task,
                     run_idx,
@@ -164,6 +206,7 @@ def run_eval(
                     max_rows=max_rows,
                     timeout_s=timeout_s,
                     pricing=pricing,
+                    judge=judge,
                 )
                 records.append(rec)
                 if sink is not None:
@@ -207,6 +250,8 @@ def summarize(
                 "passes": sum(r.correct for r in rs),
                 "pass_rate": round(sum(r.correct for r in rs) / len(rs), 4),
                 "error_kinds": dict(errors),
+                **task_row_stats([r.correct for r in sorted(rs, key=lambda r: r.run_idx)]),
+                "clarified_runs": sum(r.clarified for r in rs),
             }
         )
     n = len(records)
@@ -221,8 +266,9 @@ def summarize(
         round(sum(r.correct for r in records if r.run_idx == i) / max(1, len(tasks)), 4)
         for i in range(runs)
     ]
-    return {
+    summary: dict[str, Any] = {
         **metadata,
+        "schema_version": SCHEMA_VERSION,
         "n_tasks": len(per_task),
         "runs_per_task": runs,
         "n_runs_total": n,
@@ -243,7 +289,91 @@ def summarize(
             "mean_exec": round(sum(r.exec_latency_s for r in records) / n, 3) if n else 0.0,
         },
         "per_task": per_task,
+        "statistics": statistics_block(records, per_task, per_run_scores),
     }
+    ambiguity = clarification_block(records, {t.id for t in tasks if t.ambiguous_metric})
+    if ambiguity is not None:
+        summary["clarification"] = ambiguity
+    if (pipe := pipeline_block(records)) is not None:
+        summary["pipeline"] = pipe
+    if (judged := judge_block(records)) is not None:
+        summary["judge"] = judged
+    return summary
+
+
+def _pct(x: float | None) -> str:
+    return "n/a" if x is None else f"{x:.1%}"
+
+
+def _ci(ci: list[float] | None) -> str:
+    return "n/a" if not ci else f"[{ci[0]:.1%}, {ci[1]:.1%}]"
+
+
+def _extra_sections(s: dict[str, Any]) -> list[str]:
+    """Schema-2 sections; empty for a summary that has none of them (e.g. baseline_v0)."""
+    out: list[str] = []
+    st = s.get("statistics")
+    if st:
+        flaky = ", ".join(f"`{t}`" for t in st["flaky_tasks"]) or "none"
+        cpc = st["cost_per_correct_usd"]
+        out += [
+            "## Statistics",
+            "",
+            f"- pass@1 (mean of per-task pass rates): {_pct(st['pass_at_1_mean'])}",
+            f"- Wilson 95% CI of accuracy over runs: {_ci(st['accuracy_ci95_runs'])}",
+            f"- Per-run accuracy: mean {_pct(st['per_run_accuracy_mean'])}, "
+            f"stdev {_pct(st['per_run_accuracy_stdev'])}",
+            f"- Tasks passed by majority: {_pct(st['task_majority_accuracy'])} "
+            f"(95% CI {_ci(st['task_majority_ci95'])})",
+            f"- Flaky tasks (pass some runs, not all): {flaky}",
+            f"- Cost per correct answer: {'n/a (no pricing)' if cpc is None else f'${cpc}'}; "
+            f"tokens per correct answer: {st['tokens_per_correct']}",
+            f"- Caveat: {st['caveat']}",
+            "",
+        ]
+    pipe = s.get("pipeline")
+    if pipe:
+        out += [
+            "## Pipeline",
+            "",
+            f"- Mean executed steps per run: {pipe['mean_steps']}; "
+            f"status counts: {json.dumps(pipe['status_counts'], sort_keys=True)}; "
+            f"answer source: {', '.join(pipe['answer_source']) or 'n/a'}",
+            "",
+        ]
+    cl = s.get("clarification")
+    if cl:
+        defaults = json.dumps(cl["assumed_defaults"], sort_keys=True) or "{}"
+        out += [
+            "## Clarification (ambiguous-metric tasks)",
+            "",
+            "Clarified and correct are separate: asking a question is not a pass.",
+            "",
+            f"- Runs: {cl['n_runs']} over {cl['ambiguous_tasks']} tasks; clarified "
+            f"{cl['clarified_runs']} ({_pct(cl['clarified_rate'])}), correct "
+            f"{cl['correct_runs']} ({_pct(cl['correct_rate'])})",
+            f"- Clarified and correct: {cl['clarified_and_correct']}; clarified but not correct: "
+            f"{cl['clarified_not_correct']}; correct without clarifying: "
+            f"{cl['not_clarified_correct']}",
+            f"- Defaults assumed instead of asking: {defaults}",
+            "",
+        ]
+    j = s.get("judge")
+    if j:
+        cal = j["calibration_vs_execution_accuracy"]
+        out += [
+            f"## LLM judge ({j['prompt_version']}) - report quality, NOT execution accuracy",
+            "",
+            "Never used for pass/fail; every number above this section is from execution only.",
+            "",
+            f"- Judged runs: {j['n_judged']} (invalid or error: {j['n_invalid_or_error']}); "
+            f"mean rubric score {_pct(j['mean_score'])}; all-criteria-good rate "
+            f"{_pct(j['good_rate'])}",
+            f"- Calibration vs execution accuracy: agreement {_pct(cal['agreement'])} on "
+            f"n={cal['n']}, Cohen's kappa {cal['cohens_kappa']}",
+            "",
+        ]
+    return out
 
 
 def render_markdown(summary: dict[str, Any], title: str) -> str:
@@ -280,6 +410,7 @@ def render_markdown(summary: dict[str, Any], title: str) -> str:
         f"- Tasks always passed: {s['tasks_always_passed']}, never passed: "
         f"{s['tasks_never_passed']}",
         "",
+        *_extra_sections(s),
         "## Per-task pass rate",
         "",
         "| task | difficulty | categories | flags | pass rate | errors |",
@@ -287,6 +418,8 @@ def render_markdown(summary: dict[str, Any], title: str) -> str:
     ]
     for p in s["per_task"]:
         flags = ", ".join(f for f in ("ambiguous_metric", "trap") if p[f])
+        if p.get("flaky"):
+            flags = f"{flags}, flaky" if flags else "flaky"
         errs = json.dumps(p["error_kinds"], sort_keys=True) if p["error_kinds"] else ""
         lines.append(
             f"| {p['task_id']} | {p['difficulty']} | {', '.join(p['categories'])} | {flags} | "

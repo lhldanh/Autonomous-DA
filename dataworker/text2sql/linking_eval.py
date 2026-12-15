@@ -24,13 +24,18 @@ from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-from dataworker.text2sql.linking import LinkerConfig, SchemaLinker, SchemaSlice
+from dataworker.context.tokens import CharTokenCounter
+from dataworker.text2sql.linking import LinkerConfig, SchemaSlice
+from dataworker.text2sql.retrieval_v2 import Linker, make_linker
 
 DEFAULT_KS: tuple[int, ...] = (2, 3, 4, 6)
 
 
-def load_items(path: Path | str) -> list[dict[str, Any]]:
-    """Load items from a JSON list file, or every ``*.json`` task file in a directory."""
+def load_items(path: Path | str, split: str | None = None) -> list[dict[str, Any]]:
+    """Load items from a JSON list file, or every ``*.json`` task file in a directory.
+
+    ``split`` keeps only items whose ``"split"`` field equals it (items without one are dropped).
+    """
     p = Path(path)
     files = sorted(p.glob("*.json")) if p.is_dir() else [p]
     items: list[dict[str, Any]] = []
@@ -38,6 +43,8 @@ def load_items(path: Path | str) -> list[dict[str, Any]]:
         data = json.loads(f.read_text(encoding="utf-8"))
         batch = data if isinstance(data, list) else [data]
         items.extend(i for i in batch if isinstance(i, dict) and "expected_evidence" in i)
+    if split is not None:
+        items = [i for i in items if i.get("split") == split]
     return items
 
 
@@ -79,10 +86,10 @@ def evaluate_linking(
     *,
     ks: Iterable[int] = DEFAULT_KS,
     k_columns: int = 12,
-    linker: SchemaLinker | None = None,
+    linker: Linker | None = None,
 ) -> dict[int, dict[str, float]]:
     """Macro-averaged recall/precision per K (``k_tables``). Returns ``{K: metrics}``."""
-    base = linker or SchemaLinker.for_olist()
+    base = linker or make_linker("v1")
     results: dict[int, dict[str, float]] = {}
     for k in ks:
         cfg = LinkerConfig(k_tables=k, k_columns=k_columns)
@@ -93,6 +100,52 @@ def evaluate_linking(
         n = max(len(items), 1)
         results[k] = {name: round(v / n, 4) for name, v in sums.items()} | {"n": float(len(items))}
     return results
+
+
+def slice_size(sl: SchemaSlice, counter: CharTokenCounter | None = None) -> dict[str, float]:
+    """Size of a slice: tables, columns and the estimated tokens of its rendered DDL."""
+    return {
+        "tables": float(len(sl.tables)),
+        "columns": float(sum(len(t.columns) for t in sl.tables)),
+        "tokens": float((counter or CharTokenCounter()).count(sl.render())),
+    }
+
+
+def evaluate_detailed(
+    items: Sequence[Mapping[str, Any]],
+    linker: Linker,
+    *,
+    k: int = 4,
+    k_columns: int = 12,
+) -> list[dict[str, Any]]:
+    """Per item: metrics, slice size and what was missed / added (for failure analysis)."""
+    cfg = LinkerConfig(k_tables=k, k_columns=k_columns)
+    rows: list[dict[str, Any]] = []
+    for item in items:
+        sl = linker.link(item["question"], cfg)
+        exp_tables, exp_cols = _expected(item)
+        got_cols = {c.lower() for c in sl.column_refs()}
+        got_tables = {t.lower() for t in sl.table_names}
+        rows.append(
+            {
+                "question": item["question"],
+                "split": item.get("split"),
+                **score_slice(item, sl),
+                **slice_size(sl),
+                "missing_tables": sorted(exp_tables - got_tables),
+                "extra_tables": sorted(got_tables - exp_tables),
+                "missing_columns": sorted(c for c in exp_cols if not _col_hit(c, got_cols)),
+            }
+        )
+    return rows
+
+
+def macro(rows: Sequence[Mapping[str, Any]]) -> dict[str, float]:
+    """Macro-average of the numeric fields of :func:`evaluate_detailed` rows."""
+    keys = [k for k, v in rows[0].items() if isinstance(v, float)] if rows else []
+    return {k: round(sum(r[k] for r in rows) / len(rows), 4) for k in keys} | {
+        "n": float(len(rows))
+    }
 
 
 def format_table(results: Mapping[int, Mapping[str, float]]) -> str:

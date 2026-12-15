@@ -95,3 +95,9 @@ assert floors on `tests/fixtures/linking_cases.json` and, when present, on the g
   tables, which lowers precision.
 - Few-shot SQL is validated statically (sqlglot + catalog), not executed on Spark in CI.
 - Prompts assume Spark 3.5 (`try_divide`, `COUNT_IF`); older runtimes lack them.
+
+## Schema retrieval v2
+
+`make_linker("v2")` (`retrieval_v2.py`) is a drop-in, profile- and relationship-aware replacement for the
+v1 linker with better precision at equal recall; v1 stays available via `make_linker("v1")`. Design,
+v1 vs v2 numbers, tuning-bias notes and failure analysis: `docs/schema-retrieval-v2.md`.

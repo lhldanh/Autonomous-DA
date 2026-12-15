@@ -21,4 +21,36 @@ uv run python -m dataworker.eval --solver naive --runs 3     # or: make eval
 
 Needs Postgres with Olist loaded, Java 17 (`JAVA_HOME`) and `.env` with `LLM_MODEL`/`LLM_API_KEY`. Generated SQL runs through `SparkJdbcConnector` as `analyst_ro` (`EVAL_JDBC_URL`, `EVAL_JDBC_USER`, `EVAL_JDBC_PASSWORD` override the dev defaults). Per-run records go to `benchmarks/results/<name>.jsonl` (git-ignored); `<name>.json` and `<name>.md` hold the summary. Only `baseline_v0.{md,json}` are committed.
 
+Flags: `--solver naive|pipeline`, `--runs N` (default 3), `--tasks GLOB...` (task-id globs such as `t0*` or `t12_*`; plain ids still work), `--seed S` (shuffles task order inside each run, reproducibly, and is recorded in the result), `--judge` (see below), `--answer-source artifact|report` and `--clarification assume|ask|off` (pipeline solver). Offline commands: `python -m dataworker.eval compare a.json b.json` and `python -m dataworker.eval calibrate run.jsonl`.
+
 New solvers implement `dataworker.eval.solvers.Solver` (`solve(task, run_id) -> SolverOutput` with SQL or a direct answer) and are registered in `dataworker.eval.cli.build_solver`.
+
+## Pipeline solver (`--solver pipeline`)
+
+`PipelineSolver` runs the full pipeline (understand, plan, execute, verify, report) once per gold task and scores it with the same comparator as the naive baseline. Connector and chat-model factory are constructor arguments, so tests run it offline with the pipeline fakes (`tests/eval/test_pipeline_solver.py`).
+
+- Answer extraction is deterministic by default (`--answer-source artifact`): the result table the last executed plan step stored as an artifact, with DECIMAL cells turned back into numbers using the connector's recorded column types (a string column is never guessed to be numeric). If verification rejected the finding or no step finished, the run has no answer (`no_result_table`) and fails. `--answer-source report` instead reads the last markdown table of the final report; it is a heuristic and only sees the rows the report prints (first 5 per result), so multi-row tables mostly fail by design.
+- Per run it records cost (with `--price-in/--price-out`), latency, tokens, LLM calls, executed steps, pipeline status, the report and the evidence table.
+- Clarification is non-interactive. With `assume` (default) the pipeline never pauses: it applies each ambiguous term's default and the run records `clarified=true` plus the assumed defaults. With `ask` the run pauses at the question and stops (clarified, no answer, not correct). `off` disables the flow. For `ambiguous_metric` tasks the summary reports `clarified` and `correct` separately (clarified and correct, clarified but not correct, correct without clarifying): asking a question is never a pass, and a correct answer under an accepted interpretation is credited as before.
+- The few-shot store used by the CLI drops any example whose question equals a gold task question, so the gold set cannot leak into prompts.
+
+## Multi-run statistics
+
+New summaries carry `schema_version: 2` and a `statistics` block (the existing keys are unchanged):
+
+- per-task `pass_at_1` (passes / runs), sample stdev, `outcomes`, `flaky` (passed some runs but not all); `statistics.flaky_tasks` lists them;
+- mean and stdev of per-run accuracy, Wilson 95% CI of accuracy over runs, accuracy of per-task majority outcomes with its own Wilson CI;
+- cost per correct answer (needs pricing) and tokens per correct answer.
+
+`compare a.json b.json` pairs tasks by id and prints a markdown table: both accuracies with CIs, then McNemar's exact test on per-task majority outcomes (a task passes when more than half its runs pass) and a paired bootstrap 95% CI of the mean pass-rate difference (tasks resampled with replacement, `--seed` default 0, `--bootstrap` resamples default 10000). It uses only per-task pass counts, so any result file works, including `baseline_v0.json`. Files without `schema_version` are version 1; unknown newer versions are refused.
+
+### Statistics caveats
+
+- Small N: with 15 to 50 tasks, intervals are wide and a McNemar test has little power. Treat a non-significant result as "unknown", not "no difference".
+- Task correlation: repeated runs of one task are not independent samples, and tasks share tables and failure modes. The Wilson interval over runs ignores this and is too narrow; the majority-outcome interval and the task-level bootstrap are the more honest ones, and even they assume tasks are a random sample of the questions you care about (they are hand-written).
+- Few runs (N = 3) make pass rates coarse (0, 1/3, 2/3, 1) and the majority rule discards information.
+- Do not compare files with different `task_set_sha256`, dataset hash or model settings without reading the warnings `compare` prints. Multiple comparisons across many variants inflate false positives.
+
+## LLM judge (`--judge`, off by default)
+
+An optional judge scores the pipeline's report quality with a versioned prompt (`judge-v1`). It is separate from execution accuracy: it is never used for `correct`, pass@1, the paired comparison or the headline number, and every output labels it as "llm_judge (report quality; not used for pass/fail)". The rubric has four true/false criteria: answers the question, numbers match the evidence, caveats stated, no unsupported claims. The judge sees only the question, the final report and the evidence table (the extracted result), in an isolated call with no gold answer, SQL, task metadata or other runs. Its reply must be one JSON object with exactly those keys and real booleans; one repair attempt is made, then the verdict is recorded as `invalid`. A failing judge never fails a run. `python -m dataworker.eval calibrate <name>.jsonl` (and the `judge` block of the summary) reports agreement and Cohen's kappa between "all four criteria good" and the execution-accuracy label on runs where both exist. Spot-check by hand before trusting it for anything.

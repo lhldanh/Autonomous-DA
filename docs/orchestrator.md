@@ -77,7 +77,8 @@ are truncated). Nodes return a closed `NodeResult`; raw tool output stays in eve
 
 ## Extension points
 
-- `execute` is where a later ticket adds `Send` fan-out of investigators (marked in `graph.py`);
-  fan-out will need a reducer on `budget`.
+- `execute` can be replaced by the parallel investigators of `orchestrator/fanout.py`
+  (`FanOut(...).nodes(base)`), see `docs/orchestrator-fanout.md`. It is a bounded pool inside the
+  node, so the graph and the `budget` channel are unchanged.
 - Real nodes are passed in as `OrchestratorNodes(...)`; events and cancel come from
   `build_graph(..., sink=..., cancel_check=run_manager.is_cancel_requested)`.
