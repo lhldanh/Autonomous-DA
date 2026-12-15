@@ -15,7 +15,7 @@ class Settings(BaseSettings):
     llm_model: str | None = None
     llm_api_key: SecretStr | None = None
     ollama_base_url: str = "http://localhost:11434"
-    llm_temperature: float = 0.0
+    llm_temperature: float | None = None  # None = provider default (some models reject 0)
     llm_timeout_s: float = 60.0
     llm_max_attempts: int = Field(default=5, ge=1)
     llm_backoff_base_s: float = 1.0

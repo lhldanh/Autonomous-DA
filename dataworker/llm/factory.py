@@ -40,7 +40,7 @@ def build_hosted(settings: Settings) -> tuple[BaseChatModel, str]:
         base_url=settings.llm_base_url or None,
         model=settings.llm_model,
         api_key=settings.llm_api_key,
-        temperature=settings.llm_temperature,
+        temperature=settings.llm_temperature,  # None: provider default, not sent
         timeout=settings.llm_timeout_s,
         max_retries=0,  # retries are owned by ManagedChatModel
     )

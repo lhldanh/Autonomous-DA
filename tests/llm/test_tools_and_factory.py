@@ -99,3 +99,12 @@ def test_hosted_defaults_to_openai_without_base_url(monkeypatch):
     )
     assert captured["base_url"] is None
     assert captured["model"] == "some-model"
+
+
+def test_temperature_defaults_to_provider_default(monkeypatch):
+    captured = _fake_module(monkeypatch, "langchain_openai", "ChatOpenAI")
+    base = {"llm_provider": "hosted", "llm_model": "m", "llm_api_key": "placeholder"}
+    get_chat_model(_settings(**base))
+    assert captured["temperature"] is None
+    get_chat_model(_settings(**base, llm_temperature=0.0))
+    assert captured["temperature"] == 0.0
