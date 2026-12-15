@@ -14,6 +14,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 
 from dataworker.api.errors import ApiError, install_error_handlers
+from dataworker.api.memory_routes import install_memory_routes
 from dataworker.api.models import (
     AgentList,
     AnswerRequest,
@@ -31,6 +32,7 @@ from dataworker.api.service import ApiDeps, ConflictError, RunService, ThreadRun
 from dataworker.api.settings import ApiSettings
 from dataworker.api.static import mount_web
 from dataworker.db.models import AnalysisRun
+from dataworker.memory import MemoryManager
 from dataworker.replay import BodyLimitMiddleware, SecurityHeadersMiddleware
 
 _RUN_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
@@ -38,7 +40,9 @@ _ARTIFACT_ID = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 SSE_HEADERS = {"Cache-Control": "no-cache", "X-Accel-Buffering": "no", "Connection": "keep-alive"}
 
 
-def create_app(deps: ApiDeps, settings: ApiSettings | None = None) -> FastAPI:
+def create_app(
+    deps: ApiDeps, settings: ApiSettings | None = None, memory: MemoryManager | None = None
+) -> FastAPI:
     cfg = settings or ApiSettings()
     runner = deps.runner or ThreadRunner(cfg.max_concurrent_runs)
     limiter = deps.rate_limiter or InMemoryRateLimiter(cfg.rate_limit_per_minute)
@@ -283,5 +287,6 @@ def create_app(deps: ApiDeps, settings: ApiSettings | None = None) -> FastAPI:
         except (OSError, ValueError, KeyError) as exc:
             raise ApiError(404, "artifact_not_found", "artifact data is not available") from exc
 
+    install_memory_routes(app, memory, cfg)  # /memory review API (docs/api.md)
     mount_web(app)  # last: the static console at `/` must not shadow any API route
     return app

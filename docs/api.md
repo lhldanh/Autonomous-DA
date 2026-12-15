@@ -1,7 +1,7 @@
 # HTTP API
 
 Code: `dataworker/api/` (`server.py` routes, `service.py` run orchestration, `models.py`,
-`errors.py`, `ratelimit.py`, `settings.py`, `runtime.py` production wiring, `memory.py` in-memory
+`errors.py`, `ratelimit.py`, `settings.py`, `memory_routes.py` (the `/memory` review API), `runtime.py` production wiring, `memory.py` in-memory
 run store). Start it with `uvicorn dataworker.api:app --port 7860` (the container entrypoint
 `apps.api.main:app` is the same app). Nothing connects to Postgres, Spark or the model at import
 time; those are created when the first run starts.
@@ -41,6 +41,39 @@ objective + options + key returns the same run (`created: false`) and does not s
 says whether a `succeeded` run has a complete report. `budgets_used` and `report` come from the
 live graph state while this process holds the run, and from the `final_report` event
 (clipped to 12 000 characters) otherwise; `budgets_used` is `null` after a restart.
+
+## Memory review (`/memory`, ADA-307)
+
+`create_app(deps, settings, memory=manager)`; `create_default_app` passes a Postgres-backed
+`MemoryManager`. Every route goes through the manager as a `human_reviewer` (`docs/memory.md`);
+nothing here touches a store. All take `?workspace=` (default `default`, `[A-Za-z0-9_.-]{1,64}`).
+
+Authorisation: the API has no user model, so every route needs the `X-Memory-Admin-Token` header
+equal to `MEMORY_ADMIN_TOKEN` (constant-time comparison). Token unset: 403 `memory_admin_disabled`
+(the feature is off); wrong or missing: 401 `unauthorized`. With `DEMO_REPLAY_ONLY=true` every
+`/memory` route is 403 `demo_replay_only`. Rate limit: `MEMORY_RATE_LIMIT_PER_MINUTE` (60) per client
+IP over all `/memory` routes, checked before the token (429 `rate_limited`, `Retry-After`).
+
+| Method and path | Purpose | Success |
+|---|---|---|
+| `GET /memory?kind=&status=&text=&limit=&offset=` | list (newest first). `text` is a case-insensitive substring of key or content (<= 200 chars); `limit` 1..100 (50), `offset` 0..10000 | 200 `{workspace_id, items, total, limit, offset}` |
+| `GET /memory/{id}` | one memory, every version of its key (oldest first) and its evidence refs | 200 `{memory, history, evidence}` |
+| `POST /memory/{id}/approve` | candidate to approved (a conflicting approved row is superseded); a stale memory is revalidated against the current snapshot | 200 memory |
+| `POST /memory/{id}/reject` | candidate or stale to rejected | 200 memory |
+| `PATCH /memory/{id}` | `{content (<= 1000), structured?}`: a new version, same status; same safety checks as an agent's text | 200 memory (the new version) |
+| `DELETE /memory/{id}` | hard delete of every version of the key | 200 `{deleted, erased: [{id, version, status}], kind, key}` (no text is returned) |
+| `POST /memory/sweep` | staleness sweep; optional body `{dataset_hash?, schema_fingerprints?}` replaces the manager's default snapshot | 200 `{workspace_id, marked}` |
+
+A memory object carries id, workspace, kind, key, version, status, content, structured,
+confidence, evidence, provenance run ids, dataset hash, `conflicts_with`, `superseded_by`,
+`status_reason`, `hit_count`, `negative_feedback`, timestamps and `expires_at`. Content and
+structured values are passed through the event redactor again before leaving the API.
+
+Errors (same `{"error": {"code", "message"}}` body): 401 `unauthorized`; 403 `memory_admin_disabled`,
+`demo_replay_only`, `memory_access_denied`; 404 `memory_not_found` (unknown, malformed or
+other-workspace id); 409 `illegal_transition`, `memory_conflict`; 422 `validation_error`,
+`edit_refused` (a safety check failed; the reason code only, never the text), `structured_too_large`;
+429 `rate_limited`; 503 `memory_unavailable` (no manager configured).
 
 ## SSE format
 
@@ -111,7 +144,7 @@ Every error is `{"error": {"code": "...", "message": "..."}}`.
 
 ## Configuration (environment)
 
-`DEMO_REPLAY_ONLY` (false), `CORS_ORIGINS` (comma-separated, empty = CORS off; credentials never
+`MEMORY_ADMIN_TOKEN` (empty: review API off), `MEMORY_RATE_LIMIT_PER_MINUTE` (60), `DEMO_REPLAY_ONLY` (false), `CORS_ORIGINS` (comma-separated, empty = CORS off; credentials never
 allowed), `MAX_OBJECTIVE_CHARS`, `RATE_LIMIT_PER_MINUTE`, `TRUST_FORWARDED_FOR` (use the first
 `X-Forwarded-For` address as the client IP; only behind a trusted proxy), `REPLAY_*` and `MAX_REQUEST_BYTES` (`docs/replay.md`), `SSE_HEARTBEAT_S`,
 `SSE_POLL_S`, `SSE_MAX_S`, `ARTIFACTS_DIR` (`.dataworker/artifacts`), `MAX_CONCURRENT_RUNS` (4).

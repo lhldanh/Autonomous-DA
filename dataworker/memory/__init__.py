@@ -1,7 +1,21 @@
 """Workspace memory (ADA-278, ADA-287): a gated, workspace-scoped store written only by the
 `MemoryManager`. See docs/memory.md."""
 
+from dataworker.memory.access import (
+    DEFAULT_POLICY,
+    MemoryAccessDenied,
+    MemoryAccessPolicy,
+    MemoryAction,
+    MemoryActor,
+    MemoryRole,
+    human_actor,
+)
 from dataworker.memory.context import memory_context_section, memory_prompt_block
+from dataworker.memory.freshness import (
+    StalenessSweeper,
+    catalog_context,
+    olist_dataset_hash,
+)
 from dataworker.memory.gate import (
     EvidenceChecker,
     GateConfig,
@@ -41,7 +55,13 @@ from dataworker.memory.retrieval import (
     render_memory,
     retrieve,
 )
-from dataworker.memory.staleness import dataset_changed, is_expired, select_stale, staleness_reason
+from dataworker.memory.staleness import (
+    StalenessContext,
+    dataset_changed,
+    is_expired,
+    select_stale,
+    staleness_reason,
+)
 from dataworker.memory.store import (
     InMemoryMemoryStore,
     MemoryReader,
@@ -50,6 +70,7 @@ from dataworker.memory.store import (
 )
 
 __all__ = [
+    "DEFAULT_POLICY",
     "EVENT_KIND",
     "LIVE_STATUSES",
     "NODE",
@@ -62,11 +83,16 @@ __all__ = [
     "IllegalMemoryTransition",
     "InMemoryMemoryStore",
     "Memory",
+    "MemoryAccessDenied",
+    "MemoryAccessPolicy",
+    "MemoryAction",
+    "MemoryActor",
     "MemoryConflict",
     "MemoryKind",
     "MemoryManager",
     "MemoryNotFound",
     "MemoryReader",
+    "MemoryRole",
     "MemoryStatus",
     "MemoryStore",
     "Outcome",
@@ -76,18 +102,23 @@ __all__ = [
     "ReflectResult",
     "Reflector",
     "RetrievedMemory",
+    "StalenessContext",
+    "StalenessSweeper",
     "StaticEvidenceChecker",
     "WriteContext",
+    "catalog_context",
     "check_content",
     "content_sha256",
     "dataset_changed",
     "evaluate",
     "extract_deterministic",
+    "human_actor",
     "is_expired",
     "memory_context_section",
     "memory_prompt_block",
     "memory_section",
     "normalize_key",
+    "olist_dataset_hash",
     "rank_memories",
     "render_memory",
     "retrieve",

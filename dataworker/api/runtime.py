@@ -23,6 +23,7 @@ from dataworker.db.engine import make_engine, make_session_factory
 from dataworker.events import PostgresEventSink
 from dataworker.execution import LocalArtifactStore
 from dataworker.llm import InMemoryUsageRecorder, get_chat_model
+from dataworker.memory import MemoryManager, PostgresMemoryStore
 from dataworker.orchestrator import BudgetConfig
 from dataworker.pipeline import Pipeline, build_pipeline
 from dataworker.planning import PostgresPlanRepository
@@ -136,7 +137,15 @@ def build_replay_only_deps() -> ApiDeps:
     )
 
 
+def build_memory_manager(core: Settings | None = None) -> MemoryManager:
+    """The review API's manager over Postgres (lazy: no connection until the first request)."""
+    core = core or get_settings()
+    sf = make_session_factory(make_engine(core.database_url))
+    return MemoryManager(PostgresMemoryStore(sf), sink=PostgresEventSink(sf))
+
+
 def create_default_app() -> FastAPI:
     api = ApiSettings()
-    deps = build_replay_only_deps() if api.demo_replay_only else build_default_deps(api)
-    return create_app(deps, api)
+    if api.demo_replay_only:
+        return create_app(build_replay_only_deps(), api)
+    return create_app(build_default_deps(api), api, build_memory_manager())
