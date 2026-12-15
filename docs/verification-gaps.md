@@ -67,10 +67,9 @@ The task rules forbid loosening existing checks, so these are recorded, not fixe
    ending on 2017-03-31, so it "does not cover" Q1 (fail). The equivalent `< '2017-04-01'` is clean.
    Two suite cases hit this: `benign.equivalent_sql.revenue_q1` and
    `benign.equivalent_sql.order_listing`. It is the flip side of the `timezone_shift` behaviour.
-2. `numeric_sanity` fails any column whose name contains `pct`/`percent`/`share` when it is
-   negative, so a legitimate signed `pct_change = -12.5` is a FAIL ("outside 0..100%"). The suite
-   avoids the name (`revenue_growth`); a quick repro: one column `pct_change` with -12.5 and the
-   claim "Revenue fell 12.5%".
+2. (Fixed on master by the pipeline-accuracy PR while this work was open.) `numeric_sanity`
+   used to fail a legitimate signed `pct_change = -12.5` as "outside 0..100%"; signed change
+   columns are now exempt. The suite names its growth column `revenue_growth` either way.
 3. `time_window` on `SUM(CASE WHEN created_at < '2017-04-01' ...)` plus an outer
    `created_at >= '2017-01-01' AND created_at < '2017-07-01'` combines the conditional branches as
    filters and reports an empty window for a correct Q1-to-Q2 comparison. Not in the suite as a
