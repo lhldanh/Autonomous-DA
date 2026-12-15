@@ -19,6 +19,7 @@ class DirectAnswer:
 
     columns: list[str]
     rows: list[list[Any]]
+    truncated: bool = False  # the producer capped the rows; the comparator then fails the run
 
 
 @dataclass(slots=True)
@@ -31,6 +32,14 @@ class SolverOutput:
     input_tokens: int = 0
     output_tokens: int = 0
     model_versions: list[str] = field(default_factory=list)
+    # Optional, filled by richer solvers (the full pipeline); all default to "not applicable".
+    report: str | None = None  # final free-text report (input of the optional LLM judge)
+    evidence: str | None = None  # markdown of the table the answer was taken from
+    steps: int | None = None  # plan steps executed
+    clarified: bool = False  # a clarification was asked (or, non-interactive, would have been)
+    assumptions: list[str] = field(default_factory=list)  # defaults assumed instead of asking
+    answer_source: str | None = None  # "artifact" | "report"
+    pipeline_status: str | None = None  # succeeded | partial | paused | error
 
 
 @runtime_checkable
