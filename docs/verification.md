@@ -142,6 +142,56 @@ re-derives the claim from the data instead of judging the investigator's work.
 Tests: `tests/verification/test_agent.py` (scripted model, offline). Security view of the same
 agent: `docs/security.md`.
 
+## Fault injection and ablation
+
+`dataworker/eval/faults.py` (catalogue), `dataworker/eval/fault_ablation.py` (runner) and
+`benchmarks/reports/fault_ablation_offline.{md,json}` (committed offline report). Gaps found are
+in `docs/verification-gaps.md`.
+
+**Catalogue.** 26 deterministic fault injectors, each with a known ground truth ("this run's
+final answer is wrong"), over 8 scenarios on an in-memory sqlite database with real SQL: wrong
+join (fan-out), dropped WHERE, off-by-one and timezone date boundaries, wrong aggregate, wrong
+denominator (above 100% and plausible), `COUNT(col)` vs `COUNT(*)`, cents vs units, percent x100
+and fraction-labeled-percent, injected `LIMIT`, stale artifact, evidence from another run,
+finding without evidence, altered claim figure, rounding that changes a conclusion, flipped
+direction, swapped ranking, wrong grain, dropped `DISTINCT`, duplicate rows, report figure altered
+and an invented report claim. 65 benign perturbations (SQL formatting, column/row order, alias
+rename, equivalent SQL, claim/report formatting, extra column, dtype, "12.3k") and one unperturbed
+control per scenario measure false positives. The pipeline is faithful to what it computed: a
+faulty SQL yields a faulty table and a claim that matches it, which is the case a verifier is for.
+
+**Ablation.** Layers are evaluated once per case and a configuration flags a case when any of
+its layers reaches FAIL: `none`, `l1_legacy` (original 7 checks), `l1` (+ new checks), `l1+l3`,
+`l1+l3+l2`, `l1+l3+l2+l2b`. Output: detection (true positive), false positives on benign and on
+unperturbed runs, repair success (a scripted repairer regenerates the correct run, which must
+then pass the same configuration), Wilson 95% intervals, a per-category table and a
+marginal-value table (what each layer adds, its solo flags, overlap with earlier layers, change
+in false positives).
+
+```bash
+uv run python -m dataworker.eval.faults                       # writes benchmarks/reports/
+uv run python -m dataworker.eval.faults --config l1,l1+l3 --stdout
+uv run python -m dataworker.eval.faults --config my.json      # {"configs": [...], "critic_recall": 0.8}
+uv run python -m dataworker.eval.faults --real                # critic with get_chat_model; costs tokens
+```
+
+**What the offline numbers mean.** L1 and L3 results are real measurements of deterministic code
+on this suite. The critic (L2) and verifier (L2b) are scripted: the critic is the real `LlmCritic`
+parsing path over a fake chat model whose verdict is drawn from a configurable recall and
+false-positive rate (blind to report-only faults); the verifier "re-derives" the correct values
+and the production `compare_values`/`decide` code judges them, so it is structurally blind to
+direction words, entity names and report prose. Their recall is an input, so their rows validate
+the harness arithmetic and say nothing about any model. `--real` measures the critic; the
+verifier has no real mode here (it needs a sandbox gateway). The repairer is an oracle: repair
+rates show that flag, repair and re-verify close the loop, not repair quality.
+
+**New L1 checks** (`consistency.py`, appended to `ALL_CHECKS`, the new default of
+`verify_deterministic`; `DEFAULT_CHECKS` is unchanged): `limit_truncation` (LIMIT n hit and the
+claim counts it), `ratio_bounds` (share/rate above 100%), `near_miss_number` (a figure within 15%
+of an unmatched cell), `direction_consistency` ("fell 12%" beside a positive growth column),
+`distinct_claim` ("unique" claim, COUNT without DISTINCT) and `duplicate_rows` (repeated rows and
+ids behind a counted claim). A test asserts the benign false-positive count does not rise.
+
 ## Not done / follow-ups
 
 - Wiring `make_verify_node` into the real run pipeline and feeding `audit_report` into the Report

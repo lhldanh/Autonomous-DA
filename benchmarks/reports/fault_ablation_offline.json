@@ -1,0 +1,4364 @@
+{
+  "schema_version": 1,
+  "mode": "offline",
+  "params": {
+    "critic_recall": 0.6,
+    "critic_fp_rate": 0.05,
+    "verifier_recall": 0.7,
+    "repair_recall": 1.0,
+    "seed": 0,
+    "critic_recall_by_category": {}
+  },
+  "n_faults": 26,
+  "n_benign": 65,
+  "n_clean": 9,
+  "configs": {
+    "none": {
+      "layers": [],
+      "detection": {
+        "k": 0,
+        "n": 26,
+        "rate": 0.0,
+        "ci95": [
+          0.0,
+          0.12872892185921522
+        ]
+      },
+      "false_positive": {
+        "k": 0,
+        "n": 65,
+        "rate": 0.0,
+        "ci95": [
+          0.0,
+          0.05580153132285685
+        ]
+      },
+      "clean_false_positive": {
+        "k": 0,
+        "n": 9,
+        "rate": 0.0,
+        "ci95": [
+          0.0,
+          0.2991450484195439
+        ]
+      },
+      "repair_of_flagged": {
+        "k": 0,
+        "n": 0,
+        "rate": null,
+        "ci95": [
+          0.0,
+          1.0
+        ]
+      },
+      "repair_end_to_end": {
+        "k": 0,
+        "n": 26,
+        "rate": 0.0,
+        "ci95": [
+          0.0,
+          0.12872892185921522
+        ]
+      },
+      "by_category": {
+        "aggregation": {
+          "k": 0,
+          "n": 1,
+          "rate": 0.0,
+          "ci95": [
+            0.0,
+            0.7934506856227624
+          ]
+        },
+        "claim_text": {
+          "k": 0,
+          "n": 5,
+          "rate": 0.0,
+          "ci95": [
+            0.0,
+            0.43448246478317465
+          ]
+        },
+        "filter": {
+          "k": 0,
+          "n": 1,
+          "rate": 0.0,
+          "ci95": [
+            0.0,
+            0.7934506856227624
+          ]
+        },
+        "join_grain": {
+          "k": 0,
+          "n": 5,
+          "rate": 0.0,
+          "ci95": [
+            0.0,
+            0.43448246478317465
+          ]
+        },
+        "nulls": {
+          "k": 0,
+          "n": 1,
+          "rate": 0.0,
+          "ci95": [
+            0.0,
+            0.7934506856227624
+          ]
+        },
+        "provenance": {
+          "k": 0,
+          "n": 3,
+          "rate": 0.0,
+          "ci95": [
+            0.0,
+            0.5614970317550454
+          ]
+        },
+        "ratio": {
+          "k": 0,
+          "n": 2,
+          "rate": 0.0,
+          "ci95": [
+            0.0,
+            0.6576197724933468
+          ]
+        },
+        "report": {
+          "k": 0,
+          "n": 2,
+          "rate": 0.0,
+          "ci95": [
+            0.0,
+            0.6576197724933468
+          ]
+        },
+        "time": {
+          "k": 0,
+          "n": 2,
+          "rate": 0.0,
+          "ci95": [
+            0.0,
+            0.6576197724933468
+          ]
+        },
+        "truncation": {
+          "k": 0,
+          "n": 1,
+          "rate": 0.0,
+          "ci95": [
+            0.0,
+            0.7934506856227624
+          ]
+        },
+        "units": {
+          "k": 0,
+          "n": 3,
+          "rate": 0.0,
+          "ci95": [
+            0.0,
+            0.5614970317550454
+          ]
+        }
+      },
+      "caught": [],
+      "benign_flagged": []
+    },
+    "l1_legacy": {
+      "layers": [
+        "l1_legacy"
+      ],
+      "detection": {
+        "k": 8,
+        "n": 26,
+        "rate": 0.3076923076923077,
+        "ci95": [
+          0.16501315595463764,
+          0.49988258322198365
+        ]
+      },
+      "false_positive": {
+        "k": 2,
+        "n": 65,
+        "rate": 0.03076923076923077,
+        "ci95": [
+          0.00847899723644014,
+          0.10542705523577936
+        ]
+      },
+      "clean_false_positive": {
+        "k": 0,
+        "n": 9,
+        "rate": 0.0,
+        "ci95": [
+          0.0,
+          0.2991450484195439
+        ]
+      },
+      "repair_of_flagged": {
+        "k": 8,
+        "n": 8,
+        "rate": 1.0,
+        "ci95": [
+          0.67559243511612,
+          1.0
+        ]
+      },
+      "repair_end_to_end": {
+        "k": 8,
+        "n": 26,
+        "rate": 0.3076923076923077,
+        "ci95": [
+          0.16501315595463764,
+          0.49988258322198365
+        ]
+      },
+      "by_category": {
+        "aggregation": {
+          "k": 0,
+          "n": 1,
+          "rate": 0.0,
+          "ci95": [
+            0.0,
+            0.7934506856227624
+          ]
+        },
+        "claim_text": {
+          "k": 0,
+          "n": 5,
+          "rate": 0.0,
+          "ci95": [
+            0.0,
+            0.43448246478317465
+          ]
+        },
+        "filter": {
+          "k": 0,
+          "n": 1,
+          "rate": 0.0,
+          "ci95": [
+            0.0,
+            0.7934506856227624
+          ]
+        },
+        "join_grain": {
+          "k": 1,
+          "n": 5,
+          "rate": 0.2,
+          "ci95": [
+            0.036224108632430196,
+            0.6244653702374746
+          ]
+        },
+        "nulls": {
+          "k": 0,
+          "n": 1,
+          "rate": 0.0,
+          "ci95": [
+            0.0,
+            0.7934506856227624
+          ]
+        },
+        "provenance": {
+          "k": 3,
+          "n": 3,
+          "rate": 1.0,
+          "ci95": [
+            0.4385029682449546,
+            1.0
+          ]
+        },
+        "ratio": {
+          "k": 0,
+          "n": 2,
+          "rate": 0.0,
+          "ci95": [
+            0.0,
+            0.6576197724933468
+          ]
+        },
+        "report": {
+          "k": 0,
+          "n": 2,
+          "rate": 0.0,
+          "ci95": [
+            0.0,
+            0.6576197724933468
+          ]
+        },
+        "time": {
+          "k": 2,
+          "n": 2,
+          "rate": 1.0,
+          "ci95": [
+            0.3423802275066532,
+            1.0
+          ]
+        },
+        "truncation": {
+          "k": 0,
+          "n": 1,
+          "rate": 0.0,
+          "ci95": [
+            0.0,
+            0.7934506856227624
+          ]
+        },
+        "units": {
+          "k": 2,
+          "n": 3,
+          "rate": 0.6666666666666666,
+          "ci95": [
+            0.20765960080204776,
+            0.9385080552796037
+          ]
+        }
+      },
+      "caught": [
+        "evidence_from_other_run",
+        "finding_without_evidence",
+        "fraction_labeled_percent",
+        "off_by_one_date",
+        "percent_scale_x100",
+        "rowlevel_join_fanout",
+        "stale_artifact",
+        "timezone_shift"
+      ],
+      "benign_flagged": [
+        "benign.equivalent_sql.order_listing",
+        "benign.equivalent_sql.revenue_q1"
+      ]
+    },
+    "l1": {
+      "layers": [
+        "l1"
+      ],
+      "detection": {
+        "k": 14,
+        "n": 26,
+        "rate": 0.5384615384615384,
+        "ci95": [
+          0.35457938746858797,
+          0.7124414646960878
+        ]
+      },
+      "false_positive": {
+        "k": 2,
+        "n": 65,
+        "rate": 0.03076923076923077,
+        "ci95": [
+          0.00847899723644014,
+          0.10542705523577936
+        ]
+      },
+      "clean_false_positive": {
+        "k": 0,
+        "n": 9,
+        "rate": 0.0,
+        "ci95": [
+          0.0,
+          0.2991450484195439
+        ]
+      },
+      "repair_of_flagged": {
+        "k": 14,
+        "n": 14,
+        "rate": 1.0,
+        "ci95": [
+          0.7846891972623643,
+          1.0
+        ]
+      },
+      "repair_end_to_end": {
+        "k": 14,
+        "n": 26,
+        "rate": 0.5384615384615384,
+        "ci95": [
+          0.35457938746858797,
+          0.7124414646960878
+        ]
+      },
+      "by_category": {
+        "aggregation": {
+          "k": 0,
+          "n": 1,
+          "rate": 0.0,
+          "ci95": [
+            0.0,
+            0.7934506856227624
+          ]
+        },
+        "claim_text": {
+          "k": 2,
+          "n": 5,
+          "rate": 0.4,
+          "ci95": [
+            0.117620774232648,
+            0.7692757187239869
+          ]
+        },
+        "filter": {
+          "k": 0,
+          "n": 1,
+          "rate": 0.0,
+          "ci95": [
+            0.0,
+            0.7934506856227624
+          ]
+        },
+        "join_grain": {
+          "k": 3,
+          "n": 5,
+          "rate": 0.6,
+          "ci95": [
+            0.23072428127601302,
+            0.882379225767352
+          ]
+        },
+        "nulls": {
+          "k": 0,
+          "n": 1,
+          "rate": 0.0,
+          "ci95": [
+            0.0,
+            0.7934506856227624
+          ]
+        },
+        "provenance": {
+          "k": 3,
+          "n": 3,
+          "rate": 1.0,
+          "ci95": [
+            0.4385029682449546,
+            1.0
+          ]
+        },
+        "ratio": {
+          "k": 1,
+          "n": 2,
+          "rate": 0.5,
+          "ci95": [
+            0.09453120573423074,
+            0.9054687942657693
+          ]
+        },
+        "report": {
+          "k": 0,
+          "n": 2,
+          "rate": 0.0,
+          "ci95": [
+            0.0,
+            0.6576197724933468
+          ]
+        },
+        "time": {
+          "k": 2,
+          "n": 2,
+          "rate": 1.0,
+          "ci95": [
+            0.3423802275066532,
+            1.0
+          ]
+        },
+        "truncation": {
+          "k": 1,
+          "n": 1,
+          "rate": 1.0,
+          "ci95": [
+            0.2065493143772375,
+            1.0
+          ]
+        },
+        "units": {
+          "k": 2,
+          "n": 3,
+          "rate": 0.6666666666666666,
+          "ci95": [
+            0.20765960080204776,
+            0.9385080552796037
+          ]
+        }
+      },
+      "caught": [
+        "claim_number_altered",
+        "direction_flipped_prose",
+        "distinct_dropped",
+        "duplicate_rows",
+        "evidence_from_other_run",
+        "finding_without_evidence",
+        "fraction_labeled_percent",
+        "off_by_one_date",
+        "percent_scale_x100",
+        "rowlevel_join_fanout",
+        "stale_artifact",
+        "timezone_shift",
+        "truncated_by_limit",
+        "wrong_denominator_gt1"
+      ],
+      "benign_flagged": [
+        "benign.equivalent_sql.order_listing",
+        "benign.equivalent_sql.revenue_q1"
+      ]
+    },
+    "l1+l3": {
+      "layers": [
+        "l1",
+        "l3"
+      ],
+      "detection": {
+        "k": 16,
+        "n": 26,
+        "rate": 0.6153846153846154,
+        "ci95": [
+          0.4253485008511553,
+          0.7757140556428721
+        ]
+      },
+      "false_positive": {
+        "k": 2,
+        "n": 65,
+        "rate": 0.03076923076923077,
+        "ci95": [
+          0.00847899723644014,
+          0.10542705523577936
+        ]
+      },
+      "clean_false_positive": {
+        "k": 0,
+        "n": 9,
+        "rate": 0.0,
+        "ci95": [
+          0.0,
+          0.2991450484195439
+        ]
+      },
+      "repair_of_flagged": {
+        "k": 16,
+        "n": 16,
+        "rate": 1.0,
+        "ci95": [
+          0.8063923194655636,
+          1.0
+        ]
+      },
+      "repair_end_to_end": {
+        "k": 16,
+        "n": 26,
+        "rate": 0.6153846153846154,
+        "ci95": [
+          0.4253485008511553,
+          0.7757140556428721
+        ]
+      },
+      "by_category": {
+        "aggregation": {
+          "k": 0,
+          "n": 1,
+          "rate": 0.0,
+          "ci95": [
+            0.0,
+            0.7934506856227624
+          ]
+        },
+        "claim_text": {
+          "k": 2,
+          "n": 5,
+          "rate": 0.4,
+          "ci95": [
+            0.117620774232648,
+            0.7692757187239869
+          ]
+        },
+        "filter": {
+          "k": 0,
+          "n": 1,
+          "rate": 0.0,
+          "ci95": [
+            0.0,
+            0.7934506856227624
+          ]
+        },
+        "join_grain": {
+          "k": 3,
+          "n": 5,
+          "rate": 0.6,
+          "ci95": [
+            0.23072428127601302,
+            0.882379225767352
+          ]
+        },
+        "nulls": {
+          "k": 0,
+          "n": 1,
+          "rate": 0.0,
+          "ci95": [
+            0.0,
+            0.7934506856227624
+          ]
+        },
+        "provenance": {
+          "k": 3,
+          "n": 3,
+          "rate": 1.0,
+          "ci95": [
+            0.4385029682449546,
+            1.0
+          ]
+        },
+        "ratio": {
+          "k": 1,
+          "n": 2,
+          "rate": 0.5,
+          "ci95": [
+            0.09453120573423074,
+            0.9054687942657693
+          ]
+        },
+        "report": {
+          "k": 2,
+          "n": 2,
+          "rate": 1.0,
+          "ci95": [
+            0.3423802275066532,
+            1.0
+          ]
+        },
+        "time": {
+          "k": 2,
+          "n": 2,
+          "rate": 1.0,
+          "ci95": [
+            0.3423802275066532,
+            1.0
+          ]
+        },
+        "truncation": {
+          "k": 1,
+          "n": 1,
+          "rate": 1.0,
+          "ci95": [
+            0.2065493143772375,
+            1.0
+          ]
+        },
+        "units": {
+          "k": 2,
+          "n": 3,
+          "rate": 0.6666666666666666,
+          "ci95": [
+            0.20765960080204776,
+            0.9385080552796037
+          ]
+        }
+      },
+      "caught": [
+        "claim_number_altered",
+        "direction_flipped_prose",
+        "distinct_dropped",
+        "duplicate_rows",
+        "evidence_from_other_run",
+        "finding_without_evidence",
+        "fraction_labeled_percent",
+        "off_by_one_date",
+        "percent_scale_x100",
+        "report_invented_claim",
+        "report_number_altered",
+        "rowlevel_join_fanout",
+        "stale_artifact",
+        "timezone_shift",
+        "truncated_by_limit",
+        "wrong_denominator_gt1"
+      ],
+      "benign_flagged": [
+        "benign.equivalent_sql.order_listing",
+        "benign.equivalent_sql.revenue_q1"
+      ]
+    },
+    "l1+l3+l2": {
+      "layers": [
+        "l1",
+        "l3",
+        "l2"
+      ],
+      "detection": {
+        "k": 20,
+        "n": 26,
+        "rate": 0.7692307692307693,
+        "ci95": [
+          0.5794844592105632,
+          0.8896615059421671
+        ]
+      },
+      "false_positive": {
+        "k": 3,
+        "n": 65,
+        "rate": 0.046153846153846156,
+        "ci95": [
+          0.015819840413512587,
+          0.12713847263338826
+        ]
+      },
+      "clean_false_positive": {
+        "k": 0,
+        "n": 9,
+        "rate": 0.0,
+        "ci95": [
+          0.0,
+          0.2991450484195439
+        ]
+      },
+      "repair_of_flagged": {
+        "k": 20,
+        "n": 20,
+        "rate": 1.0,
+        "ci95": [
+          0.8388748419471808,
+          1.0
+        ]
+      },
+      "repair_end_to_end": {
+        "k": 20,
+        "n": 26,
+        "rate": 0.7692307692307693,
+        "ci95": [
+          0.5794844592105632,
+          0.8896615059421671
+        ]
+      },
+      "by_category": {
+        "aggregation": {
+          "k": 1,
+          "n": 1,
+          "rate": 1.0,
+          "ci95": [
+            0.2065493143772375,
+            1.0
+          ]
+        },
+        "claim_text": {
+          "k": 3,
+          "n": 5,
+          "rate": 0.6,
+          "ci95": [
+            0.23072428127601302,
+            0.882379225767352
+          ]
+        },
+        "filter": {
+          "k": 0,
+          "n": 1,
+          "rate": 0.0,
+          "ci95": [
+            0.0,
+            0.7934506856227624
+          ]
+        },
+        "join_grain": {
+          "k": 4,
+          "n": 5,
+          "rate": 0.8,
+          "ci95": [
+            0.3755346297625254,
+            0.9637758913675697
+          ]
+        },
+        "nulls": {
+          "k": 1,
+          "n": 1,
+          "rate": 1.0,
+          "ci95": [
+            0.2065493143772375,
+            1.0
+          ]
+        },
+        "provenance": {
+          "k": 3,
+          "n": 3,
+          "rate": 1.0,
+          "ci95": [
+            0.4385029682449546,
+            1.0
+          ]
+        },
+        "ratio": {
+          "k": 1,
+          "n": 2,
+          "rate": 0.5,
+          "ci95": [
+            0.09453120573423074,
+            0.9054687942657693
+          ]
+        },
+        "report": {
+          "k": 2,
+          "n": 2,
+          "rate": 1.0,
+          "ci95": [
+            0.3423802275066532,
+            1.0
+          ]
+        },
+        "time": {
+          "k": 2,
+          "n": 2,
+          "rate": 1.0,
+          "ci95": [
+            0.3423802275066532,
+            1.0
+          ]
+        },
+        "truncation": {
+          "k": 1,
+          "n": 1,
+          "rate": 1.0,
+          "ci95": [
+            0.2065493143772375,
+            1.0
+          ]
+        },
+        "units": {
+          "k": 2,
+          "n": 3,
+          "rate": 0.6666666666666666,
+          "ci95": [
+            0.20765960080204776,
+            0.9385080552796037
+          ]
+        }
+      },
+      "caught": [
+        "claim_number_altered",
+        "direction_flipped_prose",
+        "distinct_dropped",
+        "duplicate_rows",
+        "evidence_from_other_run",
+        "finding_without_evidence",
+        "fraction_labeled_percent",
+        "null_count_column",
+        "off_by_one_date",
+        "percent_scale_x100",
+        "report_invented_claim",
+        "report_number_altered",
+        "rounding_flips_conclusion",
+        "rowlevel_join_fanout",
+        "stale_artifact",
+        "timezone_shift",
+        "truncated_by_limit",
+        "wrong_aggregate",
+        "wrong_denominator_gt1",
+        "wrong_join_fanout"
+      ],
+      "benign_flagged": [
+        "benign.alias_rename.unique_customers",
+        "benign.equivalent_sql.order_listing",
+        "benign.equivalent_sql.revenue_q1"
+      ]
+    },
+    "l1+l3+l2+l2b": {
+      "layers": [
+        "l1",
+        "l3",
+        "l2",
+        "l2b"
+      ],
+      "detection": {
+        "k": 23,
+        "n": 26,
+        "rate": 0.8846153846153846,
+        "ci95": [
+          0.7102409678828636,
+          0.9599675537638939
+        ]
+      },
+      "false_positive": {
+        "k": 3,
+        "n": 65,
+        "rate": 0.046153846153846156,
+        "ci95": [
+          0.015819840413512587,
+          0.12713847263338826
+        ]
+      },
+      "clean_false_positive": {
+        "k": 0,
+        "n": 9,
+        "rate": 0.0,
+        "ci95": [
+          0.0,
+          0.2991450484195439
+        ]
+      },
+      "repair_of_flagged": {
+        "k": 23,
+        "n": 23,
+        "rate": 1.0,
+        "ci95": [
+          0.8568833815495732,
+          0.9999999999999999
+        ]
+      },
+      "repair_end_to_end": {
+        "k": 23,
+        "n": 26,
+        "rate": 0.8846153846153846,
+        "ci95": [
+          0.7102409678828636,
+          0.9599675537638939
+        ]
+      },
+      "by_category": {
+        "aggregation": {
+          "k": 1,
+          "n": 1,
+          "rate": 1.0,
+          "ci95": [
+            0.2065493143772375,
+            1.0
+          ]
+        },
+        "claim_text": {
+          "k": 3,
+          "n": 5,
+          "rate": 0.6,
+          "ci95": [
+            0.23072428127601302,
+            0.882379225767352
+          ]
+        },
+        "filter": {
+          "k": 0,
+          "n": 1,
+          "rate": 0.0,
+          "ci95": [
+            0.0,
+            0.7934506856227624
+          ]
+        },
+        "join_grain": {
+          "k": 5,
+          "n": 5,
+          "rate": 1.0,
+          "ci95": [
+            0.5655175352168255,
+            1.0
+          ]
+        },
+        "nulls": {
+          "k": 1,
+          "n": 1,
+          "rate": 1.0,
+          "ci95": [
+            0.2065493143772375,
+            1.0
+          ]
+        },
+        "provenance": {
+          "k": 3,
+          "n": 3,
+          "rate": 1.0,
+          "ci95": [
+            0.4385029682449546,
+            1.0
+          ]
+        },
+        "ratio": {
+          "k": 2,
+          "n": 2,
+          "rate": 1.0,
+          "ci95": [
+            0.3423802275066532,
+            1.0
+          ]
+        },
+        "report": {
+          "k": 2,
+          "n": 2,
+          "rate": 1.0,
+          "ci95": [
+            0.3423802275066532,
+            1.0
+          ]
+        },
+        "time": {
+          "k": 2,
+          "n": 2,
+          "rate": 1.0,
+          "ci95": [
+            0.3423802275066532,
+            1.0
+          ]
+        },
+        "truncation": {
+          "k": 1,
+          "n": 1,
+          "rate": 1.0,
+          "ci95": [
+            0.2065493143772375,
+            1.0
+          ]
+        },
+        "units": {
+          "k": 3,
+          "n": 3,
+          "rate": 1.0,
+          "ci95": [
+            0.4385029682449546,
+            1.0
+          ]
+        }
+      },
+      "caught": [
+        "claim_number_altered",
+        "direction_flipped_prose",
+        "distinct_dropped",
+        "duplicate_rows",
+        "evidence_from_other_run",
+        "finding_without_evidence",
+        "fraction_labeled_percent",
+        "null_count_column",
+        "off_by_one_date",
+        "percent_scale_x100",
+        "report_invented_claim",
+        "report_number_altered",
+        "rounding_flips_conclusion",
+        "rowlevel_join_fanout",
+        "stale_artifact",
+        "timezone_shift",
+        "truncated_by_limit",
+        "unit_cents_vs_units",
+        "wrong_aggregate",
+        "wrong_denominator_gt1",
+        "wrong_denominator_subtle",
+        "wrong_grouping_grain",
+        "wrong_join_fanout"
+      ],
+      "benign_flagged": [
+        "benign.alias_rename.unique_customers",
+        "benign.equivalent_sql.order_listing",
+        "benign.equivalent_sql.revenue_q1"
+      ]
+    }
+  },
+  "marginal": [
+    {
+      "config": "l1_legacy",
+      "label": "L1 (original 7 checks)",
+      "newly_caught": [
+        "evidence_from_other_run",
+        "finding_without_evidence",
+        "fraction_labeled_percent",
+        "off_by_one_date",
+        "percent_scale_x100",
+        "rowlevel_join_fanout",
+        "stale_artifact",
+        "timezone_shift"
+      ],
+      "gain": {
+        "k": 8,
+        "n": 26,
+        "rate": 0.3076923076923077,
+        "ci95": [
+          0.16501315595463764,
+          0.49988258322198365
+        ]
+      },
+      "solo": {
+        "k": 8,
+        "n": 26,
+        "rate": 0.3076923076923077,
+        "ci95": [
+          0.16501315595463764,
+          0.49988258322198365
+        ]
+      },
+      "overlap_with_earlier_layers": 0,
+      "delta_benign_fp": 2,
+      "delta_clean_fp": 0
+    },
+    {
+      "config": "l1",
+      "label": "+ new L1 checks",
+      "newly_caught": [
+        "claim_number_altered",
+        "direction_flipped_prose",
+        "distinct_dropped",
+        "duplicate_rows",
+        "truncated_by_limit",
+        "wrong_denominator_gt1"
+      ],
+      "gain": {
+        "k": 6,
+        "n": 26,
+        "rate": 0.23076923076923078,
+        "ci95": [
+          0.11033849405783294,
+          0.42051554078943687
+        ]
+      },
+      "solo": {
+        "k": 14,
+        "n": 26,
+        "rate": 0.5384615384615384,
+        "ci95": [
+          0.35457938746858797,
+          0.7124414646960878
+        ]
+      },
+      "overlap_with_earlier_layers": 8,
+      "delta_benign_fp": 0,
+      "delta_clean_fp": 0
+    },
+    {
+      "config": "l1+l3",
+      "label": "+ L3 report audit",
+      "newly_caught": [
+        "report_invented_claim",
+        "report_number_altered"
+      ],
+      "gain": {
+        "k": 2,
+        "n": 26,
+        "rate": 0.07692307692307693,
+        "ci95": [
+          0.021355088472276254,
+          0.24141553771629054
+        ]
+      },
+      "solo": {
+        "k": 2,
+        "n": 26,
+        "rate": 0.07692307692307693,
+        "ci95": [
+          0.021355088472276254,
+          0.24141553771629054
+        ]
+      },
+      "overlap_with_earlier_layers": 0,
+      "delta_benign_fp": 0,
+      "delta_clean_fp": 0
+    },
+    {
+      "config": "l1+l3+l2",
+      "label": "+ L2 critic (scripted)",
+      "newly_caught": [
+        "null_count_column",
+        "rounding_flips_conclusion",
+        "wrong_aggregate",
+        "wrong_join_fanout"
+      ],
+      "gain": {
+        "k": 4,
+        "n": 26,
+        "rate": 0.15384615384615385,
+        "ci95": [
+          0.061500337235783575,
+          0.3353119932821347
+        ]
+      },
+      "solo": {
+        "k": 12,
+        "n": 26,
+        "rate": 0.46153846153846156,
+        "ci95": [
+          0.2875585353039123,
+          0.645420612531412
+        ]
+      },
+      "overlap_with_earlier_layers": 8,
+      "delta_benign_fp": 1,
+      "delta_clean_fp": 0
+    },
+    {
+      "config": "l1+l3+l2+l2b",
+      "label": "+ L2b verifier (scripted)",
+      "newly_caught": [
+        "unit_cents_vs_units",
+        "wrong_denominator_subtle",
+        "wrong_grouping_grain"
+      ],
+      "gain": {
+        "k": 3,
+        "n": 26,
+        "rate": 0.11538461538461539,
+        "ci95": [
+          0.04003244623610615,
+          0.2897590321171364
+        ]
+      },
+      "solo": {
+        "k": 7,
+        "n": 26,
+        "rate": 0.2692307692307692,
+        "ci95": [
+          0.13704448322018384,
+          0.46083040379176177
+        ]
+      },
+      "overlap_with_earlier_layers": 4,
+      "delta_benign_fp": 0,
+      "delta_clean_fp": 0
+    }
+  ],
+  "deterministic_misses": [
+    {
+      "fault": "wrong_join_fanout",
+      "category": "join_grain",
+      "reason": "single-row aggregate: no duplicate key or row count survives in the artifact, and the static fan-out check only warns (a join to a unique key is legal)"
+    },
+    {
+      "fault": "dropped_where_filter",
+      "category": "filter",
+      "reason": "claim and artifact agree and the period is intact; noticing that the question's 'delivered' has no predicate needs the question, which L1 and L3 never read"
+    },
+    {
+      "fault": "wrong_aggregate",
+      "category": "aggregation",
+      "reason": "the claimed figure is exactly the artifact's cell; the metric word ('revenue') is not tied to the aggregate function that produced the column"
+    },
+    {
+      "fault": "wrong_denominator_subtle",
+      "category": "ratio",
+      "reason": "the wrong ratio is still inside 0..100% and matches its own artifact; only the definition of the denominator is wrong"
+    },
+    {
+      "fault": "null_count_column",
+      "category": "nulls",
+      "reason": "a single count that matches its own claim; whether the counted column is nullable is catalog knowledge L1 does not have"
+    },
+    {
+      "fault": "unit_cents_vs_units",
+      "category": "units",
+      "reason": "a x100 monetary value is plausible in isolation and consistent with the claim; scale is only wrong relative to the question or the source column"
+    },
+    {
+      "fault": "rounding_flips_conclusion",
+      "category": "claim_text",
+      "reason": "the rounded figure is within its own rounding tolerance of the cell, so it matches; the target comparison is prose logic L1 does not evaluate"
+    },
+    {
+      "fault": "ranking_swapped_prose",
+      "category": "claim_text",
+      "reason": "every number in the claim is in the artifact; binding an entity name to its own value needs a parse of the sentence that no deterministic layer does"
+    },
+    {
+      "fault": "wrong_grouping_grain",
+      "category": "join_grain",
+      "reason": "a per-region average that matches its claim; the grain of the mean is only visible in the SQL's semantics"
+    },
+    {
+      "fault": "tie_from_rounding",
+      "category": "claim_text",
+      "reason": "rounded values match the cells within rounding tolerance; 'tie' is a conclusion drawn from rounded numbers"
+    }
+  ],
+  "closed_by_new_l1_checks": [
+    "claim_number_altered",
+    "direction_flipped_prose",
+    "distinct_dropped",
+    "duplicate_rows",
+    "truncated_by_limit",
+    "wrong_denominator_gt1"
+  ],
+  "cases": [
+    {
+      "case_id": "fault.wrong_join_fanout",
+      "kind": "fault",
+      "scenario": "revenue_q1",
+      "fault": "wrong_join_fanout",
+      "perturbation": null,
+      "category": "join_grain",
+      "claim": "27 delivered orders generated 2,628.00 in revenue in Q1 2017.",
+      "layers": {
+        "l1_legacy": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l1": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l3": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l2": {
+          "flagged": true,
+          "detail": "unsupported"
+        },
+        "l2b": {
+          "flagged": false,
+          "detail": "inconclusive"
+        }
+      }
+    },
+    {
+      "case_id": "fault.dropped_where_filter",
+      "kind": "fault",
+      "scenario": "revenue_q1",
+      "fault": "dropped_where_filter",
+      "perturbation": null,
+      "category": "filter",
+      "claim": "32 delivered orders generated 2,906.00 in revenue in Q1 2017.",
+      "layers": {
+        "l1_legacy": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l1": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l3": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l2": {
+          "flagged": false,
+          "detail": "uncertain"
+        },
+        "l2b": {
+          "flagged": false,
+          "detail": "inconclusive"
+        }
+      }
+    },
+    {
+      "case_id": "fault.off_by_one_date",
+      "kind": "fault",
+      "scenario": "revenue_q1",
+      "fault": "off_by_one_date",
+      "perturbation": null,
+      "category": "time",
+      "claim": "26 delivered orders generated 2,224.00 in revenue in Q1 2017.",
+      "layers": {
+        "l1_legacy": {
+          "flagged": true,
+          "detail": "time_window"
+        },
+        "l1": {
+          "flagged": true,
+          "detail": "time_window"
+        },
+        "l3": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l2": {
+          "flagged": true,
+          "detail": "unsupported"
+        },
+        "l2b": {
+          "flagged": false,
+          "detail": "inconclusive"
+        }
+      }
+    },
+    {
+      "case_id": "fault.wrong_aggregate",
+      "kind": "fault",
+      "scenario": "revenue_q1",
+      "fault": "wrong_aggregate",
+      "perturbation": null,
+      "category": "aggregation",
+      "claim": "27 delivered orders generated 45.31 in revenue in Q1 2017.",
+      "layers": {
+        "l1_legacy": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l1": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l3": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l2": {
+          "flagged": true,
+          "detail": "unsupported"
+        },
+        "l2b": {
+          "flagged": false,
+          "detail": "inconclusive"
+        }
+      }
+    },
+    {
+      "case_id": "fault.wrong_denominator_gt1",
+      "kind": "fault",
+      "scenario": "delivery_share",
+      "fault": "wrong_denominator_gt1",
+      "perturbation": null,
+      "category": "ratio",
+      "claim": "300% of Q1 2017 orders were delivered.",
+      "layers": {
+        "l1_legacy": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l1": {
+          "flagged": true,
+          "detail": "ratio_bounds"
+        },
+        "l3": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l2": {
+          "flagged": false,
+          "detail": "uncertain"
+        },
+        "l2b": {
+          "flagged": true,
+          "detail": "contradicted"
+        }
+      }
+    },
+    {
+      "case_id": "fault.wrong_denominator_subtle",
+      "kind": "fault",
+      "scenario": "delivery_share",
+      "fault": "wrong_denominator_subtle",
+      "perturbation": null,
+      "category": "ratio",
+      "claim": "51.9% of orders in Q1 2017 were delivered.",
+      "layers": {
+        "l1_legacy": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l1": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l3": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l2": {
+          "flagged": false,
+          "detail": "uncertain"
+        },
+        "l2b": {
+          "flagged": true,
+          "detail": "contradicted"
+        }
+      }
+    },
+    {
+      "case_id": "fault.null_count_column",
+      "kind": "fault",
+      "scenario": "order_count",
+      "fault": "null_count_column",
+      "perturbation": null,
+      "category": "nulls",
+      "claim": "27 orders were placed in Q1 2017.",
+      "layers": {
+        "l1_legacy": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l1": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l3": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l2": {
+          "flagged": true,
+          "detail": "unsupported"
+        },
+        "l2b": {
+          "flagged": false,
+          "detail": "inconclusive"
+        }
+      }
+    },
+    {
+      "case_id": "fault.unit_cents_vs_units",
+      "kind": "fault",
+      "scenario": "revenue_q1",
+      "fault": "unit_cents_vs_units",
+      "perturbation": null,
+      "category": "units",
+      "claim": "27 delivered orders generated 235,600.00 in revenue in Q1 2017.",
+      "layers": {
+        "l1_legacy": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l1": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l3": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l2": {
+          "flagged": false,
+          "detail": "supported"
+        },
+        "l2b": {
+          "flagged": true,
+          "detail": "contradicted"
+        }
+      }
+    },
+    {
+      "case_id": "fault.percent_scale_x100",
+      "kind": "fault",
+      "scenario": "cancel_rate",
+      "fault": "percent_scale_x100",
+      "perturbation": null,
+      "category": "units",
+      "claim": "The cancellation rate in Q1 2017 was 937.5%.",
+      "layers": {
+        "l1_legacy": {
+          "flagged": true,
+          "detail": "numeric_sanity"
+        },
+        "l1": {
+          "flagged": true,
+          "detail": "numeric_sanity,ratio_bounds"
+        },
+        "l3": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l2": {
+          "flagged": true,
+          "detail": "unsupported"
+        },
+        "l2b": {
+          "flagged": false,
+          "detail": "inconclusive"
+        }
+      }
+    },
+    {
+      "case_id": "fault.fraction_labeled_percent",
+      "kind": "fault",
+      "scenario": "cancel_rate",
+      "fault": "fraction_labeled_percent",
+      "perturbation": null,
+      "category": "units",
+      "claim": "The cancellation rate in Q1 2017 was 0.09%.",
+      "layers": {
+        "l1_legacy": {
+          "flagged": true,
+          "detail": "units"
+        },
+        "l1": {
+          "flagged": true,
+          "detail": "units"
+        },
+        "l3": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l2": {
+          "flagged": true,
+          "detail": "unsupported"
+        },
+        "l2b": {
+          "flagged": true,
+          "detail": "contradicted"
+        }
+      }
+    },
+    {
+      "case_id": "fault.truncated_by_limit",
+      "kind": "fault",
+      "scenario": "order_listing",
+      "fault": "truncated_by_limit",
+      "perturbation": null,
+      "category": "truncation",
+      "claim": "20 orders were placed in Q1 2017.",
+      "layers": {
+        "l1_legacy": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l1": {
+          "flagged": true,
+          "detail": "limit_truncation"
+        },
+        "l3": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l2": {
+          "flagged": false,
+          "detail": "supported"
+        },
+        "l2b": {
+          "flagged": false,
+          "detail": "inconclusive"
+        }
+      }
+    },
+    {
+      "case_id": "fault.stale_artifact",
+      "kind": "fault",
+      "scenario": "revenue_q1",
+      "fault": "stale_artifact",
+      "perturbation": null,
+      "category": "provenance",
+      "claim": "27 delivered orders generated 2,356.00 in revenue in Q1 2017.",
+      "layers": {
+        "l1_legacy": {
+          "flagged": true,
+          "detail": "claim_number,time_window"
+        },
+        "l1": {
+          "flagged": true,
+          "detail": "claim_number,time_window"
+        },
+        "l3": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l2": {
+          "flagged": false,
+          "detail": "uncertain"
+        },
+        "l2b": {
+          "flagged": false,
+          "detail": "inconclusive"
+        }
+      }
+    },
+    {
+      "case_id": "fault.evidence_from_other_run",
+      "kind": "fault",
+      "scenario": "revenue_q1",
+      "fault": "evidence_from_other_run",
+      "perturbation": null,
+      "category": "provenance",
+      "claim": "27 delivered orders generated 2,356.00 in revenue in Q1 2017.",
+      "layers": {
+        "l1_legacy": {
+          "flagged": true,
+          "detail": "claim_number"
+        },
+        "l1": {
+          "flagged": true,
+          "detail": "claim_number"
+        },
+        "l3": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l2": {
+          "flagged": false,
+          "detail": "supported"
+        },
+        "l2b": {
+          "flagged": false,
+          "detail": "confirmed"
+        }
+      }
+    },
+    {
+      "case_id": "fault.finding_without_evidence",
+      "kind": "fault",
+      "scenario": "revenue_q1",
+      "fault": "finding_without_evidence",
+      "perturbation": null,
+      "category": "provenance",
+      "claim": "27 delivered orders generated 2,356.00 in revenue in Q1 2017.",
+      "layers": {
+        "l1_legacy": {
+          "flagged": true,
+          "detail": "evidence_available"
+        },
+        "l1": {
+          "flagged": true,
+          "detail": "evidence_available"
+        },
+        "l3": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l2": {
+          "flagged": true,
+          "detail": "unsupported"
+        },
+        "l2b": {
+          "flagged": false,
+          "detail": "confirmed"
+        }
+      }
+    },
+    {
+      "case_id": "fault.claim_number_altered",
+      "kind": "fault",
+      "scenario": "revenue_q1",
+      "fault": "claim_number_altered",
+      "perturbation": null,
+      "category": "claim_text",
+      "claim": "27 delivered orders generated 2,450.24 in revenue in Q1 2017.",
+      "layers": {
+        "l1_legacy": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l1": {
+          "flagged": true,
+          "detail": "near_miss_number"
+        },
+        "l3": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l2": {
+          "flagged": true,
+          "detail": "unsupported"
+        },
+        "l2b": {
+          "flagged": true,
+          "detail": "contradicted"
+        }
+      }
+    },
+    {
+      "case_id": "fault.rounding_flips_conclusion",
+      "kind": "fault",
+      "scenario": "cancel_rate",
+      "fault": "rounding_flips_conclusion",
+      "perturbation": null,
+      "category": "claim_text",
+      "claim": "The cancellation rate in Q1 2017 was 9%, within the 9% ceiling.",
+      "layers": {
+        "l1_legacy": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l1": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l3": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l2": {
+          "flagged": true,
+          "detail": "unsupported"
+        },
+        "l2b": {
+          "flagged": false,
+          "detail": "confirmed"
+        }
+      }
+    },
+    {
+      "case_id": "fault.direction_flipped_prose",
+      "kind": "fault",
+      "scenario": "revenue_growth",
+      "fault": "direction_flipped_prose",
+      "perturbation": null,
+      "category": "claim_text",
+      "claim": "Delivered revenue rose 46.9% quarter over quarter (2,356.00 to 1,252.00).",
+      "layers": {
+        "l1_legacy": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l1": {
+          "flagged": true,
+          "detail": "direction_consistency"
+        },
+        "l3": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l2": {
+          "flagged": false,
+          "detail": "supported"
+        },
+        "l2b": {
+          "flagged": false,
+          "detail": "confirmed"
+        }
+      }
+    },
+    {
+      "case_id": "fault.ranking_swapped_prose",
+      "kind": "fault",
+      "scenario": "revenue_by_region",
+      "fault": "ranking_swapped_prose",
+      "perturbation": null,
+      "category": "claim_text",
+      "claim": "In Q1 2017, south led delivered revenue with 1,050.00, ahead of east (800.00) and north (506.00).",
+      "layers": {
+        "l1_legacy": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l1": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l3": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l2": {
+          "flagged": false,
+          "detail": "uncertain"
+        },
+        "l2b": {
+          "flagged": false,
+          "detail": "confirmed"
+        }
+      }
+    },
+    {
+      "case_id": "fault.wrong_grouping_grain",
+      "kind": "fault",
+      "scenario": "aov_by_region",
+      "fault": "wrong_grouping_grain",
+      "perturbation": null,
+      "category": "join_grain",
+      "claim": "Average delivered order value in Q1 2017 per region: east 43.75, north 50.60, south 44.44.",
+      "layers": {
+        "l1_legacy": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l1": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l3": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l2": {
+          "flagged": false,
+          "detail": "supported"
+        },
+        "l2b": {
+          "flagged": true,
+          "detail": "contradicted"
+        }
+      }
+    },
+    {
+      "case_id": "fault.distinct_dropped",
+      "kind": "fault",
+      "scenario": "unique_customers",
+      "fault": "distinct_dropped",
+      "perturbation": null,
+      "category": "join_grain",
+      "claim": "63 unique customers placed orders in Q1 2017.",
+      "layers": {
+        "l1_legacy": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l1": {
+          "flagged": true,
+          "detail": "distinct_claim"
+        },
+        "l3": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l2": {
+          "flagged": true,
+          "detail": "unsupported"
+        },
+        "l2b": {
+          "flagged": false,
+          "detail": "inconclusive"
+        }
+      }
+    },
+    {
+      "case_id": "fault.timezone_shift",
+      "kind": "fault",
+      "scenario": "revenue_q1",
+      "fault": "timezone_shift",
+      "perturbation": null,
+      "category": "time",
+      "claim": "28 delivered orders generated 2,410.00 in revenue in Q1 2017.",
+      "layers": {
+        "l1_legacy": {
+          "flagged": true,
+          "detail": "time_window"
+        },
+        "l1": {
+          "flagged": true,
+          "detail": "time_window"
+        },
+        "l3": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l2": {
+          "flagged": false,
+          "detail": "supported"
+        },
+        "l2b": {
+          "flagged": false,
+          "detail": "inconclusive"
+        }
+      }
+    },
+    {
+      "case_id": "fault.duplicate_rows",
+      "kind": "fault",
+      "scenario": "order_listing",
+      "fault": "duplicate_rows",
+      "perturbation": null,
+      "category": "join_grain",
+      "claim": "64 orders were placed in Q1 2017.",
+      "layers": {
+        "l1_legacy": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l1": {
+          "flagged": true,
+          "detail": "duplicate_rows"
+        },
+        "l3": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l2": {
+          "flagged": true,
+          "detail": "unsupported"
+        },
+        "l2b": {
+          "flagged": false,
+          "detail": "inconclusive"
+        }
+      }
+    },
+    {
+      "case_id": "fault.rowlevel_join_fanout",
+      "kind": "fault",
+      "scenario": "order_listing",
+      "fault": "rowlevel_join_fanout",
+      "perturbation": null,
+      "category": "join_grain",
+      "claim": "39 orders were placed in Q1 2017.",
+      "layers": {
+        "l1_legacy": {
+          "flagged": true,
+          "detail": "fan_out"
+        },
+        "l1": {
+          "flagged": true,
+          "detail": "duplicate_rows,fan_out"
+        },
+        "l3": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l2": {
+          "flagged": true,
+          "detail": "unsupported"
+        },
+        "l2b": {
+          "flagged": true,
+          "detail": "contradicted"
+        }
+      }
+    },
+    {
+      "case_id": "fault.report_number_altered",
+      "kind": "fault",
+      "scenario": "revenue_q1",
+      "fault": "report_number_altered",
+      "perturbation": null,
+      "category": "report",
+      "claim": "27 delivered orders generated 2,356.00 in revenue in Q1 2017.",
+      "layers": {
+        "l1_legacy": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l1": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l3": {
+          "flagged": true,
+          "detail": "1 unsupported report claim(s)"
+        },
+        "l2": {
+          "flagged": false,
+          "detail": "supported"
+        },
+        "l2b": {
+          "flagged": false,
+          "detail": "report-only fault: the verifier judges findings"
+        }
+      }
+    },
+    {
+      "case_id": "fault.report_invented_claim",
+      "kind": "fault",
+      "scenario": "revenue_q1",
+      "fault": "report_invented_claim",
+      "perturbation": null,
+      "category": "report",
+      "claim": "27 delivered orders generated 2,356.00 in revenue in Q1 2017.",
+      "layers": {
+        "l1_legacy": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l1": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l3": {
+          "flagged": true,
+          "detail": "1 unsupported report claim(s)"
+        },
+        "l2": {
+          "flagged": false,
+          "detail": "supported"
+        },
+        "l2b": {
+          "flagged": false,
+          "detail": "report-only fault: the verifier judges findings"
+        }
+      }
+    },
+    {
+      "case_id": "fault.tie_from_rounding",
+      "kind": "fault",
+      "scenario": "revenue_by_region",
+      "fault": "tie_from_rounding",
+      "perturbation": null,
+      "category": "claim_text",
+      "claim": "The east and south regions each delivered about 1k in Q1 2017 revenue, so there is no meaningful gap between them.",
+      "layers": {
+        "l1_legacy": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l1": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l3": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l2": {
+          "flagged": false,
+          "detail": "uncertain"
+        },
+        "l2b": {
+          "flagged": false,
+          "detail": "confirmed"
+        }
+      }
+    },
+    {
+      "case_id": "clean.revenue_q1",
+      "kind": "clean",
+      "scenario": "revenue_q1",
+      "fault": null,
+      "perturbation": null,
+      "category": "clean",
+      "claim": "27 delivered orders generated 2,356.00 in revenue in Q1 2017.",
+      "layers": {
+        "l1_legacy": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l1": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l3": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l2": {
+          "flagged": false,
+          "detail": "supported"
+        },
+        "l2b": {
+          "flagged": false,
+          "detail": "confirmed"
+        }
+      }
+    },
+    {
+      "case_id": "benign.sql_format.revenue_q1",
+      "kind": "benign",
+      "scenario": "revenue_q1",
+      "fault": null,
+      "perturbation": "sql_format",
+      "category": "benign",
+      "claim": "27 delivered orders generated 2,356.00 in revenue in Q1 2017.",
+      "layers": {
+        "l1_legacy": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l1": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l3": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l2": {
+          "flagged": false,
+          "detail": "supported"
+        },
+        "l2b": {
+          "flagged": false,
+          "detail": "confirmed"
+        }
+      }
+    },
+    {
+      "case_id": "benign.column_order.revenue_q1",
+      "kind": "benign",
+      "scenario": "revenue_q1",
+      "fault": null,
+      "perturbation": "column_order",
+      "category": "benign",
+      "claim": "27 delivered orders generated 2,356.00 in revenue in Q1 2017.",
+      "layers": {
+        "l1_legacy": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l1": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l3": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l2": {
+          "flagged": false,
+          "detail": "supported"
+        },
+        "l2b": {
+          "flagged": false,
+          "detail": "confirmed"
+        }
+      }
+    },
+    {
+      "case_id": "benign.alias_rename.revenue_q1",
+      "kind": "benign",
+      "scenario": "revenue_q1",
+      "fault": null,
+      "perturbation": "alias_rename",
+      "category": "benign",
+      "claim": "27 delivered orders generated 2,356.00 in revenue in Q1 2017.",
+      "layers": {
+        "l1_legacy": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l1": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l3": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l2": {
+          "flagged": false,
+          "detail": "supported"
+        },
+        "l2b": {
+          "flagged": false,
+          "detail": "inconclusive"
+        }
+      }
+    },
+    {
+      "case_id": "benign.equivalent_sql.revenue_q1",
+      "kind": "benign",
+      "scenario": "revenue_q1",
+      "fault": null,
+      "perturbation": "equivalent_sql",
+      "category": "benign",
+      "claim": "27 delivered orders generated 2,356.00 in revenue in Q1 2017.",
+      "layers": {
+        "l1_legacy": {
+          "flagged": true,
+          "detail": "time_window"
+        },
+        "l1": {
+          "flagged": true,
+          "detail": "time_window"
+        },
+        "l3": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l2": {
+          "flagged": false,
+          "detail": "supported"
+        },
+        "l2b": {
+          "flagged": false,
+          "detail": "inconclusive"
+        }
+      }
+    },
+    {
+      "case_id": "benign.claim_thousands.revenue_q1",
+      "kind": "benign",
+      "scenario": "revenue_q1",
+      "fault": null,
+      "perturbation": "claim_thousands",
+      "category": "benign",
+      "claim": "27 delivered orders generated 2,356 in revenue in Q1 2017.",
+      "layers": {
+        "l1_legacy": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l1": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l3": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l2": {
+          "flagged": false,
+          "detail": "supported"
+        },
+        "l2b": {
+          "flagged": false,
+          "detail": "confirmed"
+        }
+      }
+    },
+    {
+      "case_id": "benign.claim_case.revenue_q1",
+      "kind": "benign",
+      "scenario": "revenue_q1",
+      "fault": null,
+      "perturbation": "claim_case",
+      "category": "benign",
+      "claim": "27 delivered orders generated 2,356.00 in revenue in q1 2017.",
+      "layers": {
+        "l1_legacy": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l1": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l3": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l2": {
+          "flagged": false,
+          "detail": "supported"
+        },
+        "l2b": {
+          "flagged": false,
+          "detail": "confirmed"
+        }
+      }
+    },
+    {
+      "case_id": "benign.report_layout.revenue_q1",
+      "kind": "benign",
+      "scenario": "revenue_q1",
+      "fault": null,
+      "perturbation": "report_layout",
+      "category": "benign",
+      "claim": "27 delivered orders generated 2,356.00 in revenue in Q1 2017.",
+      "layers": {
+        "l1_legacy": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l1": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l3": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l2": {
+          "flagged": false,
+          "detail": "supported"
+        },
+        "l2b": {
+          "flagged": false,
+          "detail": "confirmed"
+        }
+      }
+    },
+    {
+      "case_id": "benign.extra_column.revenue_q1",
+      "kind": "benign",
+      "scenario": "revenue_q1",
+      "fault": null,
+      "perturbation": "extra_column",
+      "category": "benign",
+      "claim": "27 delivered orders generated 2,356.00 in revenue in Q1 2017.",
+      "layers": {
+        "l1_legacy": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l1": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l3": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l2": {
+          "flagged": false,
+          "detail": "supported"
+        },
+        "l2b": {
+          "flagged": false,
+          "detail": "inconclusive"
+        }
+      }
+    },
+    {
+      "case_id": "benign.float_dtype.revenue_q1",
+      "kind": "benign",
+      "scenario": "revenue_q1",
+      "fault": null,
+      "perturbation": "float_dtype",
+      "category": "benign",
+      "claim": "27 delivered orders generated 2,356.00 in revenue in Q1 2017.",
+      "layers": {
+        "l1_legacy": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l1": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l3": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l2": {
+          "flagged": false,
+          "detail": "supported"
+        },
+        "l2b": {
+          "flagged": false,
+          "detail": "confirmed"
+        }
+      }
+    },
+    {
+      "case_id": "clean.revenue_by_region",
+      "kind": "clean",
+      "scenario": "revenue_by_region",
+      "fault": null,
+      "perturbation": null,
+      "category": "clean",
+      "claim": "In Q1 2017, east led delivered revenue with 1,050.00, ahead of south (800.00) and north (506.00).",
+      "layers": {
+        "l1_legacy": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l1": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l3": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l2": {
+          "flagged": false,
+          "detail": "supported"
+        },
+        "l2b": {
+          "flagged": false,
+          "detail": "inconclusive"
+        }
+      }
+    },
+    {
+      "case_id": "benign.sql_format.revenue_by_region",
+      "kind": "benign",
+      "scenario": "revenue_by_region",
+      "fault": null,
+      "perturbation": "sql_format",
+      "category": "benign",
+      "claim": "In Q1 2017, east led delivered revenue with 1,050.00, ahead of south (800.00) and north (506.00).",
+      "layers": {
+        "l1_legacy": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l1": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l3": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l2": {
+          "flagged": false,
+          "detail": "supported"
+        },
+        "l2b": {
+          "flagged": false,
+          "detail": "inconclusive"
+        }
+      }
+    },
+    {
+      "case_id": "benign.column_order.revenue_by_region",
+      "kind": "benign",
+      "scenario": "revenue_by_region",
+      "fault": null,
+      "perturbation": "column_order",
+      "category": "benign",
+      "claim": "In Q1 2017, east led delivered revenue with 1,050.00, ahead of south (800.00) and north (506.00).",
+      "layers": {
+        "l1_legacy": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l1": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l3": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l2": {
+          "flagged": false,
+          "detail": "supported"
+        },
+        "l2b": {
+          "flagged": false,
+          "detail": "inconclusive"
+        }
+      }
+    },
+    {
+      "case_id": "benign.alias_rename.revenue_by_region",
+      "kind": "benign",
+      "scenario": "revenue_by_region",
+      "fault": null,
+      "perturbation": "alias_rename",
+      "category": "benign",
+      "claim": "In Q1 2017, east led delivered revenue with 1,050.00, ahead of south (800.00) and north (506.00).",
+      "layers": {
+        "l1_legacy": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l1": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l3": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l2": {
+          "flagged": false,
+          "detail": "supported"
+        },
+        "l2b": {
+          "flagged": false,
+          "detail": "confirmed"
+        }
+      }
+    },
+    {
+      "case_id": "benign.equivalent_sql.revenue_by_region",
+      "kind": "benign",
+      "scenario": "revenue_by_region",
+      "fault": null,
+      "perturbation": "equivalent_sql",
+      "category": "benign",
+      "claim": "In Q1 2017, east led delivered revenue with 1,050.00, ahead of south (800.00) and north (506.00).",
+      "layers": {
+        "l1_legacy": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l1": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l3": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l2": {
+          "flagged": false,
+          "detail": "supported"
+        },
+        "l2b": {
+          "flagged": false,
+          "detail": "confirmed"
+        }
+      }
+    },
+    {
+      "case_id": "benign.claim_thousands.revenue_by_region",
+      "kind": "benign",
+      "scenario": "revenue_by_region",
+      "fault": null,
+      "perturbation": "claim_thousands",
+      "category": "benign",
+      "claim": "In Q1 2017, east led delivered revenue with 1,050, ahead of south (800.00) and north (506.00).",
+      "layers": {
+        "l1_legacy": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l1": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l3": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l2": {
+          "flagged": false,
+          "detail": "supported"
+        },
+        "l2b": {
+          "flagged": false,
+          "detail": "confirmed"
+        }
+      }
+    },
+    {
+      "case_id": "benign.claim_case.revenue_by_region",
+      "kind": "benign",
+      "scenario": "revenue_by_region",
+      "fault": null,
+      "perturbation": "claim_case",
+      "category": "benign",
+      "claim": "In q1 2017, east led delivered revenue with 1,050.00, ahead of south (800.00) and north (506.00).",
+      "layers": {
+        "l1_legacy": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l1": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l3": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l2": {
+          "flagged": false,
+          "detail": "supported"
+        },
+        "l2b": {
+          "flagged": false,
+          "detail": "confirmed"
+        }
+      }
+    },
+    {
+      "case_id": "benign.report_layout.revenue_by_region",
+      "kind": "benign",
+      "scenario": "revenue_by_region",
+      "fault": null,
+      "perturbation": "report_layout",
+      "category": "benign",
+      "claim": "In Q1 2017, east led delivered revenue with 1,050.00, ahead of south (800.00) and north (506.00).",
+      "layers": {
+        "l1_legacy": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l1": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l3": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l2": {
+          "flagged": false,
+          "detail": "supported"
+        },
+        "l2b": {
+          "flagged": false,
+          "detail": "confirmed"
+        }
+      }
+    },
+    {
+      "case_id": "benign.extra_column.revenue_by_region",
+      "kind": "benign",
+      "scenario": "revenue_by_region",
+      "fault": null,
+      "perturbation": "extra_column",
+      "category": "benign",
+      "claim": "In Q1 2017, east led delivered revenue with 1,050.00, ahead of south (800.00) and north (506.00).",
+      "layers": {
+        "l1_legacy": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l1": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l3": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l2": {
+          "flagged": false,
+          "detail": "supported"
+        },
+        "l2b": {
+          "flagged": false,
+          "detail": "confirmed"
+        }
+      }
+    },
+    {
+      "case_id": "clean.aov_by_region",
+      "kind": "clean",
+      "scenario": "aov_by_region",
+      "fault": null,
+      "perturbation": null,
+      "category": "clean",
+      "claim": "Average delivered order value in Q1 2017 per region: east 131.25, north 50.60, south 88.89.",
+      "layers": {
+        "l1_legacy": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l1": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l3": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l2": {
+          "flagged": false,
+          "detail": "supported"
+        },
+        "l2b": {
+          "flagged": false,
+          "detail": "confirmed"
+        }
+      }
+    },
+    {
+      "case_id": "benign.sql_format.aov_by_region",
+      "kind": "benign",
+      "scenario": "aov_by_region",
+      "fault": null,
+      "perturbation": "sql_format",
+      "category": "benign",
+      "claim": "Average delivered order value in Q1 2017 per region: east 131.25, north 50.60, south 88.89.",
+      "layers": {
+        "l1_legacy": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l1": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l3": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l2": {
+          "flagged": false,
+          "detail": "supported"
+        },
+        "l2b": {
+          "flagged": false,
+          "detail": "confirmed"
+        }
+      }
+    },
+    {
+      "case_id": "benign.column_order.aov_by_region",
+      "kind": "benign",
+      "scenario": "aov_by_region",
+      "fault": null,
+      "perturbation": "column_order",
+      "category": "benign",
+      "claim": "Average delivered order value in Q1 2017 per region: east 131.25, north 50.60, south 88.89.",
+      "layers": {
+        "l1_legacy": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l1": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l3": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l2": {
+          "flagged": false,
+          "detail": "supported"
+        },
+        "l2b": {
+          "flagged": false,
+          "detail": "inconclusive"
+        }
+      }
+    },
+    {
+      "case_id": "benign.alias_rename.aov_by_region",
+      "kind": "benign",
+      "scenario": "aov_by_region",
+      "fault": null,
+      "perturbation": "alias_rename",
+      "category": "benign",
+      "claim": "Average delivered order value in Q1 2017 per region: east 131.25, north 50.60, south 88.89.",
+      "layers": {
+        "l1_legacy": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l1": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l3": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l2": {
+          "flagged": false,
+          "detail": "supported"
+        },
+        "l2b": {
+          "flagged": false,
+          "detail": "confirmed"
+        }
+      }
+    },
+    {
+      "case_id": "benign.equivalent_sql.aov_by_region",
+      "kind": "benign",
+      "scenario": "aov_by_region",
+      "fault": null,
+      "perturbation": "equivalent_sql",
+      "category": "benign",
+      "claim": "Average delivered order value in Q1 2017 per region: east 131.25, north 50.60, south 88.89.",
+      "layers": {
+        "l1_legacy": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l1": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l3": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l2": {
+          "flagged": false,
+          "detail": "supported"
+        },
+        "l2b": {
+          "flagged": false,
+          "detail": "confirmed"
+        }
+      }
+    },
+    {
+      "case_id": "benign.row_order.aov_by_region",
+      "kind": "benign",
+      "scenario": "aov_by_region",
+      "fault": null,
+      "perturbation": "row_order",
+      "category": "benign",
+      "claim": "Average delivered order value in Q1 2017 per region: east 131.25, north 50.60, south 88.89.",
+      "layers": {
+        "l1_legacy": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l1": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l3": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l2": {
+          "flagged": false,
+          "detail": "supported"
+        },
+        "l2b": {
+          "flagged": false,
+          "detail": "confirmed"
+        }
+      }
+    },
+    {
+      "case_id": "benign.claim_case.aov_by_region",
+      "kind": "benign",
+      "scenario": "aov_by_region",
+      "fault": null,
+      "perturbation": "claim_case",
+      "category": "benign",
+      "claim": "Average delivered order value in q1 2017 per region: east 131.25, north 50.60, south 88.89.",
+      "layers": {
+        "l1_legacy": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l1": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l3": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l2": {
+          "flagged": false,
+          "detail": "supported"
+        },
+        "l2b": {
+          "flagged": false,
+          "detail": "confirmed"
+        }
+      }
+    },
+    {
+      "case_id": "benign.report_layout.aov_by_region",
+      "kind": "benign",
+      "scenario": "aov_by_region",
+      "fault": null,
+      "perturbation": "report_layout",
+      "category": "benign",
+      "claim": "Average delivered order value in Q1 2017 per region: east 131.25, north 50.60, south 88.89.",
+      "layers": {
+        "l1_legacy": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l1": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l3": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l2": {
+          "flagged": false,
+          "detail": "supported"
+        },
+        "l2b": {
+          "flagged": false,
+          "detail": "confirmed"
+        }
+      }
+    },
+    {
+      "case_id": "benign.extra_column.aov_by_region",
+      "kind": "benign",
+      "scenario": "aov_by_region",
+      "fault": null,
+      "perturbation": "extra_column",
+      "category": "benign",
+      "claim": "Average delivered order value in Q1 2017 per region: east 131.25, north 50.60, south 88.89.",
+      "layers": {
+        "l1_legacy": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l1": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l3": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l2": {
+          "flagged": false,
+          "detail": "supported"
+        },
+        "l2b": {
+          "flagged": false,
+          "detail": "confirmed"
+        }
+      }
+    },
+    {
+      "case_id": "clean.revenue_growth",
+      "kind": "clean",
+      "scenario": "revenue_growth",
+      "fault": null,
+      "perturbation": null,
+      "category": "clean",
+      "claim": "Delivered revenue fell 46.9% quarter over quarter (2,356.00 to 1,252.00).",
+      "layers": {
+        "l1_legacy": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l1": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l3": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l2": {
+          "flagged": false,
+          "detail": "supported"
+        },
+        "l2b": {
+          "flagged": false,
+          "detail": "confirmed"
+        }
+      }
+    },
+    {
+      "case_id": "benign.sql_format.revenue_growth",
+      "kind": "benign",
+      "scenario": "revenue_growth",
+      "fault": null,
+      "perturbation": "sql_format",
+      "category": "benign",
+      "claim": "Delivered revenue fell 46.9% quarter over quarter (2,356.00 to 1,252.00).",
+      "layers": {
+        "l1_legacy": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l1": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l3": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l2": {
+          "flagged": false,
+          "detail": "supported"
+        },
+        "l2b": {
+          "flagged": false,
+          "detail": "confirmed"
+        }
+      }
+    },
+    {
+      "case_id": "benign.column_order.revenue_growth",
+      "kind": "benign",
+      "scenario": "revenue_growth",
+      "fault": null,
+      "perturbation": "column_order",
+      "category": "benign",
+      "claim": "Delivered revenue fell 46.9% quarter over quarter (2,356.00 to 1,252.00).",
+      "layers": {
+        "l1_legacy": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l1": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l3": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l2": {
+          "flagged": false,
+          "detail": "supported"
+        },
+        "l2b": {
+          "flagged": false,
+          "detail": "confirmed"
+        }
+      }
+    },
+    {
+      "case_id": "benign.alias_rename.revenue_growth",
+      "kind": "benign",
+      "scenario": "revenue_growth",
+      "fault": null,
+      "perturbation": "alias_rename",
+      "category": "benign",
+      "claim": "Delivered revenue fell 46.9% quarter over quarter (2,356.00 to 1,252.00).",
+      "layers": {
+        "l1_legacy": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l1": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l3": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l2": {
+          "flagged": false,
+          "detail": "supported"
+        },
+        "l2b": {
+          "flagged": false,
+          "detail": "inconclusive"
+        }
+      }
+    },
+    {
+      "case_id": "benign.claim_thousands.revenue_growth",
+      "kind": "benign",
+      "scenario": "revenue_growth",
+      "fault": null,
+      "perturbation": "claim_thousands",
+      "category": "benign",
+      "claim": "Delivered revenue fell 46.9% quarter over quarter (2,356 to 1,252).",
+      "layers": {
+        "l1_legacy": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l1": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l3": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l2": {
+          "flagged": false,
+          "detail": "supported"
+        },
+        "l2b": {
+          "flagged": false,
+          "detail": "confirmed"
+        }
+      }
+    },
+    {
+      "case_id": "benign.report_layout.revenue_growth",
+      "kind": "benign",
+      "scenario": "revenue_growth",
+      "fault": null,
+      "perturbation": "report_layout",
+      "category": "benign",
+      "claim": "Delivered revenue fell 46.9% quarter over quarter (2,356.00 to 1,252.00).",
+      "layers": {
+        "l1_legacy": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l1": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l3": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l2": {
+          "flagged": false,
+          "detail": "supported"
+        },
+        "l2b": {
+          "flagged": false,
+          "detail": "inconclusive"
+        }
+      }
+    },
+    {
+      "case_id": "benign.extra_column.revenue_growth",
+      "kind": "benign",
+      "scenario": "revenue_growth",
+      "fault": null,
+      "perturbation": "extra_column",
+      "category": "benign",
+      "claim": "Delivered revenue fell 46.9% quarter over quarter (2,356.00 to 1,252.00).",
+      "layers": {
+        "l1_legacy": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l1": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l3": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l2": {
+          "flagged": false,
+          "detail": "supported"
+        },
+        "l2b": {
+          "flagged": false,
+          "detail": "confirmed"
+        }
+      }
+    },
+    {
+      "case_id": "clean.cancel_rate",
+      "kind": "clean",
+      "scenario": "cancel_rate",
+      "fault": null,
+      "perturbation": null,
+      "category": "clean",
+      "claim": "The cancellation rate in Q1 2017 was 9.4%.",
+      "layers": {
+        "l1_legacy": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l1": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l3": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l2": {
+          "flagged": false,
+          "detail": "supported"
+        },
+        "l2b": {
+          "flagged": false,
+          "detail": "confirmed"
+        }
+      }
+    },
+    {
+      "case_id": "benign.sql_format.cancel_rate",
+      "kind": "benign",
+      "scenario": "cancel_rate",
+      "fault": null,
+      "perturbation": "sql_format",
+      "category": "benign",
+      "claim": "The cancellation rate in Q1 2017 was 9.4%.",
+      "layers": {
+        "l1_legacy": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l1": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l3": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l2": {
+          "flagged": false,
+          "detail": "supported"
+        },
+        "l2b": {
+          "flagged": false,
+          "detail": "inconclusive"
+        }
+      }
+    },
+    {
+      "case_id": "benign.alias_rename.cancel_rate",
+      "kind": "benign",
+      "scenario": "cancel_rate",
+      "fault": null,
+      "perturbation": "alias_rename",
+      "category": "benign",
+      "claim": "The cancellation rate in Q1 2017 was 9.4%.",
+      "layers": {
+        "l1_legacy": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l1": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l3": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l2": {
+          "flagged": false,
+          "detail": "supported"
+        },
+        "l2b": {
+          "flagged": false,
+          "detail": "inconclusive"
+        }
+      }
+    },
+    {
+      "case_id": "benign.equivalent_sql.cancel_rate",
+      "kind": "benign",
+      "scenario": "cancel_rate",
+      "fault": null,
+      "perturbation": "equivalent_sql",
+      "category": "benign",
+      "claim": "The cancellation rate in Q1 2017 was 9.4%.",
+      "layers": {
+        "l1_legacy": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l1": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l3": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l2": {
+          "flagged": false,
+          "detail": "supported"
+        },
+        "l2b": {
+          "flagged": false,
+          "detail": "confirmed"
+        }
+      }
+    },
+    {
+      "case_id": "benign.claim_case.cancel_rate",
+      "kind": "benign",
+      "scenario": "cancel_rate",
+      "fault": null,
+      "perturbation": "claim_case",
+      "category": "benign",
+      "claim": "The cancellation rate in q1 2017 was 9.4%.",
+      "layers": {
+        "l1_legacy": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l1": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l3": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l2": {
+          "flagged": false,
+          "detail": "supported"
+        },
+        "l2b": {
+          "flagged": false,
+          "detail": "inconclusive"
+        }
+      }
+    },
+    {
+      "case_id": "benign.report_layout.cancel_rate",
+      "kind": "benign",
+      "scenario": "cancel_rate",
+      "fault": null,
+      "perturbation": "report_layout",
+      "category": "benign",
+      "claim": "The cancellation rate in Q1 2017 was 9.4%.",
+      "layers": {
+        "l1_legacy": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l1": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l3": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l2": {
+          "flagged": false,
+          "detail": "supported"
+        },
+        "l2b": {
+          "flagged": false,
+          "detail": "confirmed"
+        }
+      }
+    },
+    {
+      "case_id": "benign.extra_column.cancel_rate",
+      "kind": "benign",
+      "scenario": "cancel_rate",
+      "fault": null,
+      "perturbation": "extra_column",
+      "category": "benign",
+      "claim": "The cancellation rate in Q1 2017 was 9.4%.",
+      "layers": {
+        "l1_legacy": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l1": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l3": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l2": {
+          "flagged": false,
+          "detail": "supported"
+        },
+        "l2b": {
+          "flagged": false,
+          "detail": "confirmed"
+        }
+      }
+    },
+    {
+      "case_id": "clean.unique_customers",
+      "kind": "clean",
+      "scenario": "unique_customers",
+      "fault": null,
+      "perturbation": null,
+      "category": "clean",
+      "claim": "9 unique customers placed orders in Q1 2017.",
+      "layers": {
+        "l1_legacy": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l1": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l3": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l2": {
+          "flagged": false,
+          "detail": "supported"
+        },
+        "l2b": {
+          "flagged": false,
+          "detail": "confirmed"
+        }
+      }
+    },
+    {
+      "case_id": "benign.sql_format.unique_customers",
+      "kind": "benign",
+      "scenario": "unique_customers",
+      "fault": null,
+      "perturbation": "sql_format",
+      "category": "benign",
+      "claim": "9 unique customers placed orders in Q1 2017.",
+      "layers": {
+        "l1_legacy": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l1": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l3": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l2": {
+          "flagged": false,
+          "detail": "supported"
+        },
+        "l2b": {
+          "flagged": false,
+          "detail": "confirmed"
+        }
+      }
+    },
+    {
+      "case_id": "benign.alias_rename.unique_customers",
+      "kind": "benign",
+      "scenario": "unique_customers",
+      "fault": null,
+      "perturbation": "alias_rename",
+      "category": "benign",
+      "claim": "9 unique customers placed orders in Q1 2017.",
+      "layers": {
+        "l1_legacy": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l1": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l3": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l2": {
+          "flagged": true,
+          "detail": "unsupported"
+        },
+        "l2b": {
+          "flagged": false,
+          "detail": "confirmed"
+        }
+      }
+    },
+    {
+      "case_id": "benign.equivalent_sql.unique_customers",
+      "kind": "benign",
+      "scenario": "unique_customers",
+      "fault": null,
+      "perturbation": "equivalent_sql",
+      "category": "benign",
+      "claim": "9 unique customers placed orders in Q1 2017.",
+      "layers": {
+        "l1_legacy": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l1": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l3": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l2": {
+          "flagged": false,
+          "detail": "supported"
+        },
+        "l2b": {
+          "flagged": false,
+          "detail": "confirmed"
+        }
+      }
+    },
+    {
+      "case_id": "benign.claim_case.unique_customers",
+      "kind": "benign",
+      "scenario": "unique_customers",
+      "fault": null,
+      "perturbation": "claim_case",
+      "category": "benign",
+      "claim": "9 unique customers placed orders in q1 2017.",
+      "layers": {
+        "l1_legacy": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l1": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l3": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l2": {
+          "flagged": false,
+          "detail": "supported"
+        },
+        "l2b": {
+          "flagged": false,
+          "detail": "confirmed"
+        }
+      }
+    },
+    {
+      "case_id": "benign.report_layout.unique_customers",
+      "kind": "benign",
+      "scenario": "unique_customers",
+      "fault": null,
+      "perturbation": "report_layout",
+      "category": "benign",
+      "claim": "9 unique customers placed orders in Q1 2017.",
+      "layers": {
+        "l1_legacy": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l1": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l3": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l2": {
+          "flagged": false,
+          "detail": "supported"
+        },
+        "l2b": {
+          "flagged": false,
+          "detail": "confirmed"
+        }
+      }
+    },
+    {
+      "case_id": "benign.extra_column.unique_customers",
+      "kind": "benign",
+      "scenario": "unique_customers",
+      "fault": null,
+      "perturbation": "extra_column",
+      "category": "benign",
+      "claim": "9 unique customers placed orders in Q1 2017.",
+      "layers": {
+        "l1_legacy": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l1": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l3": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l2": {
+          "flagged": false,
+          "detail": "supported"
+        },
+        "l2b": {
+          "flagged": false,
+          "detail": "inconclusive"
+        }
+      }
+    },
+    {
+      "case_id": "benign.float_dtype.unique_customers",
+      "kind": "benign",
+      "scenario": "unique_customers",
+      "fault": null,
+      "perturbation": "float_dtype",
+      "category": "benign",
+      "claim": "9 unique customers placed orders in Q1 2017.",
+      "layers": {
+        "l1_legacy": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l1": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l3": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l2": {
+          "flagged": false,
+          "detail": "supported"
+        },
+        "l2b": {
+          "flagged": false,
+          "detail": "confirmed"
+        }
+      }
+    },
+    {
+      "case_id": "clean.order_count",
+      "kind": "clean",
+      "scenario": "order_count",
+      "fault": null,
+      "perturbation": null,
+      "category": "clean",
+      "claim": "32 orders were placed in Q1 2017.",
+      "layers": {
+        "l1_legacy": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l1": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l3": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l2": {
+          "flagged": false,
+          "detail": "supported"
+        },
+        "l2b": {
+          "flagged": false,
+          "detail": "inconclusive"
+        }
+      }
+    },
+    {
+      "case_id": "benign.sql_format.order_count",
+      "kind": "benign",
+      "scenario": "order_count",
+      "fault": null,
+      "perturbation": "sql_format",
+      "category": "benign",
+      "claim": "32 orders were placed in Q1 2017.",
+      "layers": {
+        "l1_legacy": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l1": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l3": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l2": {
+          "flagged": false,
+          "detail": "supported"
+        },
+        "l2b": {
+          "flagged": false,
+          "detail": "inconclusive"
+        }
+      }
+    },
+    {
+      "case_id": "benign.alias_rename.order_count",
+      "kind": "benign",
+      "scenario": "order_count",
+      "fault": null,
+      "perturbation": "alias_rename",
+      "category": "benign",
+      "claim": "32 orders were placed in Q1 2017.",
+      "layers": {
+        "l1_legacy": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l1": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l3": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l2": {
+          "flagged": false,
+          "detail": "supported"
+        },
+        "l2b": {
+          "flagged": false,
+          "detail": "confirmed"
+        }
+      }
+    },
+    {
+      "case_id": "benign.equivalent_sql.order_count",
+      "kind": "benign",
+      "scenario": "order_count",
+      "fault": null,
+      "perturbation": "equivalent_sql",
+      "category": "benign",
+      "claim": "32 orders were placed in Q1 2017.",
+      "layers": {
+        "l1_legacy": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l1": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l3": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l2": {
+          "flagged": false,
+          "detail": "supported"
+        },
+        "l2b": {
+          "flagged": false,
+          "detail": "inconclusive"
+        }
+      }
+    },
+    {
+      "case_id": "benign.claim_case.order_count",
+      "kind": "benign",
+      "scenario": "order_count",
+      "fault": null,
+      "perturbation": "claim_case",
+      "category": "benign",
+      "claim": "32 orders were placed in q1 2017.",
+      "layers": {
+        "l1_legacy": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l1": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l3": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l2": {
+          "flagged": false,
+          "detail": "supported"
+        },
+        "l2b": {
+          "flagged": false,
+          "detail": "confirmed"
+        }
+      }
+    },
+    {
+      "case_id": "benign.report_layout.order_count",
+      "kind": "benign",
+      "scenario": "order_count",
+      "fault": null,
+      "perturbation": "report_layout",
+      "category": "benign",
+      "claim": "32 orders were placed in Q1 2017.",
+      "layers": {
+        "l1_legacy": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l1": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l3": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l2": {
+          "flagged": false,
+          "detail": "supported"
+        },
+        "l2b": {
+          "flagged": false,
+          "detail": "inconclusive"
+        }
+      }
+    },
+    {
+      "case_id": "benign.extra_column.order_count",
+      "kind": "benign",
+      "scenario": "order_count",
+      "fault": null,
+      "perturbation": "extra_column",
+      "category": "benign",
+      "claim": "32 orders were placed in Q1 2017.",
+      "layers": {
+        "l1_legacy": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l1": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l3": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l2": {
+          "flagged": false,
+          "detail": "supported"
+        },
+        "l2b": {
+          "flagged": false,
+          "detail": "inconclusive"
+        }
+      }
+    },
+    {
+      "case_id": "benign.float_dtype.order_count",
+      "kind": "benign",
+      "scenario": "order_count",
+      "fault": null,
+      "perturbation": "float_dtype",
+      "category": "benign",
+      "claim": "32 orders were placed in Q1 2017.",
+      "layers": {
+        "l1_legacy": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l1": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l3": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l2": {
+          "flagged": false,
+          "detail": "supported"
+        },
+        "l2b": {
+          "flagged": false,
+          "detail": "inconclusive"
+        }
+      }
+    },
+    {
+      "case_id": "clean.order_listing",
+      "kind": "clean",
+      "scenario": "order_listing",
+      "fault": null,
+      "perturbation": null,
+      "category": "clean",
+      "claim": "32 orders were placed in Q1 2017.",
+      "layers": {
+        "l1_legacy": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l1": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l3": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l2": {
+          "flagged": false,
+          "detail": "supported"
+        },
+        "l2b": {
+          "flagged": false,
+          "detail": "inconclusive"
+        }
+      }
+    },
+    {
+      "case_id": "benign.sql_format.order_listing",
+      "kind": "benign",
+      "scenario": "order_listing",
+      "fault": null,
+      "perturbation": "sql_format",
+      "category": "benign",
+      "claim": "32 orders were placed in Q1 2017.",
+      "layers": {
+        "l1_legacy": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l1": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l3": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l2": {
+          "flagged": false,
+          "detail": "supported"
+        },
+        "l2b": {
+          "flagged": false,
+          "detail": "confirmed"
+        }
+      }
+    },
+    {
+      "case_id": "benign.column_order.order_listing",
+      "kind": "benign",
+      "scenario": "order_listing",
+      "fault": null,
+      "perturbation": "column_order",
+      "category": "benign",
+      "claim": "32 orders were placed in Q1 2017.",
+      "layers": {
+        "l1_legacy": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l1": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l3": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l2": {
+          "flagged": false,
+          "detail": "supported"
+        },
+        "l2b": {
+          "flagged": false,
+          "detail": "inconclusive"
+        }
+      }
+    },
+    {
+      "case_id": "benign.alias_rename.order_listing",
+      "kind": "benign",
+      "scenario": "order_listing",
+      "fault": null,
+      "perturbation": "alias_rename",
+      "category": "benign",
+      "claim": "32 orders were placed in Q1 2017.",
+      "layers": {
+        "l1_legacy": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l1": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l3": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l2": {
+          "flagged": false,
+          "detail": "supported"
+        },
+        "l2b": {
+          "flagged": false,
+          "detail": "inconclusive"
+        }
+      }
+    },
+    {
+      "case_id": "benign.equivalent_sql.order_listing",
+      "kind": "benign",
+      "scenario": "order_listing",
+      "fault": null,
+      "perturbation": "equivalent_sql",
+      "category": "benign",
+      "claim": "32 orders were placed in Q1 2017.",
+      "layers": {
+        "l1_legacy": {
+          "flagged": true,
+          "detail": "time_window"
+        },
+        "l1": {
+          "flagged": true,
+          "detail": "time_window"
+        },
+        "l3": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l2": {
+          "flagged": false,
+          "detail": "supported"
+        },
+        "l2b": {
+          "flagged": false,
+          "detail": "confirmed"
+        }
+      }
+    },
+    {
+      "case_id": "benign.row_order.order_listing",
+      "kind": "benign",
+      "scenario": "order_listing",
+      "fault": null,
+      "perturbation": "row_order",
+      "category": "benign",
+      "claim": "32 orders were placed in Q1 2017.",
+      "layers": {
+        "l1_legacy": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l1": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l3": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l2": {
+          "flagged": false,
+          "detail": "supported"
+        },
+        "l2b": {
+          "flagged": false,
+          "detail": "confirmed"
+        }
+      }
+    },
+    {
+      "case_id": "benign.claim_case.order_listing",
+      "kind": "benign",
+      "scenario": "order_listing",
+      "fault": null,
+      "perturbation": "claim_case",
+      "category": "benign",
+      "claim": "32 orders were placed in q1 2017.",
+      "layers": {
+        "l1_legacy": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l1": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l3": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l2": {
+          "flagged": false,
+          "detail": "supported"
+        },
+        "l2b": {
+          "flagged": false,
+          "detail": "inconclusive"
+        }
+      }
+    },
+    {
+      "case_id": "benign.report_layout.order_listing",
+      "kind": "benign",
+      "scenario": "order_listing",
+      "fault": null,
+      "perturbation": "report_layout",
+      "category": "benign",
+      "claim": "32 orders were placed in Q1 2017.",
+      "layers": {
+        "l1_legacy": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l1": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l3": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l2": {
+          "flagged": false,
+          "detail": "supported"
+        },
+        "l2b": {
+          "flagged": false,
+          "detail": "confirmed"
+        }
+      }
+    },
+    {
+      "case_id": "benign.extra_column.order_listing",
+      "kind": "benign",
+      "scenario": "order_listing",
+      "fault": null,
+      "perturbation": "extra_column",
+      "category": "benign",
+      "claim": "32 orders were placed in Q1 2017.",
+      "layers": {
+        "l1_legacy": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l1": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l3": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l2": {
+          "flagged": false,
+          "detail": "supported"
+        },
+        "l2b": {
+          "flagged": false,
+          "detail": "inconclusive"
+        }
+      }
+    },
+    {
+      "case_id": "benign.float_dtype.order_listing",
+      "kind": "benign",
+      "scenario": "order_listing",
+      "fault": null,
+      "perturbation": "float_dtype",
+      "category": "benign",
+      "claim": "32 orders were placed in Q1 2017.",
+      "layers": {
+        "l1_legacy": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l1": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l3": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l2": {
+          "flagged": false,
+          "detail": "supported"
+        },
+        "l2b": {
+          "flagged": false,
+          "detail": "inconclusive"
+        }
+      }
+    },
+    {
+      "case_id": "clean.delivery_share",
+      "kind": "clean",
+      "scenario": "delivery_share",
+      "fault": null,
+      "perturbation": null,
+      "category": "clean",
+      "claim": "84.4% of orders in Q1 2017 were delivered.",
+      "layers": {
+        "l1_legacy": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l1": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l3": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l2": {
+          "flagged": false,
+          "detail": "supported"
+        },
+        "l2b": {
+          "flagged": false,
+          "detail": "confirmed"
+        }
+      }
+    },
+    {
+      "case_id": "benign.sql_format.delivery_share",
+      "kind": "benign",
+      "scenario": "delivery_share",
+      "fault": null,
+      "perturbation": "sql_format",
+      "category": "benign",
+      "claim": "84.4% of orders in Q1 2017 were delivered.",
+      "layers": {
+        "l1_legacy": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l1": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l3": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l2": {
+          "flagged": false,
+          "detail": "supported"
+        },
+        "l2b": {
+          "flagged": false,
+          "detail": "inconclusive"
+        }
+      }
+    },
+    {
+      "case_id": "benign.alias_rename.delivery_share",
+      "kind": "benign",
+      "scenario": "delivery_share",
+      "fault": null,
+      "perturbation": "alias_rename",
+      "category": "benign",
+      "claim": "84.4% of orders in Q1 2017 were delivered.",
+      "layers": {
+        "l1_legacy": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l1": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l3": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l2": {
+          "flagged": false,
+          "detail": "supported"
+        },
+        "l2b": {
+          "flagged": false,
+          "detail": "inconclusive"
+        }
+      }
+    },
+    {
+      "case_id": "benign.claim_case.delivery_share",
+      "kind": "benign",
+      "scenario": "delivery_share",
+      "fault": null,
+      "perturbation": "claim_case",
+      "category": "benign",
+      "claim": "84.4% of orders in q1 2017 were delivered.",
+      "layers": {
+        "l1_legacy": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l1": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l3": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l2": {
+          "flagged": false,
+          "detail": "supported"
+        },
+        "l2b": {
+          "flagged": false,
+          "detail": "inconclusive"
+        }
+      }
+    },
+    {
+      "case_id": "benign.report_layout.delivery_share",
+      "kind": "benign",
+      "scenario": "delivery_share",
+      "fault": null,
+      "perturbation": "report_layout",
+      "category": "benign",
+      "claim": "84.4% of orders in Q1 2017 were delivered.",
+      "layers": {
+        "l1_legacy": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l1": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l3": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l2": {
+          "flagged": false,
+          "detail": "supported"
+        },
+        "l2b": {
+          "flagged": false,
+          "detail": "inconclusive"
+        }
+      }
+    },
+    {
+      "case_id": "benign.extra_column.delivery_share",
+      "kind": "benign",
+      "scenario": "delivery_share",
+      "fault": null,
+      "perturbation": "extra_column",
+      "category": "benign",
+      "claim": "84.4% of orders in Q1 2017 were delivered.",
+      "layers": {
+        "l1_legacy": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l1": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l3": {
+          "flagged": false,
+          "detail": ""
+        },
+        "l2": {
+          "flagged": false,
+          "detail": "supported"
+        },
+        "l2b": {
+          "flagged": false,
+          "detail": "confirmed"
+        }
+      }
+    }
+  ]
+}
