@@ -192,3 +192,17 @@ def test_delete_lineage_removes_every_version_of_one_key_only(store, ws):
     assert store.get(ws, f"{ws}-a") is None and store.get(ws, f"{ws}-b") is None
     assert store.get(ws, f"{ws}-c") is not None
     assert store.delete_lineage(ws, MemoryKind.DATA_QUIRK, "k") == 0
+
+
+def test_bump_feedback_counts_without_changing_status_or_version(store, ws):
+    store.insert(mem(ws, "a", status=MemoryStatus.APPROVED))
+    one = store.bump_feedback(ws, "a")
+    two = store.bump_feedback(ws, "a")
+    assert one.structured["negative_feedback"] == 1 and two.structured["negative_feedback"] == 2
+    got = store.get(ws, "a")
+    assert got is not None and got.status is MemoryStatus.APPROVED and got.version == 1
+    assert got.structured["a"] == [1, {"b": "c"}]  # the rest of structured is kept
+    with pytest.raises(MemoryNotFound):
+        store.bump_feedback(ws, "nope")
+    with pytest.raises(MemoryNotFound):
+        store.bump_feedback(ws + "_other", "a")

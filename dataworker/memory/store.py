@@ -10,15 +10,16 @@ else gets the read-only `MemoryReader` view.
 from __future__ import annotations
 
 import threading
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from datetime import datetime
-from typing import Protocol, runtime_checkable
+from typing import Any, Protocol, runtime_checkable
 
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
 from dataworker.memory.models import (
+    FEEDBACK_KEY,
     LIVE_STATUSES,
     EvidenceRef,
     Memory,
@@ -87,9 +88,19 @@ class MemoryStore(MemoryReader, Protocol):
 
     def record_hits(self, workspace_id: str, ids: Sequence[str], now: datetime) -> None: ...
 
+    def bump_feedback(self, workspace_id: str, memory_id: str) -> Memory:
+        """Add one to the memory's `structured["negative_feedback"]` counter (an approved or
+        stale row; no status change, no new version). Raises MemoryNotFound."""
+        ...
+
     def delete_lineage(self, workspace_id: str, kind: MemoryKind, key: str) -> int:
         """Hard-delete every version of a key (the user's right to erase). Returns the count."""
         ...
+
+
+def _feedback(structured: Mapping[str, Any]) -> int:
+    v = structured.get(FEEDBACK_KEY, 0)
+    return v if isinstance(v, int) and not isinstance(v, bool) and v > 0 else 0
 
 
 def _newest_first(rows: list[Memory]) -> list[Memory]:
@@ -250,6 +261,15 @@ class InMemoryMemoryStore:
                     self._rows[i] = m.model_copy(
                         update={"hit_count": m.hit_count + 1, "last_used_at": now}
                     )
+
+    def bump_feedback(self, workspace_id: str, memory_id: str) -> Memory:
+        with self._lock:
+            m = self._require(workspace_id, memory_id)
+            new = m.model_copy(
+                update={"structured": {**m.structured, FEEDBACK_KEY: _feedback(m.structured) + 1}}
+            )
+            self._rows[memory_id] = new
+            return new
 
     def delete_lineage(self, workspace_id: str, kind: MemoryKind, key: str) -> int:
         with self._lock:
@@ -490,6 +510,13 @@ class PostgresMemoryStore:
                 )
                 .values(hit_count=WorkspaceMemoryRow.hit_count + 1, last_used_at=now)
             )
+
+    def bump_feedback(self, workspace_id: str, memory_id: str) -> Memory:
+        with self._sf.begin() as s:
+            r = self._row(s, workspace_id, memory_id)
+            r.structured = {**r.structured, FEEDBACK_KEY: _feedback(r.structured) + 1}
+            s.flush()
+            return _to_model(r)
 
     def delete_lineage(self, workspace_id: str, kind: MemoryKind, key: str) -> int:
         with self._sf.begin() as s:
