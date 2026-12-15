@@ -46,7 +46,7 @@ flowchart LR
   `graph.invoke(resume_input(answer), config)`.
 * Non-interactive (`interactive=False`, eval and CLI `--yes`): never pauses. Each default is
   applied and recorded as an explicit `clarification_assumed` event whose
-  `clarified.assumptions` lists "Assumed revenue = gross_merchandise_value because the
+  `clarified.assumptions` lists "Assumed revenue = revenue_incl_freight because the
   question was not answered."
 
 ## Answers
