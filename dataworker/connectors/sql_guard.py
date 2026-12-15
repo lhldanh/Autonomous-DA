@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Collection
+from enum import StrEnum
 
 import sqlglot
 from sqlglot import exp
@@ -24,10 +25,110 @@ _DATASOURCES = (
 )
 _PATH_PREFIX = re.compile(rf"^\s*({_DATASOURCES})\s*\.", re.IGNORECASE)
 
-# Functions that can reach the JVM or arbitrary code.
-_DENIED_FUNCTIONS = frozenset(
-    {"reflect", "java_method", "try_reflect", "call_function", "python_udf", "scala_udf"}
+
+class IssueCode(StrEnum):
+    """Machine-readable reason a statement was rejected (stable: the agent keys repairs on it)."""
+
+    EMPTY = "empty"
+    PARSE_ERROR = "parse_error"
+    MULTIPLE_STATEMENTS = "multiple_statements"
+    NOT_SELECT = "not_select"
+    FORBIDDEN_CONSTRUCT = "forbidden_construct"
+    PATH_READ = "path_read"
+    TABLE_FUNCTION = "table_function"
+    DENIED_FUNCTION = "denied_function"
+    UNKNOWN_TABLE = "unknown_table"
+    QUALIFIED_TABLE = "qualified_table"
+    UNKNOWN_COLUMN = "unknown_column"
+
+
+class GuardError(ConnectorError):
+    """``ConnectorError`` that also carries the :class:`IssueCode` (kind stays unchanged)."""
+
+    def __init__(self, kind: ErrorKind, message: str, code: IssueCode) -> None:
+        super().__init__(kind, message)
+        self.code = code
+
+
+# Functions that must never run, whatever the dialect: they reach the JVM, the file system,
+# the network, other sessions, server configuration, or let a query smuggle in other SQL text.
+# Deliberately a deny list on top of a SELECT-only allowlist (it is not the primary control: the
+# read-only DB role and the connector mounts are). Names are lower-case.
+DENIED_FUNCTIONS = frozenset(
+    {
+        # Spark: JVM / arbitrary code
+        "reflect",
+        "java_method",
+        "try_reflect",
+        "call_function",
+        "python_udf",
+        "scala_udf",
+        # Spark: leak physical file paths / read arbitrary files
+        "input_file_name",
+        "input_file_block_start",
+        "input_file_block_length",
+        "read_files",
+        # Postgres: file system and large objects
+        "pg_read_file",
+        "pg_read_binary_file",
+        "pg_ls_dir",
+        "pg_ls_logdir",
+        "pg_ls_waldir",
+        "pg_ls_tmpdir",
+        "pg_ls_archive_statusdir",
+        "pg_stat_file",
+        "pg_file_write",
+        "pg_file_rename",
+        "pg_file_unlink",
+        "lo_import",
+        "lo_export",
+        "lo_get",
+        "lo_put",
+        "lo_from_bytea",
+        "lo_open",
+        "lo_unlink",
+        "lo_create",
+        "lo_creat",
+        "loread",
+        "lowrite",
+        # Postgres: network / other databases
+        "dblink",
+        "dblink_exec",
+        "dblink_connect",
+        "dblink_connect_u",
+        "dblink_send_query",
+        "dblink_get_result",
+        "postgres_fdw_handler",
+        # Postgres: denial of service, session and server control, side effects
+        "pg_sleep",
+        "pg_sleep_for",
+        "pg_sleep_until",
+        "pg_terminate_backend",
+        "pg_cancel_backend",
+        "pg_reload_conf",
+        "pg_rotate_logfile",
+        "pg_switch_wal",
+        "pg_create_restore_point",
+        "pg_advisory_lock",
+        "pg_advisory_lock_shared",
+        "pg_advisory_xact_lock",
+        "pg_try_advisory_lock",
+        "pg_notify",
+        "set_config",
+        "nextval",
+        "setval",
+        # Postgres: execute SQL text passed as a string (bypasses the static check)
+        "query_to_xml",
+        "query_to_xml_and_xmlschema",
+        "query_to_xmlschema",
+        "cursor_to_xml",
+        "cursor_to_xmlschema",
+        "table_to_xml",
+        "database_to_xml",
+        "schema_to_xml",
+    }
 )
+
 # Table-valued functions allowed in FROM (anything else, e.g. read_files, is rejected).
 _ALLOWED_TVFS = frozenset({"range", "explode", "posexplode", "inline", "stack", "values"})
 _ALLOWED_TVF_NODES = (exp.Explode, exp.Inline, exp.Values, exp.Unnest)
@@ -35,8 +136,27 @@ _ALLOWED_TVF_NODES = (exp.Explode, exp.Inline, exp.Values, exp.Unnest)
 _ROOTS = (exp.Select, exp.SetOperation, exp.Subquery)
 
 
-def _violation(message: str) -> ConnectorError:
-    return ConnectorError(ErrorKind.READ_ONLY_VIOLATION, message)
+def _violation(message: str, code: IssueCode = IssueCode.FORBIDDEN_CONSTRUCT) -> GuardError:
+    return GuardError(ErrorKind.READ_ONLY_VIOLATION, message, code)
+
+
+def function_name(node: exp.Expr) -> str | None:
+    """Lower-case SQL name of a function call node, or ``None`` for non-functions.
+
+    sqlglot maps well-known functions to typed nodes and keeps the rest as ``Anonymous``;
+    the deny list must see both, so it cannot look at ``Anonymous`` alone.
+    """
+    if isinstance(node, exp.Anonymous):
+        return str(node.name).lower()
+    if isinstance(node, exp.Func):
+        return node.sql_name().lower()
+    return None
+
+
+def find_denied_functions(root: exp.Expr) -> list[str]:
+    """Names (sorted, unique) of denied functions called anywhere under ``root``."""
+    found = {n for node in root.walk() if (n := function_name(node)) in DENIED_FUNCTIONS}
+    return sorted(found)
 
 
 def validate_select_only(sql: str, *, allowed_tables: Collection[str] | None = None) -> str:
@@ -45,44 +165,84 @@ def validate_select_only(sql: str, *, allowed_tables: Collection[str] | None = N
     Raises ``READ_ONLY_VIOLATION`` for anything outside the allowlist and ``INVALID_QUERY``
     for input that does not parse.
     """
+    return parse_select_only(sql, allowed_tables=allowed_tables).sql(dialect="spark")
+
+
+def parse_select_only(
+    sql: str,
+    *,
+    allowed_tables: Collection[str] | None = None,
+    check_functions: bool = True,
+) -> exp.Expr:
+    """Parse ``sql`` and return its root if it is a single read-only SELECT, else raise.
+
+    Raises :class:`GuardError` (a ``ConnectorError``) carrying an :class:`IssueCode`.
+    ``check_functions=False`` leaves the deny list to the caller (the validator reports every
+    denied function at once with the other problems).
+    """
     if not sql or not sql.strip():
-        raise ConnectorError(ErrorKind.INVALID_QUERY, "empty query")
+        raise GuardError(ErrorKind.INVALID_QUERY, "empty query", IssueCode.EMPTY)
     try:
         statements = [s for s in sqlglot.parse(sql, read="spark") if s is not None]
     except SqlglotError as exc:
-        raise ConnectorError(ErrorKind.INVALID_QUERY, f"cannot parse query: {exc}") from exc
+        raise GuardError(
+            ErrorKind.INVALID_QUERY, f"cannot parse query: {exc}", IssueCode.PARSE_ERROR
+        ) from exc
     if not statements:
-        raise ConnectorError(ErrorKind.INVALID_QUERY, "empty query")
+        raise GuardError(ErrorKind.INVALID_QUERY, "empty query", IssueCode.EMPTY)
     if len(statements) > 1:
-        raise _violation("multiple statements are not allowed")
+        raise _violation("multiple statements are not allowed", IssueCode.MULTIPLE_STATEMENTS)
 
     root = statements[0]
     if not isinstance(root, _ROOTS):
-        raise _violation(f"only SELECT is allowed, got {type(root).__name__.upper()}")
+        raise _violation(
+            f"only SELECT is allowed, got {type(root).__name__.upper()}", IssueCode.NOT_SELECT
+        )
     if isinstance(root, exp.Subquery) and not isinstance(
         root.unnest(), (exp.Select, exp.SetOperation)
     ):
-        raise _violation("only SELECT is allowed")
+        raise _violation("only SELECT is allowed", IssueCode.NOT_SELECT)
 
     allowed = {t.lower() for t in allowed_tables} if allowed_tables is not None else None
     ctes = {c.alias_or_name.lower() for c in root.find_all(exp.CTE)}
 
     for node in root.walk():
-        if isinstance(node, (exp.Command, exp.Into, exp.Insert, exp.Create, exp.Set, exp.Use)):
+        if isinstance(
+            node,
+            (
+                exp.Command,
+                exp.Into,
+                exp.Insert,
+                exp.Create,
+                exp.Set,
+                exp.Use,
+                exp.Lock,
+                exp.Delete,
+                exp.Update,
+                exp.Merge,
+                exp.Drop,
+                exp.Alter,
+            ),
+        ):
             raise _violation(f"{type(node).__name__.upper()} is not allowed")
-        if isinstance(node, exp.Anonymous) and str(node.name).lower() in _DENIED_FUNCTIONS:
-            raise _violation(f"function {node.name} is not allowed")
+        fn = function_name(node)
+        if check_functions and fn in DENIED_FUNCTIONS:
+            raise _violation(f"function {fn} is not allowed", IssueCode.DENIED_FUNCTION)
         if isinstance(node, exp.Table) and node.find_ancestor(exp.Hint) is None:
             _check_table(node, allowed, ctes)
 
-    return root.sql(dialect="spark")
+    return root
 
 
 def _check_table(table: exp.Table, allowed: set[str] | None, ctes: set[str]) -> None:
     source = table.this
     if isinstance(source, exp.Anonymous):
+        if str(source.name).lower() in DENIED_FUNCTIONS:
+            raise _violation(f"function {source.name} is not allowed", IssueCode.DENIED_FUNCTION)
         if str(source.name).lower() not in _ALLOWED_TVFS:
-            raise _violation(f"table function {source.name} is not allowed")
+            raise _violation(
+                f"table function {source.name} is not allowed", IssueCode.TABLE_FUNCTION
+            )
         return
     if isinstance(source, _ALLOWED_TVF_NODES):
         return
@@ -97,12 +257,15 @@ def _check_table(table: exp.Table, allowed: set[str] | None, ctes: set[str]) -> 
         or table.db.lower() in _DATASOURCES.split("|")
         or table.catalog.lower() in _DATASOURCES.split("|")
     ):
-        raise _violation("path-based reads are not allowed")
+        raise _violation("path-based reads are not allowed", IssueCode.PATH_READ)
     if allowed is None:
         return
     if table.db or table.catalog:
-        raise _violation(f"qualified table {table.sql(dialect='spark')} is not allowed")
+        raise _violation(
+            f"qualified table {table.sql(dialect='spark')} is not allowed",
+            IssueCode.QUALIFIED_TABLE,
+        )
     # TABLESAMPLE and similar suffixes can leak into the parsed name; use the first token.
     base = name.split()[0].strip("`").lower() if name.strip() else ""
     if base not in allowed and base not in ctes:
-        raise _violation(f"unknown table {base!r}")
+        raise _violation(f"unknown table {base!r}", IssueCode.UNKNOWN_TABLE)
