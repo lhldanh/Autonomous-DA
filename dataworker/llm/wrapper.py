@@ -1,0 +1,123 @@
+"""`ManagedChatModel`: a BaseChatModel decorator adding retry and usage accounting.
+
+LangGraph nodes use it like any chat model (`invoke`, `bind_tools`, structured output).
+"""
+
+from __future__ import annotations
+
+import random
+import time
+from collections.abc import Callable, Sequence
+from typing import Any
+
+from langchain_core.callbacks import CallbackManagerForLLMRun
+from langchain_core.language_models import BaseChatModel
+from langchain_core.messages import BaseMessage
+from langchain_core.outputs import ChatResult
+from langchain_core.runnables import Runnable, RunnableBinding
+from langchain_core.tools import BaseTool
+from pydantic import ConfigDict
+
+from dataworker.llm.errors import LLMRetryExhausted
+from dataworker.llm.retry import RetryPolicy, call_with_retry
+from dataworker.llm.usage import UsageEvent, UsageRecorder, extract_token_counts
+
+
+class ManagedChatModel(BaseChatModel):
+    model_config = ConfigDict(arbitrary_types_allowed=True)
+
+    inner: BaseChatModel
+    recorder: UsageRecorder
+    model_name: str = "unknown"
+    run_id: str = "unattributed"  # placeholder for the agent_run id
+    caller: str = "unlabeled"
+    policy: RetryPolicy = RetryPolicy()
+    clock: Callable[[], float] = time.monotonic
+    sleep: Callable[[float], None] = time.sleep
+    rng: random.Random = random.Random()
+
+    @property
+    def _llm_type(self) -> str:
+        return f"managed-{self.inner._llm_type}"
+
+    def attributed(self, *, run_id: str | None = None, caller: str | None = None):
+        """Copy sharing the inner model and recorder, with a new run id / caller label."""
+        return self.model_copy(
+            update={
+                "run_id": run_id if run_id is not None else self.run_id,
+                "caller": caller if caller is not None else self.caller,
+            }
+        )
+
+    def _generate(
+        self,
+        messages: list[BaseMessage],
+        stop: list[str] | None = None,
+        run_manager: CallbackManagerForLLMRun | None = None,
+        **kwargs: Any,
+    ) -> ChatResult:
+        attempts = 0
+
+        def mark(n: int) -> None:
+            nonlocal attempts
+            attempts = n
+
+        start = self.clock()
+        try:
+            result = call_with_retry(
+                lambda: self.inner._generate(messages, stop, run_manager, **kwargs),
+                self.policy,
+                sleep=self.sleep,
+                rng=self.rng,
+                on_attempt=mark,
+            )
+        except Exception as exc:
+            self._record(0, 0, self.clock() - start, attempts, False, exc)
+            raise
+        tin, tout = extract_token_counts(result)
+        self._record(tin, tout, self.clock() - start, attempts, True, None)
+        return result
+
+    def _record(
+        self,
+        tin: int,
+        tout: int,
+        latency: float,
+        attempts: int,
+        success: bool,
+        exc: Exception | None,
+    ) -> None:
+        error = None
+        if exc is not None:
+            error = type(exc).__name__ if not isinstance(exc, LLMRetryExhausted) else repr(exc)
+        self.recorder.record(
+            UsageEvent(
+                run_id=self.run_id,
+                caller=self.caller,
+                model=self.model_name,
+                input_tokens=tin,
+                output_tokens=tout,
+                latency_s=latency,
+                attempts=attempts,
+                success=success,
+                error=error,
+            )
+        )
+
+    def bind_tools(
+        self,
+        tools: Sequence[dict[str, Any] | type | Callable | BaseTool],
+        **kwargs: Any,
+    ) -> Runnable:
+        """Let the provider model format the tools, but keep calls routed through this wrapper.
+
+        The inner model's `bind_tools` returns a RunnableBinding whose kwargs carry the
+        provider-specific tool payload; we re-bind those kwargs onto `self` so retry and
+        accounting still apply (they are forwarded to `inner._generate`).
+        """
+        bound = self.inner.bind_tools(tools, **kwargs)
+        if not isinstance(bound, RunnableBinding):
+            raise NotImplementedError(
+                f"{type(self.inner).__name__}.bind_tools did not return a RunnableBinding"
+            )
+        return self.bind(**bound.kwargs)
