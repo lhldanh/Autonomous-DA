@@ -1,0 +1,280 @@
+{
+  "dataset": "toy_retail_hr",
+  "tables": {
+    "departments": {
+      "description": "Company departments (finance, logistics, store operations, ...). Small lookup table, one row per department, with the cost centre code used by accounting.",
+      "primary_key": [
+        "department_id"
+      ],
+      "columns": {
+        "department_id": {
+          "type": "INT",
+          "description": "Department key referenced by employees.department_id"
+        },
+        "department_name": {
+          "type": "STRING",
+          "description": "Name of the department, e.g. Finance, Logistics, Store Operations"
+        },
+        "cost_center": {
+          "type": "STRING",
+          "description": "Accounting cost centre code the department budget is booked to"
+        }
+      },
+      "foreign_keys": []
+    },
+    "stores": {
+      "description": "Physical retail stores, one row per store: where it is, which sales region it belongs to, when it opened and who manages it.",
+      "primary_key": [
+        "store_id"
+      ],
+      "columns": {
+        "store_id": {
+          "type": "INT",
+          "description": "Store key referenced by sales.store_id and employees.store_id"
+        },
+        "store_name": {
+          "type": "STRING",
+          "description": "Trading name of the store"
+        },
+        "city": {
+          "type": "STRING",
+          "description": "City where the store is located"
+        },
+        "region": {
+          "type": "STRING",
+          "description": "Sales region of the store: north, south, east, west"
+        },
+        "opened_on": {
+          "type": "DATE",
+          "description": "Date the store opened for business"
+        },
+        "manager_id": {
+          "type": "INT",
+          "description": "Employee who manages the store; joins employees.employee_id"
+        }
+      },
+      "foreign_keys": [
+        {
+          "columns": [
+            "manager_id"
+          ],
+          "ref_table": "employees",
+          "ref_columns": [
+            "employee_id"
+          ]
+        }
+      ]
+    },
+    "employees": {
+      "description": "Staff members (store staff, head office), one row per employee with job title, pay and the department and store they work in.",
+      "primary_key": [
+        "employee_id"
+      ],
+      "columns": {
+        "employee_id": {
+          "type": "INT",
+          "description": "Employee key; referenced by sales.cashier_id and stores.manager_id"
+        },
+        "full_name": {
+          "type": "STRING",
+          "description": "Employee first and last name"
+        },
+        "job_title": {
+          "type": "STRING",
+          "description": "Job title such as cashier, store manager, buyer, accountant"
+        },
+        "department_id": {
+          "type": "INT",
+          "description": "Department the employee belongs to; joins departments.department_id"
+        },
+        "store_id": {
+          "type": "INT",
+          "description": "Store the employee works in (NULL for head office); joins stores.store_id"
+        },
+        "hire_date": {
+          "type": "DATE",
+          "description": "Date the employee was hired"
+        },
+        "salary": {
+          "type": "DECIMAL(10,2)",
+          "description": "Gross annual salary in euros"
+        }
+      },
+      "foreign_keys": [
+        {
+          "columns": [
+            "department_id"
+          ],
+          "ref_table": "departments",
+          "ref_columns": [
+            "department_id"
+          ]
+        },
+        {
+          "columns": [
+            "store_id"
+          ],
+          "ref_table": "stores",
+          "ref_columns": [
+            "store_id"
+          ]
+        }
+      ]
+    },
+    "customers": {
+      "description": "Loyalty-programme members who shopped with us: contact data, loyalty tier and sign-up date. One row per customer.",
+      "primary_key": [
+        "customer_id"
+      ],
+      "columns": {
+        "customer_id": {
+          "type": "INT",
+          "description": "Customer key referenced by sales.customer_id"
+        },
+        "email": {
+          "type": "STRING",
+          "description": "Contact e-mail address"
+        },
+        "loyalty_tier": {
+          "type": "STRING",
+          "description": "Loyalty tier: bronze, silver, gold, platinum"
+        },
+        "signup_date": {
+          "type": "DATE",
+          "description": "Date the customer joined the loyalty programme"
+        },
+        "city": {
+          "type": "STRING",
+          "description": "City of residence of the customer"
+        },
+        "country": {
+          "type": "STRING",
+          "description": "Country of residence, ISO code"
+        }
+      },
+      "foreign_keys": []
+    },
+    "products": {
+      "description": "Product catalogue, one row per stock-keeping unit (SKU) with category, cost price and list price.",
+      "primary_key": [
+        "sku"
+      ],
+      "columns": {
+        "sku": {
+          "type": "STRING",
+          "description": "Stock-keeping unit, product key referenced by sales.sku"
+        },
+        "product_name": {
+          "type": "STRING",
+          "description": "Display name of the product"
+        },
+        "category": {
+          "type": "STRING",
+          "description": "Product category: grocery, electronics, apparel, home, toys"
+        },
+        "unit_cost": {
+          "type": "DECIMAL(10,2)",
+          "description": "What we pay the supplier for one unit"
+        },
+        "list_price": {
+          "type": "DECIMAL(10,2)",
+          "description": "Regular shelf price of one unit before discounts"
+        },
+        "discontinued": {
+          "type": "BOOLEAN",
+          "description": "True when the product is no longer sold"
+        }
+      },
+      "foreign_keys": []
+    },
+    "sales": {
+      "description": "Point-of-sale transaction lines: one row per product sold in a basket, with store, cashier, optional customer, quantity and discount. Fact table of the retail business.",
+      "primary_key": [
+        "sale_id"
+      ],
+      "columns": {
+        "sale_id": {
+          "type": "INT",
+          "description": "Unique id of the transaction line"
+        },
+        "store_id": {
+          "type": "INT",
+          "description": "Store where the sale happened; joins stores.store_id"
+        },
+        "sku": {
+          "type": "STRING",
+          "description": "Product sold; joins products.sku"
+        },
+        "customer_id": {
+          "type": "INT",
+          "description": "Loyalty customer, NULL for anonymous shoppers; joins customers.customer_id"
+        },
+        "cashier_id": {
+          "type": "INT",
+          "description": "Employee who rang the sale up; joins employees.employee_id"
+        },
+        "sold_at": {
+          "type": "TIMESTAMP",
+          "description": "Moment the sale was rung up at the till"
+        },
+        "quantity": {
+          "type": "INT",
+          "description": "Units sold on this line"
+        },
+        "unit_price": {
+          "type": "DECIMAL(10,2)",
+          "description": "Price charged per unit after markdown, before the discount percentage"
+        },
+        "discount_pct": {
+          "type": "DECIMAL(5,2)",
+          "description": "Discount applied to the line, in percent"
+        }
+      },
+      "foreign_keys": [
+        {
+          "columns": [
+            "store_id"
+          ],
+          "ref_table": "stores",
+          "ref_columns": [
+            "store_id"
+          ]
+        },
+        {
+          "columns": [
+            "sku"
+          ],
+          "ref_table": "products",
+          "ref_columns": [
+            "sku"
+          ]
+        },
+        {
+          "columns": [
+            "customer_id"
+          ],
+          "ref_table": "customers",
+          "ref_columns": [
+            "customer_id"
+          ]
+        },
+        {
+          "columns": [
+            "cashier_id"
+          ],
+          "ref_table": "employees",
+          "ref_columns": [
+            "employee_id"
+          ]
+        }
+      ]
+    }
+  },
+  "soft_joins": [
+    {
+      "left": "customers.city",
+      "right": "stores.city",
+      "note": "approximate: free-text city names, spelling may differ; use only for local-shopper analysis"
+    }
+  ]
+}
