@@ -19,7 +19,8 @@ and single-agent mode (one invocation from the Execute node); see ``execute_node
 from __future__ import annotations
 
 import json
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
+from contextlib import nullcontext
 from typing import Annotated, Any, TypedDict
 
 from langchain_core.language_models import BaseChatModel
@@ -35,7 +36,13 @@ from langchain_core.runnables.config import merge_configs
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.message import add_messages
 
-from dataworker.events import EventCallbackHandler, EventSink, instrument_node, run_id_from_config
+from dataworker.events import (
+    EventCallbackHandler,
+    EventSink,
+    agent_scope,
+    instrument_node,
+    run_id_from_config,
+)
 from dataworker.investigator.compaction import TokenCounter, compact_messages, estimate_tokens
 from dataworker.investigator.prompts import PROMPT_VERSION, render_system_prompt
 from dataworker.investigator.state import (
@@ -97,15 +104,32 @@ class Investigator:
         self.config = config
         self.phase = phase
 
-    def run(self, task: str, *, run_id: str, invocation: int = 0) -> InvestigatorResult:
+    def run(
+        self,
+        task: str,
+        *,
+        run_id: str,
+        invocation: int = 0,
+        agent_run_id: str | None = None,
+        initial_messages: Sequence[AnyMessage] | None = None,
+    ) -> InvestigatorResult:
         """Run one investigation. ``invocation`` must differ between runs of the same run id
-        (it scopes event idempotency keys) and be stable when the same one is replayed."""
+        (it scopes event idempotency keys) and be stable when the same one is replayed.
+
+        ``agent_run_id`` tags every event of this investigation (see ``events.agent_scope``).
+        ``initial_messages`` (off by default) replaces the single task message, e.g. with a
+        context built from a brief (``dataworker.agents.brief``); ``task`` is then ignored."""
         cfg: RunnableConfig = {
             "configurable": {"thread_id": run_id, INVOCATION_KEY: invocation},
             "recursion_limit": 2 * self.config.max_steps + 6,
         }
-        text = task[: self.config.max_task_chars]
-        out = self.graph.invoke({"messages": [HumanMessage(text)]}, cfg)
+        first: list[AnyMessage] = (
+            list(initial_messages)
+            if initial_messages is not None
+            else [HumanMessage(task[: self.config.max_task_chars])]
+        )
+        with agent_scope(agent_run_id) if agent_run_id is not None else nullcontext():
+            out = self.graph.invoke({"messages": first}, cfg)
         return InvestigatorResult(
             findings=out.get("findings", []),
             stop_reason=StopReason(out["stop_reason"]),

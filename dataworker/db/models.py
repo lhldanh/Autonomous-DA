@@ -52,6 +52,23 @@ class EventType(enum.StrEnum):
     ERROR = "error"
 
 
+class AgentRole(enum.StrEnum):
+    ORCHESTRATOR = "orchestrator"
+    INVESTIGATOR = "investigator"
+    VERIFIER = "verifier"
+    PLANNER = "planner"
+    CRITIC = "critic"
+
+
+class AgentStatus(enum.StrEnum):
+    PENDING = "pending"
+    RUNNING = "running"
+    SUCCEEDED = "succeeded"
+    FAILED = "failed"
+    CANCELLED = "cancelled"
+    BUDGET_EXHAUSTED = "budget_exhausted"  # returned what it had; the run itself carries on
+
+
 def _enum(cls: type[enum.StrEnum], name: str) -> Enum:
     # VARCHAR + CHECK (not a native PG enum): adding a value is a plain migration.
     return Enum(
@@ -86,6 +103,7 @@ class RunEvent(Base):
         UniqueConstraint("run_id", "seq", name="uq_run_event_run_seq"),
         UniqueConstraint("run_id", "idempotency_key", name="uq_run_event_run_idem"),
         Index("ix_run_event_run_seq", "run_id", "seq"),
+        Index("ix_run_event_run_agent_seq", "run_id", "agent_run_id", "seq"),
     )
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
@@ -103,3 +121,44 @@ class RunEvent(Base):
     duration_ms: Mapped[int | None] = mapped_column(Integer)
     # Deterministic per logical event; NULLs are distinct, so keyless events never collide.
     idempotency_key: Mapped[str | None] = mapped_column(String(200))
+    # The agent that produced the event (NULL: the run itself, i.e. the orchestrator's own work).
+    agent_run_id: Mapped[str | None] = mapped_column(
+        String(64), ForeignKey(f"{SCHEMA}.agent_run.id", ondelete="SET NULL")
+    )
+
+
+class AgentRunRow(Base):
+    """One agent invocation inside a run; `parent_agent_run_id` makes the tree (orchestrator ->
+    investigators). Defined here, not next to the agents package, so the metadata always knows the
+    table that `run_event.agent_run_id` points at."""
+
+    __tablename__ = "agent_run"
+    __table_args__ = (
+        Index("ix_agent_run_run", "run_id"),
+        Index("ix_agent_run_parent", "parent_agent_run_id"),
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    run_id: Mapped[str] = mapped_column(
+        String(64), ForeignKey(f"{SCHEMA}.analysis_run.id", ondelete="CASCADE")
+    )
+    parent_agent_run_id: Mapped[str | None] = mapped_column(
+        String(64), ForeignKey(f"{SCHEMA}.agent_run.id", ondelete="CASCADE")
+    )
+    role: Mapped[AgentRole] = mapped_column(_enum(AgentRole, "agent_role"))
+    status: Mapped[AgentStatus] = mapped_column(
+        _enum(AgentStatus, "agent_status"), default=AgentStatus.PENDING, server_default="pending"
+    )
+    brief: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict, server_default="{}")
+    max_tokens: Mapped[int | None] = mapped_column(Integer)
+    max_steps: Mapped[int | None] = mapped_column(Integer)
+    max_sql_calls: Mapped[int | None] = mapped_column(Integer)
+    tokens_used: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    steps_used: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    sql_calls_used: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    result_summary: Mapped[str | None] = mapped_column(Text)
+    findings_count: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    error: Mapped[str | None] = mapped_column(Text)

@@ -32,6 +32,17 @@ is only added if evals demand it.
 agent gets the summary, a short head and an `artifact_id`, never the rows. Executor errors keep
 their `code`, `retryable` and `repairable` flags; validator hints are copied into `hint`.
 
+## `execute_python` (`python` toolbox, `dataworker/tools/python_tool.py`)
+
+| Tool | Agents | Phases | Cost | Side effects |
+|------|--------|--------|------|--------------|
+| `execute_python` | investigator, verifier | execute, verify | expensive | runs sandboxed code; writes new artifacts |
+
+Takes `code`, `inputs` (name to artifact id, resolved by trusted code) and `purpose`. Its code and
+output are redacted in events through `ToolSpec.redact_event` (applied by the gateway, fail
+closed). A per-run call budget is added with the `python_call_budget` gateway hook. Contract,
+limits and threat model: `docs/sandbox.md`.
+
 ## Statistics tools (`stats` toolbox, `dataworker/tools/stats_tools.py`)
 
 `describe_data`, `correlation`, `linear_regression`, `compare_groups`, `chi_square` and

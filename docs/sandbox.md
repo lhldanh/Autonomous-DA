@@ -1,0 +1,140 @@
+# Code execution sandbox
+
+The agent can run Python (`execute_python`) for statistics and transformations SQL cannot do.
+Model-written code is untrusted. This page is the contract, the threat model, and what each
+backend does and does not protect against. Code: `dataworker/sandbox/`,
+`dataworker/tools/python_tool.py`; contract tests: `tests/sandbox/contract.py`.
+
+## Backends
+
+| Backend | Status | Boundary? |
+|---------|--------|-----------|
+| `FakeSandbox` | unit tests; runs no code, replays scripted responses | n/a |
+| `LocalSubprocessSandbox` | development only | **No.** Best-effort guard rails in a same-user subprocess. |
+| Docker (ADA-102) | planned | The real boundary: non-root, no network, read-only root FS, no host mounts or Docker socket, CPU/RAM/PID/time limits. |
+
+## The `Sandbox` interface
+
+```python
+class Sandbox(Protocol):
+    def run(self, code: str, inputs: Mapping[str, ArtifactRef], limits: SandboxLimits) -> SandboxResult
+```
+
+* `inputs`: input name (`[a-z][a-z0-9_]{0,39}`) to an `ArtifactRef`. Backends stage the artifact's
+  Parquet read-only. Callers are trusted application code; the model never supplies a path.
+* `SandboxLimits`: `timeout_s` (wall clock), `cpu_s`, `memory_mb`, `max_output_bytes`,
+  `max_output_files`, `max_stdout_bytes`, `max_stderr_bytes`, `max_open_files`. `network` is always
+  `False` and `env` always empty; the model rejects anything else.
+* `SandboxResult`: `status` (`ok`/`error`), `stdout`/`stderr` (capped, with a truncation note),
+  `outputs` (`name -> Path`, only on success), `duration_s`, `resource_usage`, `error_kind`,
+  `error_message`. Use it as a context manager: `close()` deletes the output files.
+* `error_kind`: `timeout`, `oom`, `output_too_large`, `policy_violation`, `runtime_error`,
+  `backend_unavailable`. Failures of the code or the limits are results, not exceptions. A bad
+  input name or oversize code raises `ValueError`, an unknown artifact `FileNotFoundError` (bugs in
+  the trusted caller).
+* Stateless: every run starts from a fresh directory and process.
+
+### Contract test suite
+
+`tests/sandbox/contract.py` defines `SandboxContract`. A backend passes by subclassing it in a
+`test_*.py` (see `tests/sandbox/test_local.py`) and implementing `make_sandbox(store)`. It checks:
+the happy path and cleanup, read-only inputs, runtime errors, timeout (busy loop and sleep), memory
+limit, output file count and byte caps, stdout/stderr caps, stdout flooding, no network (a socket
+connect to a listening host socket and DNS both fail), no environment secrets, no reads outside the
+input/output dirs (open, pathlib, polars, `/etc/passwd`, traversal, `listdir`), no writes outside
+the output dir (absolute, traversal, polars, cwd, mkdir, symlink), process-tree kill (a forked
+child must not survive), and isolation between repeated runs. A check a platform cannot perform is
+listed in `skip_reasons` with a reason and shows up as a skipped test. On macOS the local backend
+runs all of them.
+
+## The `execute_python` data contract
+
+Inside the code (the prelude):
+
+| Name | Meaning |
+|------|---------|
+| `inputs['name']` | polars `DataFrame` read from the input artifact's Parquet; read-only (the file is not writable). `inputs.keys()` lists names. |
+| `pl` | polars, already imported |
+| `save_table(name, df)` | writes `outputs/<name>.parquet` |
+| `save_json(name, obj)` | writes `outputs/<name>.json` |
+| `OUTPUT_DIR` | `"outputs"`; write `outputs/<name>.png` yourself for images |
+| `scratch/` | scratch directory, deleted after the run |
+
+Only `outputs/` is kept: flat files named `[A-Za-z0-9][A-Za-z0-9_-]*.(parquet|json|png)`. Anything
+else is skipped with a note. No network, no environment, no other files, no subprocesses.
+
+Tool call: `execute_python(code, inputs: {name: artifact_id}, purpose)`. `code` is at most 8,000
+characters, at most 8 inputs. Artifact ids are validated against `art-<20 hex>`.
+
+Trusted code (`python_tool.py`) then:
+
+1. Resolves each id in the run's artifact store. The artifact must belong to the run (its
+   provenance `query_id` starts with `<run_id>-`); an unknown id and another run's id give the same
+   `not_found`. Inputs over 500,000 rows or 200 MiB are refused with advice to aggregate first.
+2. Runs the sandbox, mapping failures to tool errors: `python_error` (traceback tail, repairable),
+   `python_timeout`, `python_oom`, `python_output_too_large`, `python_policy_violation`,
+   `sandbox_unavailable` (retryable).
+3. Converts outputs. Parquet is re-read with polars and stored through the artifact store as a new
+   artifact (`art-...`, provenance dialect `python`, `tables` = the input ids, the code's digest);
+   over 100,000 rows it is cut and flagged `truncated`. JSON up to 256 KiB is kept as a blob
+   (`file-...`) and inlined when under 1,500 characters. A PNG is validated (magic and header) and
+   kept as a blob when a `blob_dir` is configured. Invalid files are skipped, not fatal.
+4. Returns to the model: capped `stdout`/`stderr` (middle elided), and per output the name, kind,
+   artifact id, row count, schema, first 5 rows and a note. Never the full data.
+
+Policy (`PolicyGateway`): allowed for the `investigator` and `verifier` agents in the `execute` and
+`verify` phases only (not explore or plan: explore with SQL first). `python_call_budget(n)` is a
+gateway hook limiting calls per run (default 10); pass it in `PolicyGateway(..., hooks=[...])`.
+Output rows count against the run's row budget. The result observation for history compaction is
+`python_observation(result.data)`.
+
+Events: the `tool_call` event stores the code only as `code_chars` and `code_sha256`; the
+`tool_result` event stores stdout/stderr only as length and digest and omits previews and inline
+JSON; a `python_error` event drops the message (a traceback can quote the code). The redaction is
+a `ToolSpec.redact_event` hook applied by the gateway, which stores a placeholder if it fails.
+The `EventSink`'s secret redaction still runs on top.
+
+## Threat model
+
+Assume the model, steered by prompt injection from data it read, writes hostile code. Assets:
+credentials and files on the host, other runs' data, the network, host availability.
+
+### `LocalSubprocessSandbox`: NOT isolation
+
+It refuses to start unless `DW_ALLOW_UNSAFE_LOCAL_SANDBOX=1`. What it does: a child
+`python -I` with an empty environment, its own process group (killed as a whole), a temp working
+dir deleted afterwards, rlimits (CPU, open files, file size, core; no address-space limit, which breaks polars),
+a parent-side watchdog (wall clock, resident memory, output size, stream floods), and in the child
+an audit hook that blocks network calls, subprocess/exec/system/kill, `ctypes`, symlinks, opens and
+directory operations outside the staged directories, plus wrappers that apply the same path rules
+to polars' native readers and writers. Any violation fails the run, even if the code caught the
+exception.
+
+It does NOT protect against:
+
+* A determined attacker. Same OS user, same kernel, same file system. Audit hooks and patched
+  functions can be bypassed through interpreter internals, `__import__` games before the hook
+  runs, native extensions, polars features it does not know to guard, `/proc` tricks, or file
+  descriptors inherited or opened by trusted code. Treat every check as a tripwire, not a wall.
+* Reading what the interpreter's own roots contain (the Python prefix, site-packages, system
+  time-zone data), and anything reachable through a native library that opens files itself.
+* A fork bomb beyond the small fork budget on platforms without per-user process limits; memory is
+  capped only by polling resident size (no address-space rlimit), so a fast allocation can
+  overshoot before it is killed; only the main process's memory is measured, not forked
+  children's.
+* CPU or disk abuse below the limits, or a covert channel through timing.
+* Kernel or interpreter vulnerabilities.
+* Another user on the machine: the temp directory is mode 0700, nothing more.
+
+Use it only on a machine you trust, with data you could show to the model anyway. The environment
+is scrubbed so API keys are not inherited, but a hostile process running as you can still read
+`~/.aws` or `.env` through any bypass.
+
+### What stays true for every backend
+
+* The model only ever supplies code and artifact ids. Trusted code resolves ids, stages files and
+  converts outputs; sandbox output is untrusted input to that conversion (a malicious Parquet file
+  is parsed by polars in the app process, so a parser bug there is in scope for the Docker
+  backend's design, which should convert outputs in a second sandboxed step or a restricted reader).
+* No credentials are put in the sandbox environment, and inputs are bounded aggregates or samples.
+* Output volume is bounded before it reaches the model, the artifact store or the event log.

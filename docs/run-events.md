@@ -14,7 +14,8 @@ schema `app` if missing and grants to `app_rw` when that role exists.
 `last_seq` (per-run event counter).
 
 **`app.run_event`**: `run_id`, `seq` (1.. per run), `ts`, `node`, `event_type`, `payload` (JSONB),
-`payload_truncated`, `input_tokens`, `output_tokens`, `duration_ms`, `idempotency_key`.
+`payload_truncated`, `input_tokens`, `output_tokens`, `duration_ms`, `idempotency_key`,
+`agent_run_id` (nullable, migration 0003; see `docs/agent-runs.md`).
 Unique `(run_id, seq)` and unique `(run_id, idempotency_key)`; index `(run_id, seq)` for replay.
 Replay is `SELECT ... WHERE run_id = :id ORDER BY seq`.
 
