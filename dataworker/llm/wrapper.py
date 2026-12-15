@@ -19,6 +19,7 @@ from langchain_core.tools import BaseTool
 from pydantic import ConfigDict
 
 from dataworker.llm.errors import LLMRetryExhausted
+from dataworker.llm.queue import LlmCallQueue, estimate_tokens
 from dataworker.llm.retry import RetryPolicy, call_with_retry
 from dataworker.llm.usage import UsageEvent, UsageRecorder, extract_token_counts
 
@@ -35,6 +36,9 @@ class ManagedChatModel(BaseChatModel):
     clock: Callable[[], float] = time.monotonic
     sleep: Callable[[float], None] = time.sleep
     rng: random.Random = random.Random()
+    # Optional shared queue (concurrency, rate limits, 429 backoff). None: calls go straight out.
+    queue: LlmCallQueue | None = None
+    priority: int | None = None  # None: derived from `caller`
 
     @property
     def _llm_type(self) -> str:
@@ -62,10 +66,29 @@ class ManagedChatModel(BaseChatModel):
             nonlocal attempts
             attempts = n
 
+        def once() -> ChatResult:
+            return self.inner._generate(messages, stop, run_manager, **kwargs)
+
+        send = once
+        queue = self.queue
+        if queue is not None:
+            # One slot per attempt: backoff sleeps in call_with_retry happen outside the queue.
+            est = estimate_tokens(messages)
+
+            def send() -> ChatResult:
+                return queue.call(
+                    once,
+                    run_id=self.run_id,
+                    caller=self.caller,
+                    priority=self.priority,
+                    est_tokens=est,
+                    actual_tokens=lambda r: sum(extract_token_counts(r)) or None,
+                )
+
         start = self.clock()
         try:
             result = call_with_retry(
-                lambda: self.inner._generate(messages, stop, run_manager, **kwargs),
+                send,
                 self.policy,
                 sleep=self.sleep,
                 rng=self.rng,

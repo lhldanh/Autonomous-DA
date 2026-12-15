@@ -18,6 +18,11 @@ class Settings(BaseSettings):
     llm_max_attempts: int = Field(default=5, ge=1)
     llm_backoff_base_s: float = 1.0
     llm_backoff_max_s: float = 30.0
+    # Process-wide LLM call queue (only used when get_chat_model(..., queue=...) is given one).
+    llm_max_concurrency: int = Field(default=4, ge=1)
+    llm_requests_per_minute: float | None = Field(default=None, gt=0)  # None: unlimited
+    llm_tokens_per_minute: float | None = Field(default=None, gt=0)
+    llm_queue_max_wait_s: float = Field(default=120.0, gt=0)
     demo_mode: bool = False
 
 
