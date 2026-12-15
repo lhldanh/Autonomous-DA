@@ -1,0 +1,98 @@
+# t2s-spark-v1
+Question: What was the average review score of late delivered orders by customer state?
+
+## Schema (use only these tables and columns)
+-- orders: One row per customer order (about 99k, 2016-2018) with status and lifecycle timestamps: purchase, approval, carrier handover, customer delivery and the estimated delivery date. Central hub table joining customers...
+CREATE TABLE orders (
+  order_id STRING,  -- Order identifier, unique; joins order_items, order_payments, order_reviews
+  customer_id STRING,  -- Customer account of the order; joins customers.customer_id
+  order_status STRING,  -- Status values: delivered (most rows), shipped, canceled (one l), unavailable, invoiced, processing, created, approved
+  order_delivered_carrier_date TIMESTAMP,  -- When the order was handed to the logistics carrier (shipping date)
+  order_delivered_customer_date TIMESTAMP,  -- When the customer received the order (actual delivery date); NULL if not delivered
+  order_estimated_delivery_date TIMESTAMP  -- Estimated delivery date promised to the customer; an order is late when delivered after this
+);
+-- order_reviews: Customer reviews of orders with 1-5 score and optional comment. review_id is NOT unique (duplicate review_id rows exist) and some orders have several reviews: use review_pk as the row key and dedupe per order for...
+CREATE TABLE order_reviews (
+  review_pk BIGINT,  -- Surrogate unique row key (review_id repeats in the source)
+  review_id STRING,  -- Review identifier from the source; duplicated across rows, do not count distinct reviews with it blindly
+  order_id STRING,  -- Order reviewed; joins orders.order_id; an order may have more than one review
+  review_score SMALLINT,  -- Satisfaction rating from 1 (worst) to 5 (best); average for review score or rating
+  review_comment_title STRING,  -- Optional review title (Portuguese, mostly NULL)
+  review_creation_date TIMESTAMP,  -- Date the satisfaction survey was sent to the customer
+  review_answer_timestamp TIMESTAMP  -- When the customer answered the survey
+);
+-- customers: One row per customer account as created per order: each order gets its own customer_id, the same person across orders shares customer_unique_id. Location of the buyer.
+CREATE TABLE customers (
+  customer_id STRING,  -- Key referenced by orders.customer_id; one per order, NOT a person identifier
+  customer_state STRING  -- Two-letter Brazilian state code of the customer, e.g. SP, RJ, MG
+);
+-- Joins:
+--   orders.customer_id = customers.customer_id
+--   order_reviews.order_id = orders.order_id
+
+## Metric definitions (follow exactly)
+- average_review_score: Mean review score (1-5) with one score per order.
+  expression: AVG(r.review_score)
+  from: order_reviews r
+  grain: dedupe to one review per order first: latest review_answer_timestamp per order_id (tie-break review_pk)
+  pitfall: review_id repeats in the source: never dedupe or count on review_id alone; use review_pk as the row key.
+  pitfall: Some orders have several reviews and many have none (inner join drops them).
+- late_delivery_rate: Share of delivered orders that arrived after the estimated delivery date.
+  expression: try_divide(COUNT_IF(o.order_delivered_customer_date > o.order_estimated_delivery_date), COUNT(*))
+  from: orders o
+  filters: o.order_status = 'delivered' AND o.order_delivered_customer_date IS NOT NULL
+  grain: one row per order; a fraction between 0 and 1
+  pitfall: Exclude orders without a delivery timestamp from numerator and denominator.
+  pitfall: Compare timestamps, not dates, unless the question says days late.
+
+## Examples of correct Spark SQL for similar questions
+Question: What is the average number of days from purchase to delivery for each customer state, for delivered orders only?
+```sql
+SELECT
+  c.customer_state,
+  ROUND(AVG(DATEDIFF(o.order_delivered_customer_date, o.order_purchase_timestamp)), 2) AS avg_days,
+  COUNT(*) AS orders
+FROM orders AS o
+JOIN customers AS c
+  ON o.customer_id = c.customer_id
+WHERE
+  o.order_status = 'delivered' AND NOT o.order_delivered_customer_date IS NULL
+GROUP BY
+  c.customer_state
+ORDER BY
+  avg_days DESC
+```
+
+Question: How many orders have each review score when only the most recent review of each order counts?
+```sql
+WITH ranked AS (
+  SELECT
+    order_id,
+    review_score,
+    ROW_NUMBER() OVER (PARTITION BY order_id ORDER BY review_answer_timestamp DESC, review_pk DESC) AS rn
+  FROM order_reviews
+  WHERE
+    NOT review_score IS NULL
+)
+SELECT
+  review_score,
+  COUNT(*) AS orders
+FROM ranked
+WHERE
+  rn = 1
+GROUP BY
+  review_score
+ORDER BY
+  review_score
+```
+
+## Previous attempt failed: fix it
+Previous SQL:
+```sql
+SELECT avg(review_scor) FROM order_reviews
+```
+Error [unknown_column]: column review_scor not found
+Hint: Did you mean review_score?
+Return a corrected query that follows all rules above.
+
+Write the Spark SQL query now. Reply with one ```sql block and one `Rationale:` line.

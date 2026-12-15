@@ -1,0 +1,369 @@
+{
+  "version": 1,
+  "dataset": "olist",
+  "metrics": [
+    {
+      "name": "gross_merchandise_value",
+      "description": "Item merchandise value of orders that were not canceled, freight excluded.",
+      "aliases": [
+        "gmv",
+        "gross merchandise value",
+        "merchandise value",
+        "item revenue",
+        "item sales",
+        "product sales value"
+      ],
+      "expression": "SUM(oi.price)",
+      "tables": [
+        "orders",
+        "order_items"
+      ],
+      "joins": [
+        "order_items oi JOIN orders o ON oi.order_id = o.order_id"
+      ],
+      "filters": [
+        "o.order_status NOT IN ('canceled', 'unavailable')"
+      ],
+      "grain": "one row per order item; aggregate order_items.price directly",
+      "pitfalls": [
+        "Do not join order_payments: it fans out items and double counts price.",
+        "Time-bucket by o.order_purchase_timestamp unless the question says delivery date."
+      ],
+      "unit": "BRL"
+    },
+    {
+      "name": "revenue_incl_freight",
+      "description": "Item price plus freight of non-canceled orders (what the customer is charged for items).",
+      "aliases": [
+        "revenue including freight",
+        "revenue incl freight",
+        "revenue with freight",
+        "revenue plus freight",
+        "revenue with shipping",
+        "total item value with freight"
+      ],
+      "expression": "SUM(oi.price + oi.freight_value)",
+      "tables": [
+        "orders",
+        "order_items"
+      ],
+      "joins": [
+        "order_items oi JOIN orders o ON oi.order_id = o.order_id"
+      ],
+      "filters": [
+        "o.order_status NOT IN ('canceled', 'unavailable')"
+      ],
+      "grain": "one row per order item",
+      "pitfalls": [
+        "Do not join order_payments (fan-out).",
+        "Differs from payment_value, which also reflects vouchers and installment interest."
+      ],
+      "unit": "BRL"
+    },
+    {
+      "name": "payment_value",
+      "description": "Money actually paid by customers, summed over payment rows.",
+      "aliases": [
+        "payment value",
+        "total paid",
+        "amount paid",
+        "payments total",
+        "cash collected",
+        "paid amount"
+      ],
+      "expression": "SUM(op.payment_value)",
+      "tables": [
+        "order_payments",
+        "orders"
+      ],
+      "joins": [
+        "order_payments op JOIN orders o ON op.order_id = o.order_id"
+      ],
+      "filters": [
+        "o.order_status NOT IN ('canceled', 'unavailable')"
+      ],
+      "grain": "one row per payment (an order can have several: split payments, vouchers)",
+      "pitfalls": [
+        "Joining order_payments with order_items multiplies rows: aggregate each side per order_id first.",
+        "payment_value includes freight."
+      ],
+      "unit": "BRL"
+    },
+    {
+      "name": "orders_count",
+      "description": "Number of distinct orders.",
+      "aliases": [
+        "orders count",
+        "order count",
+        "number of orders",
+        "how many orders",
+        "total orders",
+        "count of orders"
+      ],
+      "expression": "COUNT(DISTINCT o.order_id)",
+      "tables": [
+        "orders"
+      ],
+      "joins": [
+        "orders o"
+      ],
+      "filters": [],
+      "grain": "one row per order in orders; use COUNT(DISTINCT order_id) as soon as any child table is joined",
+      "pitfalls": [
+        "Joined to order_items/order_payments/order_reviews, COUNT(*) counts item/payment/review rows, not orders.",
+        "Say which statuses are included; canceled orders are in the table."
+      ],
+      "unit": ""
+    },
+    {
+      "name": "late_delivery_rate",
+      "description": "Share of delivered orders that arrived after the estimated delivery date.",
+      "aliases": [
+        "late delivery rate",
+        "late delivery share",
+        "share of late deliveries",
+        "percentage of late deliveries",
+        "late deliveries rate",
+        "delayed delivery rate",
+        "share of late orders",
+        "late order rate",
+        "on-time rate"
+      ],
+      "expression": "try_divide(COUNT_IF(o.order_delivered_customer_date > o.order_estimated_delivery_date), COUNT(*))",
+      "tables": [
+        "orders"
+      ],
+      "joins": [
+        "orders o"
+      ],
+      "filters": [
+        "o.order_status = 'delivered'",
+        "o.order_delivered_customer_date IS NOT NULL"
+      ],
+      "grain": "one row per order; a fraction between 0 and 1",
+      "pitfalls": [
+        "Exclude orders without a delivery timestamp from numerator and denominator.",
+        "Compare timestamps, not dates, unless the question says days late."
+      ],
+      "unit": "fraction"
+    },
+    {
+      "name": "average_review_score",
+      "description": "Mean review score (1-5) with one score per order.",
+      "aliases": [
+        "average review score",
+        "avg review score",
+        "mean review score",
+        "average rating",
+        "avg rating",
+        "mean rating",
+        "average satisfaction"
+      ],
+      "expression": "AVG(r.review_score)",
+      "tables": [
+        "order_reviews"
+      ],
+      "joins": [
+        "order_reviews r"
+      ],
+      "filters": [],
+      "grain": "dedupe to one review per order first: latest review_answer_timestamp per order_id (tie-break review_pk)",
+      "pitfalls": [
+        "review_id repeats in the source: never dedupe or count on review_id alone; use review_pk as the row key.",
+        "Some orders have several reviews and many have none (inner join drops them)."
+      ],
+      "unit": "score 1-5"
+    },
+    {
+      "name": "unique_customers",
+      "description": "Distinct people who ordered (customer_unique_id).",
+      "aliases": [
+        "unique customers",
+        "distinct customers",
+        "unique customer",
+        "customers by person",
+        "repeat customers",
+        "unique buyers"
+      ],
+      "expression": "COUNT(DISTINCT c.customer_unique_id)",
+      "tables": [
+        "customers"
+      ],
+      "joins": [
+        "customers c"
+      ],
+      "filters": [],
+      "grain": "customers has one row per order account (customer_id); a person spans several rows",
+      "pitfalls": [
+        "COUNT(DISTINCT customer_id) counts accounts (about one per order), not people."
+      ],
+      "unit": ""
+    },
+    {
+      "name": "customer_accounts",
+      "description": "Distinct customer_id values (one per order account, not per person).",
+      "aliases": [
+        "customer accounts",
+        "customer ids",
+        "customer id count",
+        "customer records"
+      ],
+      "expression": "COUNT(DISTINCT c.customer_id)",
+      "tables": [
+        "customers"
+      ],
+      "joins": [
+        "customers c"
+      ],
+      "filters": [],
+      "grain": "one row per customer account",
+      "pitfalls": [
+        "Almost equals the number of orders; usually not what 'customers' means."
+      ],
+      "unit": ""
+    },
+    {
+      "name": "delivery_time_days",
+      "description": "Days from purchase to delivery at the customer.",
+      "aliases": [
+        "delivery time in days",
+        "days to deliver",
+        "purchase to delivery time",
+        "purchase to delivery days",
+        "order to delivery days",
+        "time to deliver"
+      ],
+      "expression": "AVG(datediff(o.order_delivered_customer_date, o.order_purchase_timestamp))",
+      "tables": [
+        "orders"
+      ],
+      "joins": [
+        "orders o"
+      ],
+      "filters": [
+        "o.order_status = 'delivered'",
+        "o.order_delivered_customer_date IS NOT NULL"
+      ],
+      "grain": "one row per order; datediff counts calendar days (use unix_timestamp for fractional days)",
+      "pitfalls": [
+        "Delivered orders with NULL delivery date must be excluded."
+      ],
+      "unit": "days"
+    },
+    {
+      "name": "delivery_delay_days",
+      "description": "Days delivered after the estimated date (negative = early).",
+      "aliases": [
+        "delivery delay",
+        "delay days",
+        "days late",
+        "days of delay",
+        "delivery vs estimate",
+        "days past estimate"
+      ],
+      "expression": "AVG(datediff(o.order_delivered_customer_date, o.order_estimated_delivery_date))",
+      "tables": [
+        "orders"
+      ],
+      "joins": [
+        "orders o"
+      ],
+      "filters": [
+        "o.order_status = 'delivered'",
+        "o.order_delivered_customer_date IS NOT NULL"
+      ],
+      "grain": "one row per order",
+      "pitfalls": [
+        "Averaging signed values lets early deliveries offset late ones; filter > 0 for lateness only."
+      ],
+      "unit": "days"
+    },
+    {
+      "name": "shipping_time_days",
+      "description": "Days from carrier handover to delivery at the customer (transit time).",
+      "aliases": [
+        "shipping time in days",
+        "transit time",
+        "carrier to customer time",
+        "carrier delivery days"
+      ],
+      "expression": "AVG(datediff(o.order_delivered_customer_date, o.order_delivered_carrier_date))",
+      "tables": [
+        "orders"
+      ],
+      "joins": [
+        "orders o"
+      ],
+      "filters": [
+        "o.order_status = 'delivered'",
+        "o.order_delivered_customer_date IS NOT NULL",
+        "o.order_delivered_carrier_date IS NOT NULL"
+      ],
+      "grain": "one row per order",
+      "pitfalls": [
+        "Excludes seller handling time before handover."
+      ],
+      "unit": "days"
+    }
+  ],
+  "ambiguous_terms": [
+    {
+      "term": "revenue",
+      "triggers": [
+        "revenue",
+        "revenues"
+      ],
+      "candidates": [
+        "gross_merchandise_value",
+        "revenue_incl_freight",
+        "payment_value"
+      ],
+      "clarification": "Which revenue: item prices only (GMV), item prices plus freight, or money actually paid (payment value)? And should canceled orders be excluded?"
+    },
+    {
+      "term": "sales",
+      "triggers": [
+        "sales",
+        "sale",
+        "turnover"
+      ],
+      "candidates": [
+        "gross_merchandise_value",
+        "revenue_incl_freight",
+        "payment_value"
+      ],
+      "clarification": "Should sales be item prices only, item prices plus freight, or money actually paid?"
+    },
+    {
+      "term": "delivery time",
+      "triggers": [
+        "delivery time",
+        "delivery times",
+        "shipping time",
+        "time to delivery",
+        "delivery duration"
+      ],
+      "candidates": [
+        "delivery_time_days",
+        "delivery_delay_days",
+        "shipping_time_days"
+      ],
+      "clarification": "Delivery time from purchase, from carrier handover, or relative to the estimated date?"
+    },
+    {
+      "term": "customers",
+      "triggers": [
+        "number of customers",
+        "how many customers",
+        "customer count",
+        "count of customers",
+        "customers count"
+      ],
+      "candidates": [
+        "unique_customers",
+        "customer_accounts"
+      ],
+      "clarification": "Count people (customer_unique_id) or customer accounts (customer_id, one per order)?"
+    }
+  ]
+}
