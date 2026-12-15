@@ -1,5 +1,7 @@
 """Three-level verification: L1 deterministic checks, L2 isolated LLM critic, L3 report audit."""
 
+from dataworker.verification.checks import DEFAULT_CHECKS
+from dataworker.verification.consistency import ALL_CHECKS, NEW_CHECKS
 from dataworker.verification.critic import (
     CriticInput,
     CriticResult,
@@ -34,7 +36,10 @@ from dataworker.verification.report_audit import (
 )
 
 __all__ = [
+    "ALL_CHECKS",
     "CRITIC_PROMPT_VERSION",
+    "DEFAULT_CHECKS",
+    "NEW_CHECKS",
     "CheckConfig",
     "CheckResult",
     "ClaimMapping",

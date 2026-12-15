@@ -7,10 +7,10 @@ from collections.abc import Mapping, Sequence
 from dataworker.investigator.ledger import Finding
 from dataworker.verification.checks import (
     CHECK_ERROR,
-    DEFAULT_CHECKS,
     Check,
     CheckContext,
 )
+from dataworker.verification.consistency import ALL_CHECKS
 from dataworker.verification.models import (
     CheckConfig,
     CheckResult,
@@ -27,7 +27,7 @@ def verify_deterministic(
     artifacts: Sequence[EvidenceArtifact] | Mapping[str, EvidenceArtifact],
     *,
     config: CheckConfig | None = None,
-    checks: Sequence[tuple[str, Check]] = DEFAULT_CHECKS,
+    checks: Sequence[tuple[str, Check]] = ALL_CHECKS,
 ) -> VerificationReport:
     """Check the finding against the artifacts named in `finding.evidence_artifact_ids`.
 
