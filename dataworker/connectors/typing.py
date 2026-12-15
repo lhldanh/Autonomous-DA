@@ -54,7 +54,8 @@ def column_kind(data_type: str) -> str:
 def coerce_cell(data_type: str, value: Any, *, decimals_as_float: bool = False) -> Any:
     """``value`` converted according to ``data_type`` (see the module docstring)."""
     if not isinstance(value, str):
-        return value
+        # an already exact value (read back from a typed artifact) when floats are wanted
+        return float(value) if decimals_as_float and isinstance(value, Decimal) else value
     kind = column_kind(data_type)
     try:
         if kind == "float" or (decimals_as_float and kind in ("decimal", "string_decimal")):

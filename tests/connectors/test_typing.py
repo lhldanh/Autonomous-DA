@@ -128,3 +128,9 @@ def test_frame_dtypes_and_parquet_round_trip(tmp_path: Path) -> None:
     assert back["zip"].to_list() == ["01310", "1310"]
     assert back["small"][0] == pytest.approx(705220.61)
     assert back["big"][0] == Decimal("99999999999999999999.99")
+
+
+def test_exact_decimal_objects_become_floats_only_when_asked() -> None:
+    assert coerce_cell("decimal(18,2)", Decimal("7.00")) == Decimal("7.00")
+    out = coerce_cell("decimal(18,2)", Decimal("7.00"), decimals_as_float=True)
+    assert isinstance(out, float) and out == pytest.approx(7.0)
