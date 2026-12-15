@@ -213,7 +213,11 @@ def create_app(deps: ApiDeps, settings: ApiSettings | None = None) -> FastAPI:
             return service.events_page(run.id, after, limit)
         cursor = 0
         if last_event_id:
-            if not last_event_id.isdigit():
+            # ASCII digits only (str.isdigit also accepts "²"), and bounded: int() of a very long
+            # digit string raises, which would be a 500.
+            if not (
+                last_event_id.isascii() and last_event_id.isdigit() and len(last_event_id) <= 18
+            ):
                 raise ApiError(400, "invalid_last_event_id", "Last-Event-ID must be an event seq")
             cursor = int(last_event_id)
         if replayed and hub is not None:
