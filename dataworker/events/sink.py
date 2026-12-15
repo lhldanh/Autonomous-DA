@@ -1,0 +1,190 @@
+"""Event sinks: where run events are persisted. Ordered, self-contained, deduplicated."""
+
+from __future__ import annotations
+
+import threading
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from typing import Any, Protocol, runtime_checkable
+
+from sqlalchemy import select, update
+from sqlalchemy.orm import Session, sessionmaker
+
+from dataworker.db.models import AnalysisRun, EventType, RunEvent
+from dataworker.events.payload import MAX_PAYLOAD_BYTES, Redactor, default_redact, prepare_payload
+
+
+@dataclass(frozen=True, slots=True)
+class EventRecord:
+    run_id: str
+    seq: int
+    ts: datetime
+    event_type: EventType
+    node: str | None = None
+    payload: dict[str, Any] = field(default_factory=dict)
+    payload_truncated: bool = False
+    input_tokens: int | None = None
+    output_tokens: int | None = None
+    duration_ms: int | None = None
+    idempotency_key: str | None = None
+
+
+@runtime_checkable
+class EventSink(Protocol):
+    def emit(
+        self,
+        run_id: str,
+        event_type: EventType,
+        *,
+        node: str | None = None,
+        payload: Any = None,
+        input_tokens: int | None = None,
+        output_tokens: int | None = None,
+        duration_ms: int | None = None,
+        idempotency_key: str | None = None,
+    ) -> EventRecord:
+        """Append an event. With an idempotency key already stored for this run, nothing is
+        written and the stored record is returned (so re-running a node after resume is safe)."""
+        ...
+
+    def list_events(self, run_id: str) -> list[EventRecord]: ...
+
+
+def _record(e: RunEvent) -> EventRecord:
+    return EventRecord(
+        run_id=e.run_id,
+        seq=e.seq,
+        ts=e.ts,
+        event_type=EventType(e.event_type),
+        node=e.node,
+        payload=e.payload,
+        payload_truncated=e.payload_truncated,
+        input_tokens=e.input_tokens,
+        output_tokens=e.output_tokens,
+        duration_ms=e.duration_ms,
+        idempotency_key=e.idempotency_key,
+    )
+
+
+class PostgresEventSink:
+    """Seq is assigned inside one transaction that locks the run row, so concurrent emitters
+    get distinct, increasing numbers and a duplicate key consumes no seq."""
+
+    def __init__(
+        self,
+        session_factory: sessionmaker[Session],
+        *,
+        redactor: Redactor = default_redact,
+        max_payload_bytes: int = MAX_PAYLOAD_BYTES,
+    ) -> None:
+        self._sf = session_factory
+        self._redactor = redactor
+        self._max = max_payload_bytes
+
+    def emit(
+        self,
+        run_id: str,
+        event_type: EventType,
+        *,
+        node: str | None = None,
+        payload: Any = None,
+        input_tokens: int | None = None,
+        output_tokens: int | None = None,
+        duration_ms: int | None = None,
+        idempotency_key: str | None = None,
+    ) -> EventRecord:
+        data, truncated = prepare_payload(payload, self._redactor, self._max)
+        with self._sf.begin() as s:
+            locked = s.execute(
+                select(AnalysisRun.id).where(AnalysisRun.id == run_id).with_for_update()
+            ).scalar_one_or_none()
+            if locked is None:
+                raise LookupError(f"unknown run {run_id!r}")
+            if idempotency_key is not None:
+                existing = s.execute(
+                    select(RunEvent).where(
+                        RunEvent.run_id == run_id, RunEvent.idempotency_key == idempotency_key
+                    )
+                ).scalar_one_or_none()
+                if existing is not None:
+                    return _record(existing)
+            seq = s.execute(
+                update(AnalysisRun)
+                .where(AnalysisRun.id == run_id)
+                .values(last_seq=AnalysisRun.last_seq + 1)
+                .returning(AnalysisRun.last_seq)
+            ).scalar_one()
+            row = RunEvent(
+                run_id=run_id,
+                seq=seq,
+                event_type=event_type,
+                node=node,
+                payload=data,
+                payload_truncated=truncated,
+                input_tokens=input_tokens,
+                output_tokens=output_tokens,
+                duration_ms=duration_ms,
+                idempotency_key=idempotency_key,
+            )
+            s.add(row)
+            s.flush()
+            s.refresh(row)
+            return _record(row)
+
+    def list_events(self, run_id: str) -> list[EventRecord]:
+        with self._sf() as s:
+            rows = s.execute(
+                select(RunEvent).where(RunEvent.run_id == run_id).order_by(RunEvent.seq)
+            ).scalars()
+            return [_record(r) for r in rows]
+
+
+class InMemoryEventSink:
+    """Same semantics as `PostgresEventSink`, for unit tests and local runs."""
+
+    def __init__(
+        self, *, redactor: Redactor = default_redact, max_payload_bytes: int = MAX_PAYLOAD_BYTES
+    ) -> None:
+        self._events: dict[str, list[EventRecord]] = {}
+        self._lock = threading.Lock()
+        self._redactor = redactor
+        self._max = max_payload_bytes
+
+    def emit(
+        self,
+        run_id: str,
+        event_type: EventType,
+        *,
+        node: str | None = None,
+        payload: Any = None,
+        input_tokens: int | None = None,
+        output_tokens: int | None = None,
+        duration_ms: int | None = None,
+        idempotency_key: str | None = None,
+    ) -> EventRecord:
+        data, truncated = prepare_payload(payload, self._redactor, self._max)
+        with self._lock:
+            events = self._events.setdefault(run_id, [])
+            if idempotency_key is not None:
+                for e in events:
+                    if e.idempotency_key == idempotency_key:
+                        return e
+            rec = EventRecord(
+                run_id=run_id,
+                seq=len(events) + 1,
+                ts=datetime.now(UTC),
+                event_type=event_type,
+                node=node,
+                payload=data,
+                payload_truncated=truncated,
+                input_tokens=input_tokens,
+                output_tokens=output_tokens,
+                duration_ms=duration_ms,
+                idempotency_key=idempotency_key,
+            )
+            events.append(rec)
+            return rec
+
+    def list_events(self, run_id: str) -> list[EventRecord]:
+        with self._lock:
+            return list(self._events.get(run_id, []))
