@@ -55,7 +55,7 @@ $objective
 $metrics
 </metric_definitions>
 
-<schema_slice>
+${memory}<schema_slice>
 $schema
 </schema_slice>
 
@@ -114,6 +114,7 @@ def build_messages(
     replan_reason: str | None,
     max_steps: int,
     max_hypotheses: int,
+    memory_text: str = "",
 ) -> list[BaseMessage]:
     replanning = previous is not None
     instruction = (
@@ -130,6 +131,7 @@ def build_messages(
         previous=render_for_prompt(previous, MAX_PREVIOUS_PLAN_CHARS) if previous else "(none)",
         reason=_clip(replan_reason or "", MAX_REASON_CHARS) or "(none)",
         instruction=instruction,
+        memory=f"{memory_text.strip()}\n\n" if memory_text.strip() else "",
     )
     return [
         SystemMessage(content=system_prompt(max_steps, max_hypotheses)),

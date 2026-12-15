@@ -3,7 +3,7 @@
 Long-term, per-workspace memory that survives runs. Agents may only *propose* memories; the
 `MemoryManager` is the sole writer and a deterministic write gate admits or rejects each proposal.
 Code: `dataworker/memory/`, migration `migrations/versions/0004_workspace_memory.py`. No LLM is
-called anywhere in this package, and it is not yet wired into the pipeline, orchestrator or API.
+called by the store, gate or manager. The Reflect phase and prompt retrieval (opt-in, `docs/reflect.md`) are layered on top (`reflect.py`, `context.py`); the API is not wired yet.
 
 ## Table `app.workspace_memory`
 
@@ -156,5 +156,5 @@ fixed pattern (names, addresses) is not detected; review is the control for that
 **Not covered here.** Database-level role separation (an `app_rw` role that cannot touch the table
 outside the manager's process) and row-level security are deployment concerns; the manager's
 single-writer guarantee is by construction of the code, not enforced by Postgres privileges.
-Wiring (Reflect phase, review endpoints, an `EvidenceChecker` backed by the findings ledger and
-plan tables) is later work.
+Review endpoints and a Postgres-backed `EvidenceChecker` are later work (the pipeline ships a
+ledger-backed `RunEvidenceChecker`, `docs/reflect.md`).

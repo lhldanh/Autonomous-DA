@@ -8,7 +8,7 @@ several processes). Reads go through `retrieve`, which also bumps hit counters; 
 other mutation. Rejected proposals are NOT stored (poisoned text never lands in the table); the
 event carries the reason code, the key and the content hash, never the text.
 
-No LLM is called here. It is not wired into the pipeline, orchestrator or API yet.
+No LLM is called here. The Reflect phase and prompt retrieval (`reflect.py`, `context.py`) call it.
 """
 
 from __future__ import annotations

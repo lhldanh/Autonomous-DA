@@ -32,6 +32,7 @@ from dataworker.db.models import EventType
 from dataworker.events.sink import EventSink
 from dataworker.execution import ExecutionError, ExecutionResult, SafeExecutor
 from dataworker.investigator.ledger import Finding, FindingsLedger, InMemoryFindingsLedger
+from dataworker.memory import MemoryManager
 from dataworker.orchestrator import (
     FindingRef,
     GraphState,
@@ -52,6 +53,7 @@ from dataworker.pipeline.events import (
     TOOL_RUN_SQL,
     emit,
 )
+from dataworker.pipeline.memory import add_memory_to_messages, memory_block_for
 from dataworker.pipeline.report import (
     audit_claims,
     build_markdown_report,
@@ -138,6 +140,9 @@ class PipelineParts:
     critic: LlmCritic | None = None  # L2 verification; None = deterministic checks only
     check_config: CheckConfig | None = None
     clarification: bool = False  # a ClarificationFlow owns the questions and the assumptions
+    memory: MemoryManager | None = None  # workspace memory in the prompts; None = off
+    memory_workspace_id: str | None = None
+    memory_budget_tokens: int = 500
     _full_schema: str | None = field(default=None, repr=False)
 
     @property
@@ -412,9 +417,19 @@ class PipelineNodes:
                     + ". Write the query so that this problem does not occur."
                 )
 
+            memory_block = memory_block_for(
+                p.memory,
+                p.memory_workspace_id,
+                f"{step.description} {objective}",
+                p.memory_budget_tokens,
+            )
+
             def generate() -> str:
                 nonlocal gen_tokens
-                messages = build_messages(question, schema, metrics=metrics, examples=examples)
+                messages = add_memory_to_messages(
+                    build_messages(question, schema, metrics=metrics, examples=examples),
+                    memory_block,
+                )
                 response = p.sql_model.invoke(messages)
                 gen_tokens += _tokens(response, sum(len(m["content"]) for m in messages))
                 text = _text(response)
@@ -658,6 +673,7 @@ def make_nodes(
     *,
     understand: Any = None,
     clarify: Any = None,
+    reflect: Any = None,
 ) -> OrchestratorNodes:
     n = PipelineNodes(parts)
     return OrchestratorNodes(
@@ -669,6 +685,7 @@ def make_nodes(
         verify=n.verify,
         report=n.report,
         partial=n.partial,
+        **({"reflect": reflect} if reflect is not None else {}),
     )
 
 
