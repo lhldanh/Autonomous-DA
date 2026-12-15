@@ -43,6 +43,13 @@ output are redacted in events through `ToolSpec.redact_event` (applied by the ga
 closed). A per-run call budget is added with the `python_call_budget` gateway hook. Contract,
 limits and threat model: `docs/sandbox.md`.
 
+## Statistics tools (`stats` toolbox, `dataworker/tools/stats_tools.py`)
+
+`describe_data`, `correlation`, `linear_regression`, `compare_groups`, `chi_square` and
+`adjust_p_values` read a stored result by `artifact_id` (resolved by trusted code), run in-process
+and return compact results with `interpretation_warnings`. Investigator and verifier, phases
+explore/execute/verify. See `docs/stats-and-catalog.md`.
+
 ## What the gateway does for each call
 
 `PolicyGateway.call(agent, phase, tool_name, raw_args, run_ctx, call_id=None)` never raises for
