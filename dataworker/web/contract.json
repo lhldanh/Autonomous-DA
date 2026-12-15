@@ -1,0 +1,98 @@
+{
+  "_doc": "The JSON the console (api.js) relies on, from docs/api.md. Type tokens: string, integer, number, boolean, object, any; a trailing ? means the value may be null (the key is still present); [spec] is an array of spec; {..} is an object whose listed keys must be present (extra keys are allowed); enum:a|b|c is one of the strings. Checked against the real FastAPI app by tests/api/test_web_contract.py and against the mock backend by dataworker/web/test/contract.test.mjs.",
+  "statuses": ["pending", "running", "paused", "cancelling", "cancelled", "succeeded", "failed", "partial"],
+  "terminal_statuses": ["succeeded", "failed", "partial", "cancelled"],
+  "event_types": ["node_start", "node_end", "llm_call", "tool_call", "tool_result", "checkpoint", "cancel_requested", "cancelled", "error"],
+  "sse": { "event_name": "run_event", "end_event_name": "end" },
+  "shapes": {
+    "run_accepted": {
+      "run_id": "string",
+      "status": "enum:pending|running|paused|cancelling|cancelled|succeeded|failed|partial",
+      "created": "boolean",
+      "links": "object"
+    },
+    "run_view": {
+      "run_id": "string",
+      "objective": "string",
+      "status": "enum:pending|running|paused|cancelling|cancelled|succeeded|failed|partial",
+      "phase": "string?",
+      "budgets_used": "object?",
+      "last_seq": "integer",
+      "question": "string?",
+      "report": "string?",
+      "report_kind": "string?",
+      "error": "string?",
+      "artifact_count": "integer"
+    },
+    "budgets_used": {
+      "steps": "integer",
+      "tokens": "integer",
+      "elapsed_s": "number",
+      "retries_total": "integer"
+    },
+    "cancel_response": {
+      "run_id": "string",
+      "status": "enum:pending|running|paused|cancelling|cancelled|succeeded|failed|partial"
+    },
+    "event": {
+      "seq": "integer",
+      "ts": "string",
+      "event_type": "enum:node_start|node_end|llm_call|tool_call|tool_result|checkpoint|cancel_requested|cancelled|error",
+      "node": "string?",
+      "payload": "object",
+      "payload_truncated": "boolean",
+      "input_tokens": "integer?",
+      "output_tokens": "integer?",
+      "duration_ms": "integer?"
+    },
+    "events_page": {
+      "run_id": "string",
+      "status": "enum:pending|running|paused|cancelling|cancelled|succeeded|failed|partial",
+      "events": [{ "$ref": "event" }],
+      "next_after": "integer",
+      "done": "boolean"
+    },
+    "sse_end": {
+      "status": "enum:pending|running|paused|cancelling|cancelled|succeeded|failed|partial",
+      "reason": "string",
+      "last_seq": "integer"
+    },
+    "artifact_list": {
+      "run_id": "string",
+      "artifacts": [{ "$ref": "artifact_summary" }]
+    },
+    "artifact_summary": {
+      "artifact_id": "string",
+      "row_count": "integer?",
+      "truncated": "boolean?",
+      "tables": ["string"]
+    },
+    "artifact_detail": {
+      "artifact_id": "string",
+      "run_id": "string",
+      "row_count": "integer",
+      "truncated": "boolean",
+      "sql": "string",
+      "tables": ["string"],
+      "elapsed_ms": "integer",
+      "preview": {
+        "columns": ["string"],
+        "rows": [["any"]],
+        "preview_rows": "integer",
+        "preview_truncated": "boolean"
+      }
+    },
+    "error_body": {
+      "error": { "code": "string", "message": "string" }
+    },
+    "clarification_asked_payload": {
+      "kind": "enum:clarification_asked",
+      "questions": [{
+        "id": "string",
+        "text": "string",
+        "options": [{ "id": "string", "label": "string" }],
+        "default": "string"
+      }]
+    }
+  }
+}

@@ -16,7 +16,6 @@ from dataworker.api.models import RunOptions
 from dataworker.api.server import create_app
 from dataworker.api.service import ApiDeps
 from dataworker.api.settings import ApiSettings
-from dataworker.clarify import AmbiguityDetector, ClarificationFlow
 from dataworker.config import Settings, get_settings
 from dataworker.connectors import Connector
 from dataworker.db.engine import make_engine, make_session_factory
@@ -77,7 +76,6 @@ def build_default_deps(api: ApiSettings, core: Settings | None = None) -> ApiDep
             return get_chat_model(core, recorder=recorder, run_id=run_id, caller=caller)
 
         model_factory("probe")  # fail early on missing LLM settings
-        flow = ClarificationFlow(sink, AmbiguityDetector(), interactive=True)
         return build_pipeline(
             run_id=run_id,
             connector=shared.connector,
@@ -90,8 +88,8 @@ def build_default_deps(api: ApiSettings, core: Settings | None = None) -> ApiDep
             linker=shared.linker,
             semantic=default_layer(),
             fewshot=FewShotStore.load(),
-            understand=flow.understand(),
-            clarify=flow.clarify,
+            clarification=True,
+            interactive=True,
             cancel_check=runs.is_cancel_requested,
         )
 

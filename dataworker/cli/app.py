@@ -4,8 +4,8 @@ The commands are written against a small `Runtime` protocol so the whole CLI run
 tests with fakes; `dataworker.cli.runtime.PostgresRuntime` is the real one (Postgres + Spark JDBC
 + an OpenAI-compatible model) and is only imported when a command needs it.
 
-Exit codes: 0 done, 1 run failed, 2 usage error or not confirmed, 3 a clarification is pending,
-4 finished with a partial report.
+Exit codes: 0 done, 1 run failed, 2 usage error or not confirmed, 3 a clarification is pending
+(answer it with ``answer RUN_ID TEXT``), 4 finished with a partial report.
 """
 
 from __future__ import annotations
@@ -38,6 +38,10 @@ class Runtime(Protocol):
 
     def run(self, objective: str, *, run_id: str, ask: Ask) -> PipelineResult: ...
 
+    def answer(self, run_id: str, text: str, *, ask: Ask) -> PipelineResult:
+        """Reply to the clarification a paused run is waiting for, then continue it."""
+        ...
+
     def events(self, run_id: str) -> list[EventRecord]: ...
 
 
@@ -55,6 +59,13 @@ def drive(
 ) -> PipelineResult:
     """Run to completion, relaying clarification questions to `ask` until it declines."""
     result = pipeline.run(objective, manager=manager, params=params, run_config=run_config)
+    return relay(pipeline, result, ask, manager=manager)
+
+
+def relay(
+    pipeline: Pipeline, result: PipelineResult, ask: Ask, *, manager: RunManager | None = None
+) -> PipelineResult:
+    """While `result` is a pending clarification, ask and resume; stop when `ask` declines."""
     while result.status == "paused" and result.question is not None:
         answer = ask(result.question)
         if answer is None:
@@ -78,6 +89,15 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--json", action="store_true", help="print one JSON object, not markdown")
     run.add_argument("--trace", action="store_true", help="print the event timeline afterwards")
     run.add_argument(
+        "--artifacts-dir", type=Path, default=Path(".dataworker/artifacts"), help="result store"
+    )
+
+    answer = sub.add_parser("answer", help="answer the clarification a paused run is waiting for")
+    answer.add_argument("run_id")
+    answer.add_argument("text", help='the reply, e.g. an option id such as "b" or free text')
+    answer.add_argument("--json", action="store_true", help="print one JSON object, not markdown")
+    answer.add_argument("--trace", action="store_true", help="print the event timeline afterwards")
+    answer.add_argument(
         "--artifacts-dir", type=Path, default=Path(".dataworker/artifacts"), help="result store"
     )
 
@@ -139,6 +159,12 @@ def cmd_run(args: argparse.Namespace, runtime: Runtime, stdin: TextIO, stdout: T
         _err(f"see what happened: python -m dataworker.cli trace {run_id}")
         return FAILED
 
+    return _finish(args, runtime, run_id, result, stdout)
+
+
+def _finish(
+    args: argparse.Namespace, runtime: Runtime, run_id: str, result: PipelineResult, stdout: TextIO
+) -> int:
     if args.json:
         stdout.write(
             json.dumps(
@@ -163,6 +189,22 @@ def cmd_run(args: argparse.Namespace, runtime: Runtime, stdin: TextIO, stdout: T
         out = sys.stderr if args.json else stdout
         out.write("\n" + render_trace(runtime.events(run_id)) + "\n")
     return {"succeeded": OK, "partial": PARTIAL, "paused": NEEDS_INPUT}.get(result.status, FAILED)
+
+
+def cmd_answer(args: argparse.Namespace, runtime: Runtime, stdin: TextIO, stdout: TextIO) -> int:
+    text = " ".join(args.text.split())
+    if not text:
+        _err("error: the answer is empty")
+        return USAGE
+    ask: Ask = _ask_user(stdin, stdout) if stdin.isatty() else (lambda _q: None)
+    try:
+        result = runtime.answer(args.run_id, text, ask=ask)
+    except Exception as exc:
+        message = str(default_redact(f"{type(exc).__name__}: {exc}"))
+        _err(f"error: run {args.run_id} failed: {message}")
+        _err(f"see what happened: python -m dataworker.cli trace {args.run_id}")
+        return FAILED
+    return _finish(args, runtime, args.run_id, result, stdout)
 
 
 def cmd_trace(args: argparse.Namespace, get_runtime: Callable[[], Runtime], out: TextIO) -> int:
@@ -207,7 +249,9 @@ def default_runtime_factory(args: argparse.Namespace) -> Runtime:
     from dataworker.cli.runtime import PostgresRuntime
 
     return PostgresRuntime(
-        artifacts_dir=getattr(args, "artifacts_dir", Path(".dataworker/artifacts"))
+        artifacts_dir=getattr(args, "artifacts_dir", Path(".dataworker/artifacts")),
+        # --yes: never pause, apply each question's default and say so in the report
+        interactive=not getattr(args, "yes", False),
     )
 
 
@@ -230,6 +274,8 @@ def main(
 
     if args.command == "run":
         return cmd_run(args, get_runtime(), in_stream, out_stream)
+    if args.command == "answer":
+        return cmd_answer(args, get_runtime(), in_stream, out_stream)
     if args.command == "trace":
         return cmd_trace(args, get_runtime, out_stream)
     return cmd_export(args, get_runtime)

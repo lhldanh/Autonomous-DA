@@ -27,6 +27,7 @@ from dataworker.api.models import (
 from dataworker.api.ratelimit import InMemoryRateLimiter
 from dataworker.api.service import ApiDeps, ConflictError, RunService, ThreadRunner
 from dataworker.api.settings import ApiSettings
+from dataworker.api.static import mount_web
 from dataworker.db.models import AnalysisRun
 
 _RUN_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
@@ -215,4 +216,5 @@ def create_app(deps: ApiDeps, settings: ApiSettings | None = None) -> FastAPI:
         except (OSError, ValueError, KeyError) as exc:
             raise ApiError(404, "artifact_not_found", "artifact data is not available") from exc
 
+    mount_web(app)  # last: the static console at `/` must not shadow any API route
     return app

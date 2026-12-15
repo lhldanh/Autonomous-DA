@@ -6,18 +6,20 @@ so `trace` and `export-fixture` only need the database. Nothing here runs in the
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 from sqlalchemy.engine import make_url
 
-from dataworker.cli.app import Ask, drive
+from dataworker.cli.app import Ask, drive, relay
 from dataworker.config import Settings, get_settings
 from dataworker.db.engine import make_engine, make_session_factory
 from dataworker.events import EventRecord, PostgresEventSink
 from dataworker.execution import LocalArtifactStore
 from dataworker.llm import InMemoryUsageRecorder, get_chat_model
 from dataworker.orchestrator import BudgetConfig
-from dataworker.pipeline import PipelineResult, build_pipeline
+from dataworker.pipeline import Pipeline, PipelineResult, build_pipeline
 from dataworker.planning import PostgresPlanRepository
 from dataworker.runs import RunManager, config_snapshot, postgres_checkpointer
 from dataworker.sql import SchemaCatalog
@@ -32,10 +34,13 @@ class PostgresRuntime:
         artifacts_dir: Path,
         settings: Settings | None = None,
         budgets: BudgetConfig | None = None,
+        interactive: bool = True,
     ) -> None:
+        # interactive: ambiguous questions pause for an answer; otherwise the default is assumed
         self.settings = settings or get_settings()
         self.artifacts_dir = artifacts_dir
         self.budgets = budgets or BudgetConfig()
+        self.interactive = interactive
         self._sf = make_session_factory(make_engine(self.settings.database_url))
 
     def describe(self) -> str:
@@ -49,7 +54,8 @@ class PostgresRuntime:
     def events(self, run_id: str) -> list[EventRecord]:
         return PostgresEventSink(self._sf).list_events(run_id)
 
-    def run(self, objective: str, *, run_id: str, ask: Ask) -> PipelineResult:
+    @contextmanager
+    def _session(self, run_id: str) -> Iterator[tuple[Pipeline, RunManager]]:
         from dataworker.eval.cli import build_olist_connector  # needs the `spark` extra
 
         recorder = InMemoryUsageRecorder()
@@ -63,30 +69,45 @@ class PostgresRuntime:
         connector, _desc = build_olist_connector()
         try:
             with postgres_checkpointer() as saver:
-                pipeline = build_pipeline(
-                    run_id=run_id,
-                    connector=connector,
-                    chat_model_factory=model_factory,
-                    artifact_store=LocalArtifactStore(self.artifacts_dir),
-                    plan_repo=PostgresPlanRepository(self._sf),
-                    sink=sink,
-                    checkpointer=saver,
-                    budgets=self.budgets,
-                    linker=SchemaLinker(
-                        SchemaIndex(
-                            CatalogDescriptions.olist(), SchemaCatalog.from_connector(connector)
-                        )
+                yield (
+                    build_pipeline(
+                        run_id=run_id,
+                        connector=connector,
+                        chat_model_factory=model_factory,
+                        artifact_store=LocalArtifactStore(self.artifacts_dir),
+                        plan_repo=PostgresPlanRepository(self._sf),
+                        sink=sink,
+                        checkpointer=saver,
+                        budgets=self.budgets,
+                        linker=SchemaLinker(
+                            SchemaIndex(
+                                CatalogDescriptions.olist(),
+                                SchemaCatalog.from_connector(connector),
+                            )
+                        ),
+                        semantic=default_layer(),
+                        fewshot=FewShotStore.load(),
+                        clarification=True,
+                        interactive=self.interactive,
+                        cancel_check=manager.is_cancel_requested,
                     ),
-                    semantic=default_layer(),
-                    fewshot=FewShotStore.load(),
-                    cancel_check=manager.is_cancel_requested,
-                )
-                return drive(
-                    pipeline,
-                    objective,
-                    ask,
-                    manager=manager,
-                    run_config=config_snapshot(self.settings, self.budgets.model_dump()),
+                    manager,
                 )
         finally:
             connector.close()
+
+    def run(self, objective: str, *, run_id: str, ask: Ask) -> PipelineResult:
+        with self._session(run_id) as (pipeline, manager):
+            return drive(
+                pipeline,
+                objective,
+                ask,
+                manager=manager,
+                run_config=config_snapshot(self.settings, self.budgets.model_dump()),
+            )
+
+    def answer(self, run_id: str, text: str, *, ask: Ask) -> PipelineResult:
+        """Resume a run paused by a clarification (state comes from the Postgres checkpointer)."""
+        with self._session(run_id) as (pipeline, manager):
+            result = pipeline.answer(text, manager=manager)
+            return relay(pipeline, result, ask, manager=manager)

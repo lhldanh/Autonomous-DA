@@ -1,12 +1,15 @@
-// Scripted runs for `?mock=1`. SAMPLE DATA: the shapes follow docs/run-events.md and
-// docs/pipeline.md, the numbers are made up for the demo and are not Olist results.
-// A `{ pause: true }` entry stops playback until the user answers.
+// Scripted runs for `?mock=1`. SAMPLE DATA: events have the real API shape (`event_type`, `node`,
+// `payload`; see docs/api.md, docs/run-events.md and dataworker/web/contract.json), the numbers
+// are made up for the demo and are not Olist results.
+// A `{ pause: true }` entry stops playback until the user answers; the mock then fills the
+// "{{answer}}" placeholder of the clarification_resolved event.
 
-const T = (type, node, payload = {}, extra = {}) => ({ type, node, payload, ...extra });
+const T = (event_type, node, payload = {}, extra = {}) => ({ event_type, node, payload, ...extra });
 const ms = (n) => ({ duration_ms: n });
 const llm = (node, model, i, o, d) => T("llm_call", node, { model }, { input_tokens: i, output_tokens: o, duration_ms: d });
 const kind = (node, k, p = {}, extra = {}) => T("tool_result", node, { kind: k, ...p }, extra);
 
+const TABLES_USED = { s1: ["order_items", "orders"], s2: ["order_reviews", "orders"] };
 const MODEL = "gpt-4.1-mini";
 const TABLES = ["customers", "geolocation", "order_items", "order_payments", "order_reviews", "orders", "products", "sellers", "product_category_name_translation"];
 
@@ -34,7 +37,7 @@ const REVENUE_REPORT = `# Total revenue in 2017
 |---|---|---:|
 | Revenue 2017 | sum of \`order_items.price\`, delivered orders | R$ 6,921,000 |
 
-The figure comes from [the query result](artifact:art_rev_1).
+The figure comes from [the query result](artifact:art-7a1c0de5e1f2a9b30c41).
 
 ## SQL used
 
@@ -93,7 +96,7 @@ const LATE_REPORT = `# Delivery delays and review scores
 | 4-7 days late | 2,300 | 2.28 |
 | 8+ days late | 2,400 | 1.69 |
 
-See [the on-time vs late result](artifact:art_late_2) and [the lateness buckets](artifact:art_late_3).
+See [the on-time vs late result](artifact:art-b3f9120c44d7e8a56f10) and [the lateness buckets](artifact:art-c8e4d2b7a9015f3e6d28).
 
 ## Hypotheses
 
@@ -115,31 +118,37 @@ ${LATE_SQL_3}
 - The first query failed on an unknown column and was repaired (1 retry).
 - Sample data from the built-in mock: do not quote these numbers.`;
 
+const SQL_OF = {
+  "art-7a1c0de5e1f2a9b30c41": REVENUE_SQL,
+  "art-b3f9120c44d7e8a56f10": LATE_SQL_2,
+  "art-c8e4d2b7a9015f3e6d28": LATE_SQL_3,
+};
+
 export const FIXTURES = {
   revenue: {
     objective: "What was the total revenue in 2017?",
-    needsClarification: true,
     status: "succeeded",
     events: [
       T("node_start", "understand"),
       kind("pipeline", "run_started", { objective: "What was the total revenue in 2017?" }),
-      T("node_end", "understand", {}, ms(310)),
-      T("node_start", "clarify"),
-      kind("clarify", "clarification_requested", {
+      T("checkpoint", "clarify", {
+        kind: "clarification_asked",
         questions: [{
           id: "q1", term: "revenue", text: "What should \"revenue\" mean here?",
           options: [
-            { id: "a", label: "Item sales: price of delivered items, freight excluded" },
-            { id: "b", label: "Payments received, freight included" },
-            { id: "c", label: "Gross merchandise value: all items, any order status" },
+            { id: "a", label: "gross_merchandise_value: item price of orders that were not canceled, freight excluded", metric: "gross_merchandise_value" },
+            { id: "b", label: "revenue_incl_freight: item price plus freight of non-canceled orders", metric: "revenue_incl_freight" },
+            { id: "c", label: "payment_value: money actually paid by customers", metric: "payment_value" },
           ],
-          default: "a",
+          default: "b", source: "semantic",
         }],
       }),
+      T("node_end", "understand", {}, ms(310)),
+      T("node_start", "clarify"),
+      T("node_end", "clarify", {}, ms(2)),
       { pause: true },
-      kind("clarify", "clarification_answered", { answer: "{{answer}}" }),
-      T("node_end", "clarify", {}, ms(4200)),
       T("node_start", "understand"),
+      T("checkpoint", "clarify", { kind: "clarification_resolved", clarified: { original_objective: "What was the total revenue in 2017?", objective: "What was the total revenue in 2017?\n\nClarifications:\n- {{answer}}", metric_definitions: [], metrics: [], answers: [{ question_id: "q1", term: "revenue", assumed: false, summary: "{{answer}}" }], assumptions: [] }, interactive: true }),
       T("node_end", "understand", {}, ms(120)),
       T("node_start", "explore"),
       kind("explore", "schema_explored", { tables: TABLES }),
@@ -152,7 +161,7 @@ export const FIXTURES = {
       llm("text2sql", MODEL, 2310, 96, 1170),
       ...sqlStep("s1", 1, REVENUE_SQL, {
         status: "ok", rows: 1, truncated: false, columns: ["item_revenue"],
-        head: [[6921000.0]], artifact_id: "art_rev_1",
+        head: [[6921000.0]], artifact_id: "art-7a1c0de5e1f2a9b30c41",
       }, 412),
       T("node_end", "execute", {}, ms(1730)),
       T("node_start", "verify"),
@@ -170,13 +179,12 @@ export const FIXTURES = {
       T("node_end", "reflect", {}, ms(20)),
     ],
     artifacts: {
-      art_rev_1: { artifact_id: "art_rev_1", step_id: "s1", name: "Item revenue 2017", columns: ["item_revenue"], rows: [[6921000.0]], row_count: 1 },
+      "art-7a1c0de5e1f2a9b30c41": { artifact_id: "art-7a1c0de5e1f2a9b30c41", tables: TABLES_USED['s1'], columns: ["item_revenue"], rows: [[6921000.0]], row_count: 1, sql: SQL_OF["art-7a1c0de5e1f2a9b30c41"], elapsed_ms: 400 },
     },
   },
 
   late: {
     objective: "Do orders delivered later than estimated get lower review scores?",
-    needsClarification: false,
     status: "succeeded",
     events: [
       T("node_start", "understand"),
@@ -194,17 +202,17 @@ export const FIXTURES = {
       ...sqlStep("s1", 1, LATE_SQL_1, {
         status: "error", error_code: "unknown_reference", message: "column o.delivered_at does not exist (did you mean order_delivered_customer_date?)",
       }, 23),
-      kind("repair", "repair_attempt", { attempt: 1, failure_class: "unknown_reference", status: "failed" }),
+      kind("repair", "repair_attempt", { index: 1, sql_hash: "3c4e3e197ee0", class: "unknown_reference", error_code: "unknown_reference", outcome: "failed" }),
       llm("repair", MODEL, 2780, 131, 1210),
       ...sqlStep("s1", 2, LATE_SQL_2, {
         status: "ok", rows: 2, truncated: false, columns: ["delivery", "orders", "avg_score"],
-        head: [["late", 7800, 2.57], ["on_time", 88000, 4.29]], artifact_id: "art_late_2",
+        head: [["late", 7800, 2.57], ["on_time", 88000, 4.29]], artifact_id: "art-b3f9120c44d7e8a56f10",
       }, 688),
       llm("text2sql", MODEL, 2480, 168, 1490),
       ...sqlStep("s2", 1, LATE_SQL_3, {
         status: "ok", rows: 4, truncated: false, columns: ["lateness", "orders", "avg_score"],
         head: [["0 on time or early", 88000, 4.29], ["1-3 days late", 3100, 3.21], ["4-7 days late", 2300, 2.28], ["8+ days late", 2400, 1.69]],
-        artifact_id: "art_late_3",
+        artifact_id: "art-c8e4d2b7a9015f3e6d28",
       }, 905),
       T("node_end", "execute", {}, ms(7650)),
       T("node_start", "verify"),
@@ -227,8 +235,8 @@ export const FIXTURES = {
       T("node_end", "reflect", {}, ms(25)),
     ],
     artifacts: {
-      art_late_2: { artifact_id: "art_late_2", step_id: "s1", name: "On time vs late", columns: ["delivery", "orders", "avg_score"], rows: [["late", 7800, 2.57], ["on_time", 88000, 4.29]], row_count: 2 },
-      art_late_3: { artifact_id: "art_late_3", step_id: "s2", name: "Lateness buckets", columns: ["lateness", "orders", "avg_score"], rows: [["0 on time or early", 88000, 4.29], ["1-3 days late", 3100, 3.21], ["4-7 days late", 2300, 2.28], ["8+ days late", 2400, 1.69]], row_count: 4 },
+      "art-b3f9120c44d7e8a56f10": { artifact_id: "art-b3f9120c44d7e8a56f10", tables: TABLES_USED['s1'], columns: ["delivery", "orders", "avg_score"], rows: [["late", 7800, 2.57], ["on_time", 88000, 4.29]], row_count: 2, sql: SQL_OF["art-b3f9120c44d7e8a56f10"], elapsed_ms: 400 },
+      "art-c8e4d2b7a9015f3e6d28": { artifact_id: "art-c8e4d2b7a9015f3e6d28", tables: TABLES_USED['s2'], columns: ["lateness", "orders", "avg_score"], rows: [["0 on time or early", 88000, 4.29], ["1-3 days late", 3100, 3.21], ["4-7 days late", 2300, 2.28], ["8+ days late", 2400, 1.69]], row_count: 4, sql: SQL_OF["art-c8e4d2b7a9015f3e6d28"], elapsed_ms: 400 },
     },
   },
 };

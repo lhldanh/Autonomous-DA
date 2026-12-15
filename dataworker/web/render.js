@@ -22,12 +22,16 @@ export const EVENT_TYPES = [
 // `payload.kind` values carried by tool_result events (docs/pipeline.md and friends).
 export const RESULT_KINDS = [
   "run_started", "ambiguity_assumed", "schema_explored", "plan_saved", "replan_triggered",
-  "replan_blocked", "repair_attempt", "verification", "verified", "final_report",
-  "clarification_requested", "clarification_answered",
+  "replan_blocked", "repair_attempt", "repair_escalated", "verification", "verified", "final_report",
+];
+
+// `payload.kind` values carried by checkpoint events (dataworker/clarify/node.py).
+export const CHECKPOINT_KINDS = [
+  "clarification_asked", "clarification_resolved", "clarification_assumed", "clarification_skipped",
 ];
 
 export const TERMINAL = ["succeeded", "failed", "partial", "cancelled"];
-export const PAUSED = ["paused", "awaiting_clarification", "awaiting_answer"];
+export const PAUSED = ["paused"];
 
 const NODE_PHASE = {
   understand: "understand", clarify: "clarify", explore: "explore", plan: "plan", planner: "plan",
@@ -132,7 +136,7 @@ export function applyEvent(st, ev) {
   const tok = tokensOf(ev);
   const dur = ev.duration_ms ?? null;
 
-  switch (ev.type) {
+  switch (ev.event_type) {
     case "node_start": {
       const row = addRow(st, ev, { kind: "node", title: `${label(ev.node)} started`, status: "running" });
       st.index[`node:${ev.node}`] = row;
@@ -175,7 +179,7 @@ export function applyEvent(st, ev) {
       toolResult(st, ev, p, dur, tok);
       break;
     case "checkpoint":
-      addRow(st, ev, { kind: "info", title: "Checkpoint saved", status: "ok" });
+      if (!checkpoint(st, ev, p)) addRow(st, ev, { kind: "info", title: "Checkpoint saved", status: "ok" });
       break;
     case "cancel_requested":
       addRow(st, ev, { kind: "cancel", title: "Cancel requested", detail: "Stops at the next node boundary.", status: "retry" });
@@ -194,9 +198,41 @@ export function applyEvent(st, ev) {
       break;
     }
     default:
-      addRow(st, ev, { kind: "unknown", title: String(ev.type ?? "event"), status: "" });
+      addRow(st, ev, { kind: "unknown", title: String(ev.event_type ?? "event"), status: "" });
   }
   return st;
+}
+
+// Clarification checkpoints. Returns false for any other checkpoint.
+function checkpoint(st, ev, p) {
+  switch (p.kind) {
+    case "clarification_asked": {
+      const qs = Array.isArray(p.questions) ? p.questions : [];
+      st.clarification = { questions: qs };
+      addRow(st, ev, {
+        kind: "clarify", title: "Waiting for your answer", status: "retry",
+        detail: qs.map((q) => clip(q.text, 100)).join(" · "),
+      });
+      return true;
+    }
+    case "clarification_resolved":
+    case "clarification_assumed": {
+      st.clarification = null;
+      const c = p.clarified ?? {};
+      const said = (Array.isArray(c.answers) ? c.answers : []).map((a) => a.summary).filter(Boolean).join("; ");
+      const assumed = p.kind === "clarification_assumed";
+      addRow(st, ev, {
+        kind: "clarify", title: assumed ? "Default assumed" : "Answer received",
+        detail: clip(said || (Array.isArray(c.assumptions) ? c.assumptions.join(" ") : ""), 240), status: assumed ? "retry" : "ok",
+      });
+      return true;
+    }
+    case "clarification_skipped":
+      addRow(st, ev, { kind: "clarify", title: "No clarification needed", status: "ok" });
+      return true;
+    default:
+      return false;
+  }
 }
 
 function toolResult(st, ev, p, dur, tok) {
@@ -233,8 +269,14 @@ function toolResult(st, ev, p, dur, tok) {
       return;
     case "repair_attempt":
       addRow(st, ev, {
-        kind: "repair", title: `Repair attempt ${p.attempt ?? ""}`.trim(),
-        detail: clip(p.failure_class ?? p.reason ?? p.message ?? "", 200), status: "retry", durationMs: dur,
+        kind: "repair", title: `Repair attempt ${p.index ?? ""}`.trim(),
+        detail: clip([p.class, p.error_code, p.outcome].filter(Boolean).join(" · "), 200),
+        status: p.outcome === "success" ? "ok" : "retry", durationMs: dur,
+      });
+      return;
+    case "repair_escalated":
+      addRow(st, ev, {
+        kind: "repair", title: "Repair gave up", detail: clip(`${p.reason ?? ""} (${p.attempts ?? "?"} attempts)`, 240), status: "error",
       });
       return;
     case "verification": {
@@ -258,19 +300,6 @@ function toolResult(st, ev, p, dur, tok) {
         kind: "report", title: p.report_kind === "partial" ? "Partial report ready" : "Report ready", status: "ok",
         detail: p.markdown_truncated ? "Preview in event is truncated; full text from the run." : "",
       });
-      return;
-    case "clarification_requested": {
-      const qs = Array.isArray(p.questions) ? p.questions : [];
-      st.clarification = { questions: qs };
-      addRow(st, ev, {
-        kind: "clarify", title: "Waiting for your answer", status: "retry",
-        detail: qs.map((q) => clip(q.text, 100)).join(" · "),
-      });
-      return;
-    }
-    case "clarification_answered":
-      st.clarification = null;
-      addRow(st, ev, { kind: "clarify", title: "Answer received", detail: clip(p.answer ?? "", 200), status: "ok" });
       return;
     default:
   }
@@ -422,7 +451,14 @@ export function parseMarkdown(md) {
 export function inlineToDOM(doc, nodes, parent) {
   for (const n of nodes) {
     if (n.t === "text") parent.append(doc.createTextNode(n.v));
-    else if (n.t === "code") { const e = doc.createElement("code"); e.textContent = n.v; parent.append(e); }
+    else if (n.t === "code") {
+      // Real reports name artifacts as `art-<hex>` in code spans: make them open the preview.
+      const isArtifact = /^art-[a-z0-9]{6,}$/.test(n.v);
+      const e = doc.createElement(isArtifact ? "a" : "code");
+      e.textContent = n.v;
+      if (isArtifact) { e.href = "#"; e.dataset.artifact = n.v; e.className = "artifact-ref"; }
+      parent.append(e);
+    }
     else if (n.t === "strong" || n.t === "em") { const e = doc.createElement(n.t); inlineToDOM(doc, n.c, e); parent.append(e); }
     else if (n.t === "link") {
       const e = doc.createElement("a");
@@ -503,9 +539,10 @@ export function tokenizeSql(sql) {
 export function composeAnswer(questions, picks) {
   const parts = questions.map((q) => {
     const pick = picks[q.id] ?? {};
-    const opt = (q.options ?? []).find((o) => o.id === pick.option);
     const text = (pick.text ?? "").trim();
-    return { id: q.id, text: text || opt?.label || (q.options ?? []).find((o) => o.id === q.default)?.label || "" };
+    // The API parses an option id ("b"), or free text; labels are not matched.
+    const optionId = (q.options ?? []).find((o) => o.id === pick.option)?.id ?? (q.options ?? []).find((o) => o.id === q.default)?.id ?? "";
+    return { id: q.id, text: text || optionId };
   });
   return parts.length === 1 ? parts[0].text : parts.map((p) => `${p.id}: ${p.text}`).join("\n");
 }

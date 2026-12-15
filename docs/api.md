@@ -11,6 +11,9 @@ time; those are created when the first run starts.
 `rate_limiter` and `runner`. Tests use fakes (`InMemoryRunManager`, `InMemoryEventSink`, sqlite
 connector, scripted model); see `tests/api/conftest.py`.
 
+The static run console (`dataworker/web/`, see [web-ui.md](web-ui.md)) is served at `/` after the
+API routes. `python -m dataworker.api --demo-fake` serves the app over offline scripted fakes.
+
 ## Endpoints
 
 | Method and path | Purpose | Success |
