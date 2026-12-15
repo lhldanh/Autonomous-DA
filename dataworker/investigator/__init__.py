@@ -8,6 +8,11 @@ from dataworker.investigator.ledger import (
     FindingsLedger,
     InMemoryFindingsLedger,
 )
+from dataworker.investigator.limits import (
+    SQL_CALL_TOOLS,
+    RunCallBudgetHook,
+    SqlCallLimit,
+)
 from dataworker.investigator.prompts import PROMPT_VERSION, render_system_prompt
 from dataworker.investigator.state import (
     InvestigatorConfig,
@@ -20,12 +25,15 @@ from dataworker.investigator.tools import RECORD_FINDING, register_finding_tools
 __all__ = [
     "PROMPT_VERSION",
     "RECORD_FINDING",
+    "SQL_CALL_TOOLS",
     "Finding",
     "FindingsLedger",
     "InMemoryFindingsLedger",
     "Investigator",
     "InvestigatorConfig",
     "InvestigatorResult",
+    "RunCallBudgetHook",
+    "SqlCallLimit",
     "StopReason",
     "build_investigator",
     "compact_messages",

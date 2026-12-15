@@ -1,0 +1,91 @@
+"""`PipelineConfig`: the switches of the default pipeline (ADA-191, ADA-202). See docs/pipeline.md.
+
+Every field can be set in code (`PipelineConfig(fanout=True)`), by environment variable
+(`PIPELINE_FANOUT=1`, `PIPELINE_MAX_PARALLEL_INVESTIGATORS=4`, ...; explicit arguments win over
+the environment) or from the process settings (`PipelineConfig.from_settings`, which takes the LLM
+queue limits from `LLM_MAX_CONCURRENCY` & co). `.env` files are not read here.
+
+Defaults are SAFE: protective limits are on, anything that spends more LLM calls or needs a model
+that calls tools is off.
+
+  fanout                      off     parallel investigators for the Execute phase
+  max_parallel_investigators  3       thread pool size of the fan-out
+  max_sql_calls               12      data queries per investigator (0: no cap)
+  shared_cache                on      run-scoped cache of identical SQL (fan-out only)
+  scan_budget_bytes           50 GiB  estimated scan per run for investigator SQL (0: off)
+  llm_max_concurrency         4       in-flight provider requests, shared queue (0: no queue)
+  toolset                     on      investigators use the 27-tool registry (else 5 tools)
+  memory                      off     approved workspace memory in the prompts
+  reflect                     off     Reflect phase proposing candidate memories (1 LLM call)
+  verifier_agent              off     reserved; no effect until the verifier agent is merged
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from pydantic import Field
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+from dataworker.config import Settings, get_settings
+
+GIB = 1024**3
+
+
+class PipelineConfig(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_prefix="PIPELINE_", env_file=None, extra="ignore", frozen=True
+    )
+
+    # -- fan-out ---------------------------------------------------------------------------
+    fanout: bool = Field(default=False, description="Run the Execute phase with investigators.")
+    max_parallel_investigators: int = Field(default=3, ge=1, le=30)
+    max_investigators_per_wave: int = Field(default=6, ge=1, le=30)
+    investigator_timeout_s: float = Field(default=120.0, gt=0)
+    max_sql_calls: int = Field(
+        default=12, ge=0, description="Data queries per investigator; 0 means no cap."
+    )
+    shared_cache: bool = Field(
+        default=True, description="Share identical SQL results between investigators of a run."
+    )
+    cache_max_entries: int = Field(default=256, ge=1)
+    toolset: bool = Field(
+        default=True, description="Investigators get build_registry's 27 tools, not just 5."
+    )
+    # -- budgets and limits ----------------------------------------------------------------
+    scan_budget_bytes: int = Field(
+        default=50 * GIB, ge=0, description="Estimated scan per run (investigator SQL); 0 is off."
+    )
+    llm_max_concurrency: int = Field(
+        default=4, ge=0, description="In-flight LLM requests through the shared queue; 0 is off."
+    )
+    llm_requests_per_minute: float | None = Field(default=None, gt=0)
+    llm_tokens_per_minute: float | None = Field(default=None, gt=0)
+    llm_queue_max_wait_s: float = Field(default=120.0, gt=0)
+    # -- learning and verification ---------------------------------------------------------
+    memory: bool = False
+    reflect: bool = False
+    verifier_agent: bool = False  # placeholder: the verifier agent is not part of this branch
+
+    @classmethod
+    def from_settings(cls, settings: Settings | None = None, **overrides: Any) -> PipelineConfig:
+        """Queue limits from the process settings (`LLM_*`), everything else from `PIPELINE_*`;
+        `overrides` win over both."""
+        s = settings or get_settings()
+        base: dict[str, Any] = {
+            "llm_max_concurrency": s.llm_max_concurrency,
+            "llm_requests_per_minute": s.llm_requests_per_minute,
+            "llm_tokens_per_minute": s.llm_tokens_per_minute,
+            "llm_queue_max_wait_s": s.llm_queue_max_wait_s,
+        }
+        # an explicit PIPELINE_LLM_* variable beats the generic LLM_* setting
+        env_set = cls().model_fields_set
+        base = {k: v for k, v in base.items() if k not in env_set}
+        return cls(**{**base, **overrides})
+
+    def describe(self) -> dict[str, Any]:
+        """The effective switches, as recorded in the run's `pipeline_configured` event."""
+        return self.model_dump(mode="json")
+
+
+__all__ = ["PipelineConfig"]

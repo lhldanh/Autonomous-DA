@@ -557,7 +557,9 @@ class FanOut:
             s = _Settled(t, AgentStatus.SUCCEEDED, result=done.result)
 
         if s.result is not None:
-            row = finish_from_result(self.agents, t.agent_id, s.result)
+            row = finish_from_result(
+                self.agents, t.agent_id, s.result, sql_calls=s.result.sql_calls
+            )
             s.status = row.status
         else:
             self.agents.finish(

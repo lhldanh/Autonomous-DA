@@ -23,6 +23,7 @@ from dataworker.cli.trace import events_as_json, render_trace
 from dataworker.events import EventRecord, default_redact
 from dataworker.orchestrator.state import MAX_OBJECTIVE
 from dataworker.pipeline import Pipeline, PipelineResult
+from dataworker.pipeline.config import PipelineConfig
 from dataworker.runs import RunManager, derive_run_id
 
 OK, FAILED, USAGE, NEEDS_INPUT, PARTIAL = 0, 1, 2, 3, 4
@@ -78,6 +79,52 @@ def new_run_id(objective: str) -> str:
     return derive_run_id(objective, idempotency_key=uuid.uuid4().hex)
 
 
+def _add_pipeline_flags(p: argparse.ArgumentParser) -> None:
+    """Pipeline switches (`PipelineConfig`). Unset flags leave the PIPELINE_* environment and the
+    documented defaults alone; `--no-X` switches an enabled default (or env value) off."""
+    g = p.add_argument_group("pipeline (docs/pipeline.md)")
+    flag = argparse.BooleanOptionalAction
+    g.add_argument("--fanout", action=flag, default=None, help="parallel investigators (off)")
+    g.add_argument("--max-parallel", type=int, metavar="N", help="investigators at once (3)")
+    g.add_argument("--max-sql-calls", type=int, metavar="N", help="queries per investigator (12)")
+    g.add_argument("--cache", action=flag, default=None, help="share identical SQL results (on)")
+    g.add_argument("--toolset", action=flag, default=None, help="27-tool registry (on)")
+    g.add_argument(
+        "--scan-budget-gib", type=float, metavar="GIB", help="estimated scan, 0 = off (50)"
+    )
+    g.add_argument(
+        "--llm-concurrency", type=int, metavar="N", help="in-flight LLM calls, 0 = off (4)"
+    )
+    g.add_argument("--memory", action=flag, default=None, help="workspace memory in prompts (off)")
+    g.add_argument("--reflect", action=flag, default=None, help="Reflect phase (off)")
+    g.add_argument(
+        "--verifier-agent", action=flag, default=None, help="reserved, no effect yet (off)"
+    )
+
+
+def config_from_args(args: argparse.Namespace) -> PipelineConfig:
+    """`PipelineConfig` from the environment and settings, overridden by the flags given."""
+    overrides: dict[str, Any] = {}
+    for dest, field in (
+        ("fanout", "fanout"),
+        ("max_parallel", "max_parallel_investigators"),
+        ("max_sql_calls", "max_sql_calls"),
+        ("cache", "shared_cache"),
+        ("toolset", "toolset"),
+        ("llm_concurrency", "llm_max_concurrency"),
+        ("memory", "memory"),
+        ("reflect", "reflect"),
+        ("verifier_agent", "verifier_agent"),
+    ):
+        value = getattr(args, dest, None)
+        if value is not None:
+            overrides[field] = value
+    gib = getattr(args, "scan_budget_gib", None)
+    if gib is not None:
+        overrides["scan_budget_bytes"] = int(gib * 1024**3)
+    return PipelineConfig.from_settings(**overrides)
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="python -m dataworker.cli", description=__doc__)
     sub = p.add_subparsers(dest="command", required=True)
@@ -91,6 +138,8 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument(
         "--artifacts-dir", type=Path, default=Path(".dataworker/artifacts"), help="result store"
     )
+
+    _add_pipeline_flags(run)
 
     answer = sub.add_parser("answer", help="answer the clarification a paused run is waiting for")
     answer.add_argument("run_id")
@@ -250,6 +299,7 @@ def default_runtime_factory(args: argparse.Namespace) -> Runtime:
 
     return PostgresRuntime(
         artifacts_dir=getattr(args, "artifacts_dir", Path(".dataworker/artifacts")),
+        pipeline_config=config_from_args(args),
         # --yes: never pause, apply each question's default and say so in the report
         interactive=not getattr(args, "yes", False),
     )
