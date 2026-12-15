@@ -39,17 +39,21 @@ def instrument_node(
     sink: EventSink,
     *,
     cancel_check: Callable[[str], bool] | None = None,
+    key_scope: Callable[[RunnableConfig], str] | None = None,
 ) -> Callable[[Any, RunnableConfig], Any]:
     """Return a node that emits node_start / node_end / error with duration.
 
     Idempotency keys are `<node>:<langgraph_step>:<type>`: a node re-executed after a crash
     reuses the stored node_start instead of duplicating it. Errors are always recorded (no key).
+    A graph that is invoked several times in one run (a subgraph inside a node) passes `key_scope`
+    to prefix the keys with something unique per invocation, since its steps restart at 1.
     """
     takes_config = len(inspect.signature(fn).parameters) >= 2
 
     def wrapped(state: Any, config: RunnableConfig) -> Any:
         run_id = run_id_from_config(config)
-        prefix = f"{name}:{step_from_config(config)}"
+        scope = f"{key_scope(config)}:" if key_scope is not None else ""
+        prefix = f"{scope}{name}:{step_from_config(config)}"
         if cancel_check is not None and cancel_check(run_id):
             raise RunCancelled(run_id)
         sink.emit(run_id, EventType.NODE_START, node=name, idempotency_key=f"{prefix}:node_start")
