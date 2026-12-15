@@ -32,6 +32,13 @@ is only added if evals demand it.
 agent gets the summary, a short head and an `artifact_id`, never the rows. Executor errors keep
 their `code`, `retryable` and `repairable` flags; validator hints are copied into `hint`.
 
+## Statistics tools (`stats` toolbox, `dataworker/tools/stats_tools.py`)
+
+`describe_data`, `correlation`, `linear_regression`, `compare_groups`, `chi_square` and
+`adjust_p_values` read a stored result by `artifact_id` (resolved by trusted code), run in-process
+and return compact results with `interpretation_warnings`. Investigator and verifier, phases
+explore/execute/verify. See `docs/stats-and-catalog.md`.
+
 ## What the gateway does for each call
 
 `PolicyGateway.call(agent, phase, tool_name, raw_args, run_ctx, call_id=None)` never raises for
