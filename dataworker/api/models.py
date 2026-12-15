@@ -1,0 +1,138 @@
+"""Request and response models."""
+
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Any, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+ApiStatus = Literal[
+    "pending", "running", "paused", "cancelling", "cancelled", "succeeded", "failed", "partial"
+]
+
+
+class RunOptions(BaseModel):
+    """Optional per-run budget overrides. Absent = the server default."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    max_steps: int | None = Field(default=None, ge=1, le=200)
+    max_tokens: int | None = Field(default=None, ge=1_000, le=2_000_000)
+    max_seconds: float | None = Field(default=None, gt=0, le=3600)
+
+
+class CreateRunRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    objective: str = Field(max_length=10_000)
+    options: RunOptions = Field(default_factory=RunOptions)
+    idempotency_key: str | None = Field(default=None, min_length=1, max_length=128)
+
+    @field_validator("objective")
+    @classmethod
+    def _normalise(cls, v: str) -> str:
+        v = " ".join(v.split())
+        if not v:
+            raise ValueError("objective must not be empty")
+        return v
+
+
+class AnswerRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    answer: str = Field(max_length=2_000)
+
+    @field_validator("answer")
+    @classmethod
+    def _strip(cls, v: str) -> str:
+        v = v.strip()
+        if not v:
+            raise ValueError("answer must not be empty")
+        return v
+
+
+class RunAccepted(BaseModel):
+    run_id: str
+    status: ApiStatus
+    created: bool
+    links: dict[str, str]
+
+
+class BudgetsUsed(BaseModel):
+    steps: int
+    tokens: int
+    elapsed_s: float
+    retries_total: int
+
+
+class RunView(BaseModel):
+    run_id: str
+    objective: str
+    status: ApiStatus
+    phase: str | None = None
+    budgets_used: BudgetsUsed | None = None
+    created_at: datetime | None = None
+    started_at: datetime | None = None
+    finished_at: datetime | None = None
+    last_seq: int = 0
+    question: str | None = None  # set while status == "paused"
+    report: str | None = None
+    report_kind: str | None = None
+    error: str | None = None
+    artifact_count: int = 0
+
+
+class CancelResponse(BaseModel):
+    run_id: str
+    status: ApiStatus
+
+
+class EventView(BaseModel):
+    seq: int
+    ts: datetime
+    event_type: str
+    node: str | None = None
+    payload: dict[str, Any]
+    payload_truncated: bool = False
+    input_tokens: int | None = None
+    output_tokens: int | None = None
+    duration_ms: int | None = None
+
+
+class EventsPage(BaseModel):
+    run_id: str
+    status: ApiStatus
+    events: list[EventView]
+    next_after: int  # pass as `after` to get the next page
+    done: bool  # the run is finished (or paused): no more events until it is resumed
+
+
+class ArtifactSummary(BaseModel):
+    artifact_id: str
+    row_count: int | None = None
+    truncated: bool | None = None
+    tables: list[str] = Field(default_factory=list)
+
+
+class ArtifactList(BaseModel):
+    run_id: str
+    artifacts: list[ArtifactSummary]
+
+
+class ArtifactPreview(BaseModel):
+    columns: list[str]
+    rows: list[list[Any]]
+    preview_rows: int
+    preview_truncated: bool  # the artifact has more rows than were returned
+
+
+class ArtifactDetail(BaseModel):
+    artifact_id: str
+    run_id: str
+    row_count: int
+    truncated: bool  # the stored result was itself capped by the executor
+    sql: str
+    tables: list[str]
+    elapsed_ms: int
+    preview: ArtifactPreview

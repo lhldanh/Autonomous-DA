@@ -1,0 +1,110 @@
+# HTTP API
+
+Code: `dataworker/api/` (`server.py` routes, `service.py` run orchestration, `models.py`,
+`errors.py`, `ratelimit.py`, `settings.py`, `runtime.py` production wiring, `memory.py` in-memory
+run store). Start it with `uvicorn dataworker.api:app --port 7860` (the container entrypoint
+`apps.api.main:app` is the same app). Nothing connects to Postgres, Spark or the model at import
+time; those are created when the first run starts.
+
+`create_app(deps, settings)` takes an `ApiDeps`: `pipeline_factory(run_id, options) -> Pipeline`,
+`runs` (a `RunManager`), `sink` (event reader), `artifacts` (an `ArtifactStore`), and optionally
+`rate_limiter` and `runner`. Tests use fakes (`InMemoryRunManager`, `InMemoryEventSink`, sqlite
+connector, scripted model); see `tests/api/conftest.py`.
+
+## Endpoints
+
+| Method and path | Purpose | Success |
+|---|---|---|
+| `POST /runs` | Start a run: `{objective, options?, idempotency_key?}`. Runs in a background thread | 202 `{run_id, status, created, links}` |
+| `GET /runs/{id}` | Status, phase, budgets used, question (while paused), report when done | 200 |
+| `GET /runs/{id}/events` | SSE stream of `run_event` rows (see below) | 200 `text/event-stream` |
+| `GET /runs/{id}/events?after=N&limit=M` | JSON polling variant: events with `seq > N` | 200 `{events, next_after, done, status}` |
+| `POST /runs/{id}/cancel` | Cancel at the next node boundary (a paused or not-started run at once) | 200 `{run_id, status}` |
+| `POST /runs/{id}/answer` | `{answer}`: reply to a clarification; resumes the paused run | 202 |
+| `POST /runs/{id}/resume` | Continue a `failed`, `partial` or crashed `running` run from its checkpoint | 202 |
+| `GET /runs/{id}/artifacts` | Artifacts produced by this run | 200 |
+| `GET /runs/{id}/artifacts/{artifact_id}?limit=N` | Provenance and a preview of the rows | 200 |
+| `GET /healthz` (also `/health`) | Liveness; no dependencies touched | 200 |
+
+`options` (all optional, bounded): `max_steps`, `max_tokens`, `max_seconds`, passed to the
+orchestrator `BudgetConfig`. Without `idempotency_key` every POST is a new run; with one, the same
+objective + options + key returns the same run (`created: false`) and does not start it again.
+
+### Run status
+
+`pending`, `running`, `paused` (waiting for a clarification answer: `question` is set),
+`cancelling`, `cancelled`, `succeeded`, `failed`, `partial`. `report_kind` (`full` or `partial`)
+says whether a `succeeded` run has a complete report. `budgets_used` and `report` come from the
+live graph state while this process holds the run, and from the `final_report` event
+(clipped to 12 000 characters) otherwise; `budgets_used` is `null` after a restart.
+
+## SSE format
+
+```
+retry: 3000
+
+id: 7
+event: run_event
+data: {"seq":7,"ts":"...","event_type":"tool_call","node":"execute","payload":{...},"payload_truncated":false,"input_tokens":null,"output_tokens":null,"duration_ms":null}
+
+: heartbeat
+
+event: end
+data: {"status":"succeeded","reason":"succeeded","last_seq":42}
+```
+
+* One `run_event` frame per `app.run_event` row; `id` is the row's `seq`. Payloads are the stored
+  (already redacted, capped) payloads, passed through the redactor once more.
+* Reconnect with the `Last-Event-ID` header (the browser `EventSource` does this itself): the
+  stream continues with `seq > Last-Event-ID`. A non-numeric value is a 400.
+* A `: heartbeat` comment is sent after 15 s without events (`SSE_HEARTBEAT_S`).
+* The stream ends with an `end` frame (no `id`) when the run is finished or **paused** for a
+  clarification (`status: "paused"`): answer, then reconnect with `Last-Event-ID`. `reason:
+  "timeout"` means the stream hit `SSE_MAX_S` (default 1 h); the run is unaffected, reconnect.
+* Runs continue independently of the connection.
+* Events are read by polling the event store (`SSE_POLL_S`, 0.5 s).
+
+## Artifacts
+
+A run owns the artifacts named by its own `tool_result` events. Any other id, including a real
+artifact of another run, a malformed id or a path such as `../x`, is `404 artifact_not_found`; the
+id is also validated by the store before it touches the file system. The preview returns at most
+`ARTIFACT_PREVIEW_ROWS` (default 20, `?limit=` up to `ARTIFACT_PREVIEW_MAX_ROWS`, default 100) rows,
+cells clipped to 200 characters, `NaN` as `null`, secret-looking columns and values masked by the
+event redactor. `preview_truncated` says more rows exist; `truncated` says the executor itself
+capped the stored result.
+
+## Errors
+
+Every error is `{"error": {"code": "...", "message": "..."}}`.
+
+| Status | Code | When |
+|---|---|---|
+| 400 | `invalid_last_event_id` | `Last-Event-ID` is not a number |
+| 403 | `demo_replay_only` | POST `/runs`, cancel, answer or resume with `DEMO_REPLAY_ONLY=true` |
+| 404 | `run_not_found`, `artifact_not_found`, `not_found` | unknown or malformed run id; artifact not in this run; unknown route |
+| 405 | `method_not_allowed` | wrong method |
+| 409 | `not_waiting_for_answer`, `not_resumable` | answer to a run that is not paused or is executing; resume of a finished run |
+| 422 | `validation_error`, `objective_too_long` | bad body or query (field and rule only, the value is never echoed); objective over `MAX_OBJECTIVE_CHARS` (default 2000) |
+| 429 | `rate_limited` | more than `RATE_LIMIT_PER_MINUTE` (default 10) `POST /runs` per client IP; `Retry-After` is set |
+| 500 | `internal_error` | unexpected failure (details only in the server log) |
+
+## Configuration (environment)
+
+`DEMO_REPLAY_ONLY` (false), `CORS_ORIGINS` (comma-separated, empty = CORS off; credentials never
+allowed), `MAX_OBJECTIVE_CHARS`, `RATE_LIMIT_PER_MINUTE`, `TRUST_FORWARDED_FOR` (use the first
+`X-Forwarded-For` address as the client IP; only behind a trusted proxy), `SSE_HEARTBEAT_S`,
+`SSE_POLL_S`, `SSE_MAX_S`, `ARTIFACTS_DIR` (`.dataworker/artifacts`), `MAX_CONCURRENT_RUNS` (4).
+Model, database and Spark settings are the existing `Settings` (`DATABASE_URL`, `LLM_*`).
+
+The rate limiter is the `RateLimiter` protocol (`hit(key) -> retry_after | None`); the default is a
+process-local sliding window. Replace it for several workers.
+
+## Limits to know
+
+* Only run state in the run store and event log survives a restart. A paused run is found again by
+  its `clarification_asked` event and, on `answer`, its pipeline is rebuilt from the factory (so the
+  production checkpointer must be Postgres; with the in-memory saver the answer is lost).
+* Cancel does not interrupt a running node (see `docs/run-events.md`).
+* Replay of recorded demo runs is not part of this API yet; `DEMO_REPLAY_ONLY` only turns the
+  write endpoints off.
