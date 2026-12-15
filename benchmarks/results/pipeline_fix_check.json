@@ -1,0 +1,487 @@
+{
+  "name": "pipeline_fix_check",
+  "solver": "pipeline",
+  "model": "gpt-6-luna",
+  "model_versions_seen": [
+    "gpt-6-luna"
+  ],
+  "llm_settings": {
+    "temperature": "provider default",
+    "timeout_s": 60.0,
+    "max_attempts": 5,
+    "custom_base_url": false
+  },
+  "connector": "SparkJdbcConnector (Spark SQL over JDBC, role analyst_ro, schema olist)",
+  "dataset": {
+    "name": "olist",
+    "counts_sha256": "cc40ada8d324361d279800051e33f8c8da674fc57bd25ee9f6f1a8057ca6a5fb"
+  },
+  "task_set_sha256": "95fd20729d09632952f0cab4f4fa9bfb0e49cdeffbf894f2ec3583f70db6eebd",
+  "runs_requested": 1,
+  "seed": null,
+  "answer_source": "artifact",
+  "clarification_mode": "assume",
+  "llm_judge": "off",
+  "git_commit": "d8fd41d-dirty",
+  "date": "2026-12-15",
+  "schema_version": 2,
+  "n_tasks": 17,
+  "runs_per_task": 1,
+  "n_runs_total": 17,
+  "execution_accuracy": 0.2941,
+  "per_run_accuracy": [
+    0.2941
+  ],
+  "tasks_always_passed": 5,
+  "tasks_never_passed": 12,
+  "error_kinds": {},
+  "tokens": {
+    "input": 101742,
+    "output": 16451,
+    "llm_calls": 38,
+    "cost_usd": null
+  },
+  "latency_s": {
+    "mean_total": 17.84,
+    "mean_solve": 17.84,
+    "mean_exec": 0.0
+  },
+  "per_task": [
+    {
+      "task_id": "t04_monthly_orders_2017",
+      "categories": [
+        "time_window",
+        "aggregate"
+      ],
+      "difficulty": "medium",
+      "ambiguous_metric": false,
+      "trap": false,
+      "runs": 1,
+      "passes": 1,
+      "pass_rate": 1.0,
+      "error_kinds": {},
+      "outcomes": [
+        true
+      ],
+      "pass_at_1": 1.0,
+      "stdev": null,
+      "flaky": false,
+      "majority_pass": true,
+      "clarified_runs": 0
+    },
+    {
+      "task_id": "t12_total_revenue_2017",
+      "categories": [
+        "ambiguous_metric",
+        "aggregate",
+        "join"
+      ],
+      "difficulty": "hard",
+      "ambiguous_metric": true,
+      "trap": false,
+      "runs": 1,
+      "passes": 0,
+      "pass_rate": 0.0,
+      "error_kinds": {},
+      "outcomes": [
+        false
+      ],
+      "pass_at_1": 0.0,
+      "stdev": null,
+      "flaky": false,
+      "majority_pass": false,
+      "clarified_runs": 1
+    },
+    {
+      "task_id": "t15_top_sellers_by_sales",
+      "categories": [
+        "top_n",
+        "aggregate"
+      ],
+      "difficulty": "easy",
+      "ambiguous_metric": false,
+      "trap": false,
+      "runs": 1,
+      "passes": 0,
+      "pass_rate": 0.0,
+      "error_kinds": {},
+      "outcomes": [
+        false
+      ],
+      "pass_at_1": 0.0,
+      "stdev": null,
+      "flaky": false,
+      "majority_pass": false,
+      "clarified_runs": 0
+    },
+    {
+      "task_id": "t16_sp_buyers_out_of_state_sellers_top_categories",
+      "categories": [
+        "multi_hop_join",
+        "join",
+        "top_n",
+        "aggregate"
+      ],
+      "difficulty": "hard",
+      "ambiguous_metric": false,
+      "trap": false,
+      "runs": 1,
+      "passes": 1,
+      "pass_rate": 1.0,
+      "error_kinds": {},
+      "outcomes": [
+        true
+      ],
+      "pass_at_1": 1.0,
+      "stdev": null,
+      "flaky": false,
+      "majority_pass": true,
+      "clarified_runs": 0
+    },
+    {
+      "task_id": "t21_monthly_item_revenue_mom_growth_2017",
+      "categories": [
+        "window_function",
+        "time_window",
+        "aggregate"
+      ],
+      "difficulty": "hard",
+      "ambiguous_metric": false,
+      "trap": false,
+      "runs": 1,
+      "passes": 0,
+      "pass_rate": 0.0,
+      "error_kinds": {},
+      "outcomes": [
+        false
+      ],
+      "pass_at_1": 0.0,
+      "stdev": null,
+      "flaky": false,
+      "majority_pass": false,
+      "clarified_runs": 0
+    },
+    {
+      "task_id": "t22_cumulative_delivered_orders_by_month",
+      "categories": [
+        "window_function",
+        "time_window",
+        "aggregate"
+      ],
+      "difficulty": "medium",
+      "ambiguous_metric": false,
+      "trap": false,
+      "runs": 1,
+      "passes": 0,
+      "pass_rate": 0.0,
+      "error_kinds": {},
+      "outcomes": [
+        false
+      ],
+      "pass_at_1": 0.0,
+      "stdev": null,
+      "flaky": false,
+      "majority_pass": false,
+      "clarified_runs": 0
+    },
+    {
+      "task_id": "t24_three_month_moving_average_orders",
+      "categories": [
+        "window_function",
+        "time_window",
+        "aggregate"
+      ],
+      "difficulty": "hard",
+      "ambiguous_metric": false,
+      "trap": false,
+      "runs": 1,
+      "passes": 0,
+      "pass_rate": 0.0,
+      "error_kinds": {},
+      "outcomes": [
+        false
+      ],
+      "pass_at_1": 0.0,
+      "stdev": null,
+      "flaky": false,
+      "majority_pass": false,
+      "clarified_runs": 0
+    },
+    {
+      "task_id": "t25_2017_cohort_next_month_retention",
+      "categories": [
+        "cohort",
+        "window_function",
+        "multi_hop_join",
+        "data_quality_trap"
+      ],
+      "difficulty": "hard",
+      "ambiguous_metric": false,
+      "trap": true,
+      "runs": 1,
+      "passes": 0,
+      "pass_rate": 0.0,
+      "error_kinds": {},
+      "outcomes": [
+        false
+      ],
+      "pass_at_1": 0.0,
+      "stdev": null,
+      "flaky": false,
+      "majority_pass": false,
+      "clarified_runs": 1
+    },
+    {
+      "task_id": "t26_second_order_within_90_days",
+      "categories": [
+        "cohort",
+        "date_arithmetic",
+        "window_function"
+      ],
+      "difficulty": "hard",
+      "ambiguous_metric": false,
+      "trap": false,
+      "runs": 1,
+      "passes": 1,
+      "pass_rate": 1.0,
+      "error_kinds": {},
+      "outcomes": [
+        true
+      ],
+      "pass_at_1": 1.0,
+      "stdev": null,
+      "flaky": false,
+      "majority_pass": true,
+      "clarified_runs": 0
+    },
+    {
+      "task_id": "t29_p90_delivery_days_top_states",
+      "categories": [
+        "percentile",
+        "date_arithmetic",
+        "window_function",
+        "geography"
+      ],
+      "difficulty": "hard",
+      "ambiguous_metric": false,
+      "trap": false,
+      "runs": 1,
+      "passes": 0,
+      "pass_rate": 0.0,
+      "error_kinds": {},
+      "outcomes": [
+        false
+      ],
+      "pass_at_1": 0.0,
+      "stdev": null,
+      "flaky": false,
+      "majority_pass": false,
+      "clarified_runs": 0
+    },
+    {
+      "task_id": "t30_states_with_most_sla_breaches",
+      "categories": [
+        "date_arithmetic",
+        "ratio",
+        "geography",
+        "top_n",
+        "conditional_aggregate"
+      ],
+      "difficulty": "hard",
+      "ambiguous_metric": false,
+      "trap": false,
+      "runs": 1,
+      "passes": 0,
+      "pass_rate": 0.0,
+      "error_kinds": {},
+      "outcomes": [
+        false
+      ],
+      "pass_at_1": 0.0,
+      "stdev": null,
+      "flaky": false,
+      "majority_pass": false,
+      "clarified_runs": 0
+    },
+    {
+      "task_id": "t34_same_state_fulfilment_top_states",
+      "categories": [
+        "geography",
+        "multi_hop_join",
+        "conditional_aggregate",
+        "top_n"
+      ],
+      "difficulty": "hard",
+      "ambiguous_metric": false,
+      "trap": false,
+      "runs": 1,
+      "passes": 1,
+      "pass_rate": 1.0,
+      "error_kinds": {},
+      "outcomes": [
+        true
+      ],
+      "pass_at_1": 1.0,
+      "stdev": null,
+      "flaky": false,
+      "majority_pass": true,
+      "clarified_runs": 0
+    },
+    {
+      "task_id": "t35_customers_with_geolocation_match",
+      "categories": [
+        "geography",
+        "duplicate_join_trap",
+        "conditional_aggregate"
+      ],
+      "difficulty": "hard",
+      "ambiguous_metric": false,
+      "trap": true,
+      "runs": 1,
+      "passes": 1,
+      "pass_rate": 1.0,
+      "error_kinds": {},
+      "outcomes": [
+        true
+      ],
+      "pass_at_1": 1.0,
+      "stdev": null,
+      "flaky": false,
+      "majority_pass": true,
+      "clarified_runs": 0
+    },
+    {
+      "task_id": "t37_average_order_value",
+      "categories": [
+        "ambiguous_metric",
+        "aggregate",
+        "join"
+      ],
+      "difficulty": "hard",
+      "ambiguous_metric": true,
+      "trap": false,
+      "runs": 1,
+      "passes": 0,
+      "pass_rate": 0.0,
+      "error_kinds": {},
+      "outcomes": [
+        false
+      ],
+      "pass_at_1": 0.0,
+      "stdev": null,
+      "flaky": false,
+      "majority_pass": false,
+      "clarified_runs": 0
+    },
+    {
+      "task_id": "t38_best_selling_product",
+      "categories": [
+        "ambiguous_metric",
+        "top_n",
+        "aggregate"
+      ],
+      "difficulty": "hard",
+      "ambiguous_metric": true,
+      "trap": false,
+      "runs": 1,
+      "passes": 0,
+      "pass_rate": 0.0,
+      "error_kinds": {},
+      "outcomes": [
+        false
+      ],
+      "pass_at_1": 0.0,
+      "stdev": null,
+      "flaky": false,
+      "majority_pass": false,
+      "clarified_runs": 0
+    },
+    {
+      "task_id": "t39_average_delivery_time",
+      "categories": [
+        "ambiguous_metric",
+        "date_arithmetic",
+        "aggregate"
+      ],
+      "difficulty": "hard",
+      "ambiguous_metric": true,
+      "trap": false,
+      "runs": 1,
+      "passes": 0,
+      "pass_rate": 0.0,
+      "error_kinds": {},
+      "outcomes": [
+        false
+      ],
+      "pass_at_1": 0.0,
+      "stdev": null,
+      "flaky": false,
+      "majority_pass": false,
+      "clarified_runs": 0
+    },
+    {
+      "task_id": "t43_delay_mentions_in_review_comments",
+      "categories": [
+        "reviews",
+        "data_quality_trap",
+        "aggregate"
+      ],
+      "difficulty": "medium",
+      "ambiguous_metric": false,
+      "trap": true,
+      "runs": 1,
+      "passes": 0,
+      "pass_rate": 0.0,
+      "error_kinds": {},
+      "outcomes": [
+        false
+      ],
+      "pass_at_1": 0.0,
+      "stdev": null,
+      "flaky": false,
+      "majority_pass": false,
+      "clarified_runs": 0
+    }
+  ],
+  "statistics": {
+    "pass_at_1_mean": 0.2941,
+    "accuracy_ci95_runs": [
+      0.1328,
+      0.5313
+    ],
+    "per_run_accuracy_mean": 0.2941,
+    "per_run_accuracy_stdev": null,
+    "task_majority_accuracy": 0.2941,
+    "task_majority_ci95": [
+      0.1328,
+      0.5313
+    ],
+    "flaky_tasks": [],
+    "cost_per_correct_usd": null,
+    "tokens_per_correct": 23638.6,
+    "caveat": "Intervals treat runs as independent and tasks as a random sample; both are only roughly true. With few tasks they are wide and approximate. See docs/eval.md."
+  },
+  "clarification": {
+    "ambiguous_tasks": 4,
+    "n_runs": 4,
+    "clarified_runs": 1,
+    "clarified_rate": 0.25,
+    "correct_runs": 0,
+    "correct_rate": 0.0,
+    "clarified_and_correct": 0,
+    "clarified_not_correct": 1,
+    "not_clarified_correct": 0,
+    "assumed_defaults": {
+      "revenue = revenue_incl_freight (assumed default)": 1
+    }
+  },
+  "pipeline": {
+    "mean_steps": 1.0,
+    "status_counts": {
+      "succeeded": 17
+    },
+    "answer_source": [
+      "artifact"
+    ]
+  }
+}

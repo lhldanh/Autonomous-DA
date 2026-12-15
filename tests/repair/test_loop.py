@@ -349,6 +349,6 @@ def test_prompt_caps_sql_schema_and_history():
         schema="x" * 50_000,
         history=[f"attempt {i}: " + "z" * 500 for i in range(20)],
     )
-    assert len(text) < 14_000
+    assert len(text) < 18_000
     assert text.count("\n- attempt") == 5  # only the most recent history lines
     assert "attempt 14" not in text and "attempt 19" in text

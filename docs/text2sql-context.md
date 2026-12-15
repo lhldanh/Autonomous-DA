@@ -63,7 +63,7 @@ reject near-copies of a gold task.
 
 ## Prompts (`prompts.py`)
 
-`PROMPT_VERSION` (`t2s-spark-v1`), a system prompt (Spark functions for dates, `try_divide`,
+`PROMPT_VERSION` (`t2s-spark-v2`), a system prompt (Spark functions for dates, `try_divide`,
 backtick quoting, casts, LIMIT, read-only, only listed tables/columns, tables named as the
 connector registers them) and `build_user_prompt` (question, schema, metrics, examples,
 optional previous-error context). Output contract: one fenced `sql` block plus a `Rationale:`

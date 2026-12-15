@@ -422,6 +422,11 @@ class LinkerConfig(BaseModel):
     min_rel_score: float = Field(default=0.2, ge=0.0, le=1.0)  # vs. best table / column
     max_bridges: int = Field(default=2, ge=0)
     max_intermediates: int = Field(default=2, ge=0)
+    # ``link_for_prompt`` keeps the whole schema (every table and column, relevance-ordered, with
+    # the descriptions) when it has at most this many columns: pruning only pays off on schemas
+    # too big for a prompt, and a pruned slice that misses one needed column makes the answer
+    # impossible (customer_unique_id, order_status, the sellers table).
+    full_schema_max_columns: int = Field(default=150, ge=0)
 
 
 class SchemaLinker:
@@ -504,6 +509,41 @@ class SchemaLinker:
                 )
             )
         return SchemaSlice(question=question, tables=tables, joins=self._joins(names))
+
+    def link_for_prompt(self, *texts: str) -> SchemaSlice:
+        """The schema to show a model that must answer all of ``texts`` (a step and its
+        objective): the union of their slices, or the whole schema when it is small."""
+        texts = tuple(t for t in texts if t and t.strip())
+        merged = merge_slices((self.link(t) for t in texts), texts[0] if texts else "")
+        idx = self.index
+        n_cols = sum(len(idx.table(n).columns) for n in idx.table_names)
+        if n_cols > self.config.full_schema_max_columns:
+            return merged
+        score = {t.name: t.score for t in merged.tables}
+        tables = []
+        for name in sorted(idx.table_names, key=lambda n: (-score.get(n, 0.0), n)):
+            t = idx.table(name)
+            keys = set(idx.key_columns(name))
+            tables.append(
+                SliceTable(
+                    name=name,
+                    description=t.description,
+                    score=score.get(name, 0.0),
+                    reason="complete schema",
+                    columns=[
+                        SliceColumn(
+                            name=c.name,
+                            type=c.type,
+                            description=c.description,
+                            is_key=c.name in keys,
+                        )
+                        for c in t.columns
+                    ],
+                )
+            )
+        return SchemaSlice(
+            question=merged.question, tables=tables, joins=self._joins(idx.table_names)
+        )
 
     def link_many(self, sub_questions: Sequence[str]) -> list[SchemaSlice]:
         return [self.link(q) for q in sub_questions]

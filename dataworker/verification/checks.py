@@ -337,6 +337,9 @@ _NONNEG = re.compile(
 )
 _SIGNED = re.compile(r"(delta|diff|change|growth|net|profit|margin|variance|balance)", re.I)
 _PCT = re.compile(r"(pct|percent|percentage|share|proportion|fraction)", re.I)
+# Only a share OF A TOTAL partitions it, so only such columns must sum to at most 100%. A rate per
+# group ("same_state_pct", "late_pct") has its own denominator in every row and may sum to far more.
+_PART_OF_WHOLE = re.compile(r"(share|proportion|fraction|of_total|pct_total|contribution)", re.I)
 
 
 def _minmax(s: pl.Series) -> tuple[float, float]:
@@ -375,7 +378,8 @@ def check_numeric_sanity(ctx: CheckContext) -> list[CheckResult]:
                         evidence_refs=ref,
                     )
                 )
-            if _PCT.search(col):
+            # A signed change in percent (growth, delta, ...) legitimately leaves 0..100.
+            if _PCT.search(col) and not _SIGNED.search(col):
                 if hi > 100 or lo < 0:
                     out.append(
                         CheckResult(
@@ -388,7 +392,7 @@ def check_numeric_sanity(ctx: CheckContext) -> list[CheckResult]:
                             evidence_refs=ref,
                         )
                     )
-                elif s.len() > 1 and df[col].null_count() == 0:
+                elif s.len() > 1 and df[col].null_count() == 0 and _PART_OF_WHOLE.search(col):
                     total = float(s.sum())
                     limit = 1.0 + slack if hi <= 1.0 else 100.0 * (1.0 + slack)
                     if total > limit:
