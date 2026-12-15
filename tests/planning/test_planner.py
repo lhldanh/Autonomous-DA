@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import re
 from typing import Any
 
@@ -178,7 +179,7 @@ def test_prompt_inputs_are_capped():
         max_steps=5,
         max_hypotheses=2,
     )
-    assert len(str(msgs[1].content)) < 15_000
+    assert len(str(msgs[1].content)) < 19_000
     assert "80 earlier findings omitted" in str(msgs[1].content)
 
 
@@ -278,3 +279,32 @@ def test_plan_node_plugs_into_the_orchestrator_graph():
     st = get_graph_state(graph, "r1")
     assert st.plan_step_ids == ["r1.s1", "r1.s2"]
     assert st.budget.tokens == 15
+
+
+def test_prompts_state_the_text_length_limit_the_validator_enforces():
+    # t24: a long description (> 300 chars) failed validation twice because the model was never
+    # told the limit; the pipeline run ended in `pipeline_error`.
+    from dataworker.planning.models import MAX_DESCRIPTION
+
+    assert MAX_DESCRIPTION == 300
+    system = str(
+        build_messages(
+            objective="x",
+            metrics_text="",
+            schema_slice="",
+            findings=[],
+            previous=None,
+            replan_reason=None,
+            max_steps=5,
+            max_hypotheses=3,
+        )[0].content
+    )
+    assert "at most 300 characters" in system
+
+    long_step = json.loads(draft_json(1).removeprefix("```json\n").removesuffix("\n```"))
+    long_step["steps"][0]["description"] = "d" * 301
+    m = model("```json\n" + json.dumps(long_step) + "\n```", draft_json(1))
+    res = Planner(m).plan(INP)
+    assert res.attempts == 2
+    repair = str(m.prompts[1][-1].content)
+    assert "at most 300 characters" in repair and "description" in repair

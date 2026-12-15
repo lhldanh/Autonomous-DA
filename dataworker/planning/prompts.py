@@ -10,11 +10,11 @@ from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, System
 from dataworker.orchestrator.state import FindingRef
 from dataworker.planning.models import PlanTree, render_for_prompt
 
-PROMPT_VERSION = "plan-v1"
+PROMPT_VERSION = "plan-v2"
 
 MAX_OBJECTIVE_CHARS = 2_000
 MAX_METRICS_CHARS = 3_000
-MAX_SCHEMA_CHARS = 6_000
+MAX_SCHEMA_CHARS = 10_000  # the whole small schema with descriptions is ~8k chars
 MAX_FINDINGS_SHOWN = 20
 MAX_PREVIOUS_PLAN_CHARS = 3_000
 MAX_REASON_CHARS = 600
@@ -31,6 +31,9 @@ Rules:
   modelling, no external data.
 - Prefer few steps: at most $max_steps in total, fewer if they are enough. Do not pad.
 - For each step state the expected evidence: what result would support or refute the hypothesis.
+- Keep every text field short: a step description, a hypothesis statement and expected_evidence
+  are each at most 300 characters (longer replies are rejected). Put each filter, grain and
+  ordering the objective asks for into the step description, tersely.
 - Use ONLY tables and columns that appear in the schema slice below. Never invent a table or
   column name. If the schema cannot answer part of the objective, plan no step for it.
 - Use the metric definitions exactly as given; do not redefine a metric.
@@ -81,7 +84,8 @@ Problems:
 $errors
 
 Reply again with ONE corrected JSON object in the same shape, fixing every problem. Keep at most
-$max_steps steps. Output the JSON only."""
+$max_steps steps and every description, statement and expected_evidence at most 300 characters
+(shorten them rather than dropping requirements). Output the JSON only."""
 )
 
 

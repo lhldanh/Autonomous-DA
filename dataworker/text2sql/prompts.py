@@ -20,7 +20,7 @@ from dataworker.text2sql.fewshot import FewShotExample
 from dataworker.text2sql.linking import SchemaSlice
 from dataworker.text2sql.semantic import MetricDef
 
-PROMPT_VERSION = "t2s-spark-v1"
+PROMPT_VERSION = "t2s-spark-v2"
 
 _PLACEHOLDER = re.compile(r"\{\{(\w+)\}\}")
 
@@ -38,6 +38,7 @@ Rules
 - Aggregation: every selected column is either grouped or aggregated. Use `COUNT(DISTINCT ...)` when a join can repeat rows. Beware fan-out: joining two one-to-many tables (for example order_items and order_payments) multiplies rows; aggregate each side per key in a CTE first.
 - Add `LIMIT` for row listings and rankings (default {{default_limit}} rows unless the question asks for a different number). Always add ORDER BY when the question implies an order or top-N.
 - Name output columns with clear aliases. Round money and ratios sensibly (`ROUND(x, 2)`).
+- Select exactly the columns the question asks for, in the order it lists them: no helper columns (supporting counts, ids, intermediate values) it did not ask for. Use CTEs for intermediate values.
 - Follow the metric definitions given in the context exactly; do not substitute your own definition.
 
 Output contract
