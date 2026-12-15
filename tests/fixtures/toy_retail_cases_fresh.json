@@ -1,0 +1,116 @@
+[
+ {
+  "question": "Which job titles earn the most on average?",
+  "expected_evidence": {
+   "tables": [
+    "employees"
+   ],
+   "columns": [
+    "employees.job_title",
+    "employees.salary"
+   ]
+  },
+  "split": "fresh"
+ },
+ {
+  "question": "How many discontinued products were still sold in 2023?",
+  "expected_evidence": {
+   "tables": [
+    "products",
+    "sales"
+   ],
+   "columns": [
+    "products.discontinued",
+    "sales.sold_at",
+    "sales.sku"
+   ]
+  },
+  "split": "fresh"
+ },
+ {
+  "question": "Which cost centers have the most staff?",
+  "expected_evidence": {
+   "tables": [
+    "departments",
+    "employees"
+   ],
+   "columns": [
+    "departments.cost_center",
+    "employees.department_id"
+   ]
+  },
+  "split": "fresh"
+ },
+ {
+  "question": "List customers from Germany who signed up this year",
+  "expected_evidence": {
+   "tables": [
+    "customers"
+   ],
+   "columns": [
+    "customers.country",
+    "customers.signup_date"
+   ]
+  },
+  "split": "fresh"
+ },
+ {
+  "question": "Average discount given in each store region",
+  "expected_evidence": {
+   "tables": [
+    "sales",
+    "stores"
+   ],
+   "columns": [
+    "sales.discount_pct",
+    "stores.region"
+   ]
+  },
+  "split": "fresh"
+ },
+ {
+  "question": "Which shoppers bought the most items last month?",
+  "expected_evidence": {
+   "tables": [
+    "customers",
+    "sales"
+   ],
+   "columns": [
+    "sales.quantity",
+    "sales.customer_id",
+    "sales.sold_at"
+   ]
+  },
+  "split": "fresh"
+ },
+ {
+  "question": "Who manages the store with the highest sales?",
+  "expected_evidence": {
+   "tables": [
+    "employees",
+    "stores",
+    "sales"
+   ],
+   "columns": [
+    "stores.manager_id",
+    "employees.full_name",
+    "sales.quantity",
+    "sales.unit_price"
+   ]
+  },
+  "split": "fresh"
+ },
+ {
+  "question": "Total list price value of products by category",
+  "expected_evidence": {
+   "tables": [
+    "products"
+   ],
+   "columns": [
+    "products.list_price",
+    "products.category"
+   ]
+  },
+  "split": "fresh"
+ }
+]

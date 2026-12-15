@@ -60,6 +60,32 @@ implementation of every field (tokens in, per-document scores out).
    value-matched and pinned columns. Primary keys are not kept unless they are join keys
    (`keep_primary_keys=True` adds them; it cost column precision and gained no recall).
 
+8. **Recall layers** (`SchemaLinkerV2._augment`, after the coverage selection; each can be switched
+   off with `V2Config.use_entities` / `use_metrics` / `widen_low_signal`):
+   - *Entities.* A **plural** table name in the question (`customers`, `sellers`, `order items`) or
+     a person/role noun (`ENTITY_ALIASES`: people, buyers, shoppers, clients, users -> customers;
+     cashiers, managers -> employees; vendors -> sellers) seeds that table even when other tables
+     already explain the word (`customers` loses to `orders.order_delivered_customer_date` under pure
+     coverage). Singular nouns are left to the lexical scorer ("the customer state" is a modifier).
+     When the question counts or lists the people ("unique", "active", "repeat", "cohort", "how
+     many" ...) the entity table's non-key identifier column described as unique/person/stable
+     (`customer_unique_id`) is kept.
+   - *Metrics.* The semantic layer (`semantic.py`, `data/metrics.json`; Olist's registry is the
+     default of `make_linker`, other schemas pass `semantic=` or get none) feeds seeds: a metric
+     the question names seeds its `tables` and keeps the columns of its expression and filters
+     (`SUM(oi.price)` + `o.order_status NOT IN ...` -> `order_items.price`, `orders.order_status`,
+     aliases resolved through the metric's `joins`). An ambiguity-flagged term ("revenue",
+     "sales", "delivery time") seeds its *default* interpretation, and **every** candidate
+     interpretation when the question is low-signal.
+   - *Low-signal widening.* A question has low signal when it has at most `low_signal_terms` (3)
+     core terms or the top two table scores are within `low_signal_margin` (15%). Then the metrics
+     whose name/aliases share the most terms with the question seed their tables and columns
+     ("average order value": `value` hits GMV / revenue incl. freight / payment value -> orders,
+     order_items, order_payments); with no metric match the top table's confident (>= 0.8)
+     relationship neighbours that have their own lexical evidence are added.
+   Augmentation seeds are bounded by `max_extra_tables` (3) on top of `k_tables`, are rendered with a
+   reason ("entity: ...", "metric ...", "low signal: ...") and join the normal bridge expansion.
+
 ### Profiles without a database
 
 `structural_profiles(descriptions, samples)` builds `TableProfile`s from the descriptions alone: a
@@ -73,7 +99,7 @@ path is covered by a unit test on the sqlite fake, **not** by the Olist numbers.
 
 ## Evaluation
 
-Three sets, `K=4`, macro-averaged (definitions in `linking_eval.py`): the 14-question Olist
+Seven sets, `K=4`, macro-averaged (definitions in `linking_eval.py`): the 14-question Olist
 linking fixture, the 15 Olist gold tasks, and a new toy retail/HR schema
 (`tests/fixtures/toy_retail_schema.json`: stores, employees, departments, customers, products,
 sales; descriptions, declared FKs, one soft join, deliberately repeated words such as `city`, `name`,
@@ -97,8 +123,8 @@ All numbers at K=4 (seed tables; v2 adds at most 2 bridge tables like v1).
 |---|---|---|---|---|---|---|---|
 | v1 (olist synonyms) | 1.00 | 0.52 | 1.00 | 0.17 | 3.4 | 13.4 | 638 |
 | v1 (no synonyms) | 0.96 | 0.55 | 0.98 | 0.18 | 3.4 | 13.4 | 623 |
-| v2 (generic synonyms) | 0.96 | 0.96 | 0.98 | 0.47 | 1.6 | 5.3 | 273 |
-| v2 (+ olist synonyms) | 1.00 | 0.93 | 1.00 | 0.41 | 1.7 | 5.8 | 309 |
+| v2 (generic synonyms) | 0.96 | 0.86 | 0.98 | 0.43 | 1.9 | 5.9 | 328 |
+| v2 (+ olist synonyms) | 1.00 | 0.83 | 1.00 | 0.37 | 2.0 | 6.4 | 364 |
 
 ### gold (15, tuning set)
 
@@ -106,17 +132,17 @@ All numbers at K=4 (seed tables; v2 adds at most 2 bridge tables like v1).
 |---|---|---|---|---|---|---|---|
 | v1 (olist synonyms) | 1.00 | 0.55 | 1.00 | 0.20 | 3.4 | 13.5 | 640 |
 | v1 (no synonyms) | 1.00 | 0.49 | 0.91 | 0.18 | 3.7 | 13.8 | 667 |
-| v2 (generic synonyms) | 1.00 | 0.89 | 0.98 | 0.43 | 1.9 | 5.9 | 341 |
-| v2 (+ olist synonyms) | 1.00 | 0.84 | 1.00 | 0.43 | 2.1 | 6.7 | 392 |
+| v2 (generic synonyms) | 1.00 | 0.84 | 1.00 | 0.40 | 2.1 | 6.7 | 391 |
+| v2 (+ olist synonyms) | 1.00 | 0.82 | 1.00 | 0.38 | 2.1 | 7.1 | 411 |
 
-### gold held-out (28)
+### gold t16-t43 (28, tuning set 2)
 
 | variant | tbl recall | tbl precision | col recall | col precision | tables/slice | columns/slice | tokens/slice |
 |---|---|---|---|---|---|---|---|
 | v1 (olist synonyms) | 0.99 | 0.54 | 0.91 | 0.18 | 3.6 | 15.3 | 724 |
 | v1 (no synonyms) | 0.99 | 0.56 | 0.88 | 0.19 | 3.5 | 14.6 | 695 |
-| v2 (generic synonyms) | 0.87 | 0.71 | 0.85 | 0.34 | 2.3 | 7.8 | 457 |
-| v2 (+ olist synonyms) | 0.89 | 0.76 | 0.88 | 0.36 | 2.3 | 7.9 | 460 |
+| v2 (generic synonyms) | 1.00 | 0.74 | 0.99 | 0.34 | 2.7 | 9.3 | 544 |
+| v2 (+ olist synonyms) | 1.00 | 0.76 | 0.99 | 0.35 | 2.6 | 9.3 | 537 |
 
 ### toy retail/HR dev (8)
 
@@ -124,7 +150,24 @@ All numbers at K=4 (seed tables; v2 adds at most 2 bridge tables like v1).
 |---|---|---|---|---|---|---|---|
 | v1 (olist synonyms) | 1.00 | 0.75 | 0.89 | 0.17 | 2.9 | 13.6 | 475 |
 | v1 (no synonyms) | 1.00 | 0.79 | 0.82 | 0.16 | 2.6 | 12.4 | 432 |
-| v2 (generic synonyms) | 0.96 | 0.92 | 0.96 | 0.40 | 2.1 | 6.4 | 314 |
+| v2 (generic synonyms) | 1.00 | 0.92 | 0.96 | 0.39 | 2.2 | 6.9 | 360 |
+
+### fresh olist (12, untouched)
+
+| variant | tbl recall | tbl precision | col recall | col precision | tables/slice | columns/slice | tokens/slice |
+|---|---|---|---|---|---|---|---|
+| v1 (olist synonyms) | 1.00 | 0.60 | 0.96 | 0.18 | 3.3 | 13.5 | 621 |
+| v1 (no synonyms) | 1.00 | 0.53 | 0.93 | 0.16 | 3.7 | 13.6 | 643 |
+| v2 (generic synonyms) | 1.00 | 0.72 | 1.00 | 0.32 | 2.8 | 8.7 | 497 |
+| v2 (+ olist synonyms) | 0.94 | 0.71 | 0.97 | 0.33 | 2.5 | 7.9 | 444 |
+
+### fresh toy retail/HR (8, untouched)
+
+| variant | tbl recall | tbl precision | col recall | col precision | tables/slice | columns/slice | tokens/slice |
+|---|---|---|---|---|---|---|---|
+| v1 (olist synonyms) | 0.94 | 0.68 | 0.83 | 0.18 | 2.5 | 11.9 | 403 |
+| v1 (no synonyms) | 0.94 | 0.71 | 0.76 | 0.17 | 2.4 | 11.2 | 381 |
+| v2 (generic synonyms) | 0.96 | 0.92 | 0.80 | 0.49 | 1.9 | 4.9 | 226 |
 
 ### toy retail/HR held-out (7)
 
@@ -138,45 +181,80 @@ All numbers at K=4 (seed tables; v2 adds at most 2 bridge tables like v1).
 
 olist fixture (14): 
 - `Monthly total of installments used for credit card payments` missing tables ['orders'], columns ['orders.order_purchase_timestamp']; extra tables -
-gold (15, tuning set): 
-- `What was the total revenue in 2017?` missing tables -, columns ['orders.order_status']; extra tables -
-gold held-out (28): 
-- `Considering delivered orders placed by customers in the state of SP, which 5 pro` missing tables ['sellers'], columns ['sellers.seller_state']; extra tables -
-- `Group customers (people) into cohorts by the month of their first delivered orde` missing tables ['customers'], columns ['customers.customer_unique_id']; extra tables -
-- `Among customers (people) whose first delivered order was placed in 2017, how man` missing tables ['customers'], columns ['customers.customer_unique_id']; extra tables ['order_payments']
+gold (15, tuning set): none
+gold t16-t43 (28, tuning set 2): 
 - `How many sellers with at least one delivered order never received a 5-star revie` missing tables -, columns ['order_reviews.review_score']; extra tables -
-- `What is the average order value?` missing tables ['order_items', 'orders'], columns ['order_items.freight_value', 'order_items.order_id', 'order_items.price', 'orders.order_status']; extra tables ['order_payments']
-- `What is the best-selling product?` missing tables ['order_items', 'orders'], columns ['order_items.product_id', 'orders.order_status']; extra tables ['products']
-- `What is the average delivery time in days?` missing tables -, columns ['orders.order_status']; extra tables -
-- `How many active customers did we have in 2018?` missing tables ['customers'], columns ['customers.customer_unique_id', 'orders.order_status']; extra tables -
 toy retail/HR dev (8): 
-- `Top 5 cashiers by number of transactions in the Berlin stores` missing tables ['employees'], columns ['employees.full_name']; extra tables -
+- `Top 5 cashiers by number of transactions in the Berlin stores` missing tables -, columns ['employees.full_name']; extra tables -
+fresh olist (12, untouched): none
+fresh toy retail/HR (8, untouched): 
+- `Which job titles earn the most on average?` missing tables -, columns ['employees.salary']; extra tables -
+- `List customers from Germany who signed up this year` missing tables -, columns ['customers.country']; extra tables -
+- `Which shoppers bought the most items last month?` missing tables -, columns ['sales.quantity']; extra tables ['products']
+- `Who manages the store with the highest sales?` missing tables ['employees'], columns ['employees.full_name']; extra tables -
 toy retail/HR held-out (7): 
 - `Total gross margin by product category` missing tables -, columns ['products.unit_cost', 'sales.quantity', 'sales.unit_price']; extra tables ['employees']
 <!-- retrieval-eval:end -->
 
-### Held-out gold tasks: v2 is below v1 on recall
+### Recall work on the 28 gold tasks (t16..t43)
 
-The 28 gold tasks t16..t43 (ADA-233) were added after v2 was tuned, so they are the honest
-number; the 15-task row above is the tuning set and its floors are pinned to t01..t15 only. On
-the held-out set v2 (+ olist synonyms) trades recall for precision: table recall 0.89 vs v1's
-0.99, column recall 0.88 vs 0.91, against table precision 0.76 vs 0.54 and column precision 0.36
-vs 0.18, with a ~37% smaller slice. The "Remaining v2 misses" list above shows where tables are
-lost (generic-synonyms variant). Causes that are visible there:
+When the 28 tasks t16..t43 (ADA-233) were first run, they were untouched and v2 (+ olist synonyms)
+was below v1: table recall 0.89 vs 0.99, column recall 0.88 vs 0.91 (precision 0.76 vs 0.54,
+column precision 0.36 vs 0.18). The misses fell into four groups, which the recall layers above
+target: person questions that never name `customers` (cohorts, repeat within 90 days, "active
+customers"); short ambiguous questions ("average order value", "best-selling product") with no
+lexical signal; the multi-hop `sellers` implied by "sellers located outside SP"; and implicit
+filters (`orders.order_status`, which the metric's filters now supply).
 
-- **Person/customer questions** (cohorts, repeat within 90 days, active customers): the question
-  never names the `customers` table; the needed hop is `orders -> customers.customer_unique_id`,
-  which neither names nor synonyms point to.
-- **Ambiguous short questions** ("average order value", "best-selling product"): there is almost
-  no lexical signal, v2 picks `order_payments` / `products` and misses `orders` and `order_items`
-  that the primary interpretation needs (the labels follow the primary interpretation).
-- **Multi-hop joins** (t16): the `sellers` table is only implied by "sellers located outside SP"
-  and loses to the coverage rule.
-- **Implicit filters**: `orders.order_status` (delivered) and `order_reviews.review_score` are
-  column misses, not table misses.
+**These 28 are now a tuning set**: the layers were developed while looking at their failures (the
+mechanisms are general, but cue lists, the 3-term / 15% low-signal thresholds and the alias lists
+were chosen with these questions in view). After the change (same run, K=4):
 
-v2 retrieval logic was not changed here; improving it is a separate task. Do not read the
-tuning-set 1.00 recall as the expected recall on new questions.
+| set | variant | tbl recall | tbl precision | col recall | col precision |
+|---|---|---|---|---|---|
+| 28 (tuning set 2) | v1 (olist synonyms) | 0.99 | 0.54 | 0.91 | 0.18 |
+| 28 (tuning set 2) | v2 before (+ olist synonyms) | 0.89 | 0.76 | 0.88 | 0.36 |
+| 28 (tuning set 2) | v2 after (+ olist synonyms) | 1.00 | 0.76 | 0.99 | 0.35 |
+| 28 (tuning set 2) | v2 after (generic synonyms) | 1.00 | 0.74 | 0.99 | 0.34 |
+
+The only remaining miss is the column `order_reviews.review_score` of a "never received a 5-star
+review" question. Slices grow (2.3 -> 2.6 tables, ~460 -> ~540 tokens per slice) because every
+augmentation seed is a table the question probably needs but cannot prove. The 15 original gold
+tasks keep table and column recall 1.00 at table precision 0.82 (was 0.84; column precision 0.38,
+was 0.43).
+
+Ablation (one run, Olist gold with Olist synonyms; T = tables recall/precision, C = columns):
+
+| change | 15 | 28 |
+|---|---|---|
+| full | T 1.00/0.82 C 1.00/0.38 | T 1.00/0.76 C 0.99/0.35 |
+| no entities | T 1.00/0.82 C 1.00/0.38 | T 0.98/0.76 C 0.97/0.35 |
+| no metrics | T 1.00/0.84 C 1.00/0.43 | T 0.95/0.75 C 0.93/0.35 |
+| no low-signal widening | T 1.00/0.84 C 1.00/0.39 | T 0.95/0.74 C 0.93/0.33 |
+| none of the three (old v2) | T 1.00/0.84 C 1.00/0.43 | T 0.89/0.76 C 0.88/0.36 |
+
+#### The untouched numbers: fresh question sets
+
+Before any of the recall work (and before looking at how v2 behaves on them) I wrote **12 new
+Olist questions** (`tests/fixtures/linking_cases_fresh.json`: payments, products, reviews,
+logistics, sellers, time; not paraphrases of t01..t43, hand-labelled with the tables and columns a
+minimal correct query needs) and **8 new toy retail/HR questions** (`toy_retail_cases_fresh.json`).
+They were evaluated once, after the last code change, and nothing was tuned on them. They are in
+the generated block above (`fresh olist (12, untouched)`, `fresh toy retail/HR (8, untouched)`);
+the test suite reports them but sets **no floor**. Reading them:
+
+- Olist fresh (+ olist synonyms): table recall 0.94 (v1 1.00), column recall 0.97 (v1 0.96), table
+  precision 0.71 (v1 0.60), column precision 0.33 (v1 0.18). The generic-synonyms variant reaches
+  table and column recall 1.00 at precision 0.72 / 0.32. The one miss with Olist synonyms is
+  "Which product categories got the lowest review scores in 2017?": it loses `products` and
+  `order_items`. Not fixed, on purpose (it would be tuning on the fresh set).
+- Toy fresh: table recall 0.96 (v1 0.94), table precision 0.92 (v1 0.68), but **column recall 0.80
+  vs v1's 0.83**: v2 prunes harder (4.9 columns/slice vs 11.9) and loses `employees.salary`,
+  `customers.country`, `sales.quantity`; "Who manages the store with the highest sales?" misses the
+  `employees` table (`manager` is an entity alias, the verb form `manages` is not).
+- With 12 and 8 questions, one table moves recall by 0.06-0.12: these are indications, not
+  estimates. The recall of 1.00 on the 28 does **not** transfer unchanged to unseen questions: it
+  is 0.94-1.00 on the fresh Olist set depending on the synonym table.
 
 ### Reading the numbers
 
@@ -197,6 +275,15 @@ tuning-set 1.00 recall as the expected recall on new questions.
 
 ### Tuning bias, honestly
 
+- **Recall work (this change):** the 28 gold tasks t16..t43 were the tuning set for the entity /
+  metric / low-signal layers. Design choices made with them in view: plural-only entity names, the
+  alias lists in `ENTITY_ALIASES`, the identifier cue words, `low_signal_terms=3`,
+  `low_signal_margin=0.15` and `max_extra_tables=3`. Their numbers (table recall 1.00) are
+  therefore optimistic. The 12 fresh Olist and 8 fresh toy questions were written first and
+  evaluated once; they are the honest figure. The metric layer uses only the registry that already
+  existed (no metric was added for these questions), but its aliases were written for the earlier
+  gold tasks, so Olist benefits from a registry richer than a new schema's would be (a schema
+  without `semantic=` gets only the entity layer and the neighbour fallback).
 - The 15 Olist gold tasks and the 14 fixture questions were visible the whole time, and v2's
   parameters (coverage floor 0.5, FK factor 0.4, column threshold 0.3, per-table cap 4, value
   filter threshold, the time-column rule) were chosen by looking at their failures. The Olist
@@ -230,20 +317,18 @@ tuning-set 1.00 recall as the expected recall on new questions.
 
 ## Failure analysis
 
-Remaining misses of v2 (generic synonyms), also listed by the report:
+Remaining misses of v2 (generic synonyms) before the recall work, also listed by the report
+(items 2 and 3 are updated for the recall layers; the generated block has the current list):
 
 1. `Monthly total of installments used for credit card payments` (fixture): `order_payments`
    has no date, the time cue (`monthly`, weak) lives on `orders`, which gains too little over the
    already covered terms to clear the coverage floor. A time cue with no date column in the
    chosen tables should add the best date column of a *neighbour* of the seeds; not implemented.
-2. `What was the total revenue in 2017?` (gold): `revenue` is a synonym for price/amount and the
-   gold label wants the `orders.order_status = 'delivered'` filter that the question never
-   mentions. It cannot be retrieved lexically; the semantic layer's metric definition should add
-   it. (With the Olist synonym table, v2 and v1 get it through the synonym `revenue -> order
-   status`.)
-3. `Top 5 cashiers by number of transactions in the Berlin stores` (toy dev): the answer needs
-   the cashier's name (`employees`), but `cashier` is already covered by `sales.cashier_id`, so
-   `employees` adds nothing in coverage terms. A role-noun -> FK-parent rule would fix it; not built.
+2. `What was the total revenue in 2017?` (gold): fixed by the metric layer (the revenue
+   interpretation's filter column `orders.order_status` is kept), no longer a miss.
+3. `Top 5 cashiers by number of transactions in the Berlin stores` (toy dev): the role-noun alias
+   (`cashiers` -> employees) now seeds `employees`; the remaining miss is the column
+   `employees.full_name`, which nothing in the question names.
 4. `Total gross margin by product category` (toy held-out): `margin` has no schema words. The
    generic synonym `margin -> price cost` reaches `products.unit_cost`/`sales.unit_price` only weakly
    (below the 0.3 column threshold, so these columns are missed), and `gross` coincidentally

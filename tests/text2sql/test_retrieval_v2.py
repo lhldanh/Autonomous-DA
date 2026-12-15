@@ -259,3 +259,64 @@ def test_determinism_across_instances_and_hash_seeds() -> None:
         )
         outs.add(r.stdout.strip())
     assert outs == {a}
+
+
+# -- recall layers: entities, metrics, low-signal widening -----------------------------------------
+
+
+def _tables(linker: SchemaLinkerV2, q: str, cfg: V2Config | None = None) -> set[str]:
+    return {t.name for t in linker.link(q, cfg).tables}
+
+
+def test_person_nouns_seed_customers_with_the_stable_identifier(v2: SchemaLinkerV2) -> None:
+    for q in (
+        "How many active customers did we have in 2018?",
+        "How many shoppers placed more than one order?",
+        "How many people ordered twice within 90 days?",
+    ):
+        sl = v2.link(q)
+        assert {"customers", "orders"} <= {t.name for t in sl.tables}, q
+        cols = {f"{t.name}.{c.name}" for t in sl.tables for c in t.columns}
+        assert "customers.customer_unique_id" in cols, q
+    off = V2Config(use_entities=False, use_metrics=False)
+    assert "customers" not in _tables(v2, "How many active customers did we have in 2018?", off)
+
+
+def test_plural_names_are_entities_but_singular_modifiers_are_not(v2: SchemaLinkerV2) -> None:
+    assert "sellers" in _tables(v2, "Which sellers shipped the heaviest products?")
+    # "the customer" modifies the delivery date: no entity seed for the customers table
+    q = "Average number of days between purchase and delivery to the customer"
+    assert "customers" not in _tables(v2, q)
+
+
+def test_metric_registry_seeds_tables_and_columns(v2: SchemaLinkerV2) -> None:
+    sl = v2.link("What is the gross merchandise value in 2017?")
+    cols = {f"{t.name}.{c.name}" for t in sl.tables for c in t.columns}
+    assert {"orders", "order_items"} <= {t.name for t in sl.tables}
+    assert {"order_items.price", "orders.order_status"} <= cols  # expression + filter columns
+
+
+def test_low_signal_question_widens_with_metric_tables(v2: SchemaLinkerV2) -> None:
+    q = "What is the average order value?"
+    assert {"orders", "order_items"} <= _tables(v2, q)
+    assert _tables(v2, q, V2Config(widen_low_signal=False, use_entities=False)) != _tables(v2, q)
+
+
+def test_ambiguous_metric_includes_every_candidate_interpretation_when_low_signal(
+    v2: SchemaLinkerV2,
+) -> None:
+    generic = make_linker("v2", synonyms=GENERIC_SYNONYMS)
+    assert isinstance(generic, SchemaLinkerV2)
+    got = _tables(generic, "What is the revenue?")
+    assert {"orders", "order_items", "order_payments"} <= got  # GMV, incl. freight, paid
+    # without the low-signal widening only the default interpretation (incl. freight) is seeded
+    assert "order_payments" not in _tables(
+        generic, "What is the revenue?", V2Config(widen_low_signal=False)
+    )
+
+
+def test_recall_layers_need_a_semantic_layer_for_foreign_schemas() -> None:
+    d = CatalogDescriptions.load(FIXTURES / "toy_retail_schema.json")
+    toy = make_linker("v2", descriptions=d)
+    assert isinstance(toy, SchemaLinkerV2) and toy.semantic is None
+    assert {"employees", "stores"} <= _tables(toy, "Which cashiers work in the Berlin stores?")
