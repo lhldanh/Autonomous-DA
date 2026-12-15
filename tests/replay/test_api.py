@@ -435,7 +435,8 @@ def test_demo_routes_do_not_exist_without_replay_only(tmp_path):
 
     c = Env(tmp_path).client()
     assert c.get("/demo/runs").status_code == 404
-    assert c.post("/demo/runs", json={"fixture_id": "x"}).status_code == 404
+    # the console mount at `/` answers a POST to an unknown path with 405, an API-only app with 404
+    assert c.post("/demo/runs", json={"fixture_id": "x"}).status_code in (404, 405)
     assert "x-content-type-options" not in c.get("/healthz").headers
 
 
