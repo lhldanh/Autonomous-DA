@@ -42,3 +42,17 @@ and a redundant LIMIT is free. A `LIMIT` inside a subquery does not count.
 Failures raise `ExecutionError` with `code`, `message` (repair oriented, includes close-match
 suggestions for unknown tables/columns), `retryable` (same request may succeed) and
 `repairable` (a changed query may succeed).
+
+## Result types
+
+Connectors keep a JSON-safe boundary: DECIMAL cells are strings (`"705220.61"`) and the column type is a string such as `decimal(38,2)`. `SafeExecutor` (`to_frame`) is the one place that turns them into numbers, using only the column's declared `data_type` (never by guessing at a string's content), via `dataworker/connectors/typing.py`:
+
+| declared type | artifact (polars / Parquet) |
+| --- | --- |
+| `decimal(p, s)`, `p <= 15` (bare `decimal` = `decimal(10,0)`) | `Float64` (exact: 15 digits fit a float64) |
+| `decimal(p, s)`, `15 < p <= 38` | exact `Decimal(p, s)` (Parquet decimal128) |
+| `decimal(p, s)`, `p > 38` | string (polars cannot hold it) |
+| integer types sent as strings | `Int64` |
+| string, boolean, date, timestamp | unchanged (`'01310'` stays `'01310'`) |
+
+Verification, stats tools, the Python tool, compaction and the report read typed artifacts, so none of them parse numeric strings. `head` cells of exact decimals stay strings (JSON-safe). The eval comparator reuses the same helper with `decimals_as_float=True`. A cell that does not parse is left as is, and `ColumnSummary.data_type` keeps the declared type.

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
@@ -106,13 +107,13 @@ def test_decimal_cells_are_restored_from_connector_types(tmp_path: Path) -> None
             )
         ],
     )
-    # the artifact holds the decimal as text; the recorded connector type restores the number
-    assert store.read_table(done.artifact_id)["n"].to_list() == ["7"]
+    # the executor already typed the artifact from the declared decimal(18,2)
+    assert store.read_table(done.artifact_id)["n"].to_list() == [Decimal("7.00")]
     typed = artifact_answer(tree, store, proxy.column_types)
     assert typed is not None and typed.rows == [[7.0]]
-    # without type information a string stays a string (never guessed from its look)
+    assert isinstance(typed.rows[0][0], float)
     untyped = artifact_answer(tree, store, {})
-    assert untyped is not None and untyped.rows == [["7"]]
+    assert untyped is not None and untyped.rows == [[7.0]]
 
 
 def test_report_source_reads_the_last_markdown_table() -> None:

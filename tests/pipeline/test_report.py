@@ -14,8 +14,10 @@ def test_format_value():
     assert format_value(1234567) == "1,234,567"
     assert format_value(4.29512) == "4.30" and format_value(0.123456) == "0.1235"
     assert format_value(12.0) == "12" and format_value(None) == ""
-    assert format_value(Decimal("1234.5")) == "1,234.50" and format_value("98.7654") == "98.77"
-    assert format_value("007") == "007" and format_value("SP") == "SP"  # ids stay as they are
+    assert format_value(Decimal("1234.5")) == "1,234.50" and format_value(98.7654) == "98.77"
+    # strings are never read as numbers: typing happens once, in the executor (declared type)
+    assert format_value("007") == "007" and format_value("SP") == "SP"
+    assert format_value("1310") == "1310" and format_value("98.7654") == "98.7654"
 
 
 def test_summary_carries_columns_and_rows_within_the_cap():
