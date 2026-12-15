@@ -85,6 +85,7 @@ jobs:
           # A skip here means the Java/driver/Postgres setup is broken: fail instead of going green.
           if grep -qi skipped integration.log; then echo "integration tests were skipped"; exit 1; fi
         env:
+          DATABASE_URL: postgresql+psycopg://dataworker:dataworker@localhost:5432/dataworker
           DW_TEST_JDBC_URL: jdbc:postgresql://localhost:5432/dataworker
           DW_TEST_JDBC_USER: analyst_ro
           DW_TEST_JDBC_PASSWORD: analyst_ro
