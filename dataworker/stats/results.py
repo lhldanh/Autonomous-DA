@@ -1,0 +1,124 @@
+"""Typed results. Every result carries ``interpretation_warnings`` (caveats a reader must see)."""
+
+from __future__ import annotations
+
+from typing import Literal
+
+from pydantic import BaseModel, Field
+
+
+class StatsError(ValueError):
+    """Input cannot be analysed (too few values, constant data, ragged table, ...)."""
+
+
+class StatResult(BaseModel):
+    interpretation_warnings: list[str] = Field(default_factory=list)
+
+
+class DescriptiveResult(StatResult):
+    n: int
+    n_dropped: int = 0  # None/NaN/inf values removed before computing
+    mean: float
+    sd: float | None = None  # sample standard deviation (n - 1)
+    min: float
+    q1: float
+    median: float
+    q3: float
+    max: float
+    skewness: float | None = None
+    excess_kurtosis: float | None = None
+
+
+class CorrelationResult(StatResult):
+    method: Literal["pearson", "spearman"]
+    n: int
+    r: float
+    ci_low: float | None = None
+    ci_high: float | None = None
+    confidence: float = 0.95
+    p_value: float
+
+
+class WelchResult(StatResult):
+    n_a: int
+    n_b: int
+    mean_a: float
+    mean_b: float
+    mean_diff: float  # mean_a - mean_b
+    t: float
+    df: float
+    p_value: float  # two-sided
+    ci_low: float
+    ci_high: float
+    confidence: float = 0.95
+
+
+class MannWhitneyResult(StatResult):
+    n_a: int
+    n_b: int
+    u: float  # U statistic of group a
+    z: float  # normal approximation, tie-corrected variance, continuity corrected
+    p_value: float  # two-sided
+    rank_biserial: float  # in [-1, 1]; > 0 means values in a tend to be larger than in b
+    n_tied_values: int = 0
+
+
+class GroupComparison(StatResult):
+    welch: WelchResult
+    mann_whitney: MannWhitneyResult
+    cohens_d: float | None = None
+    rank_biserial: float
+
+
+class ChiSquareResult(StatResult):
+    chi2: float
+    df: int
+    p_value: float
+    n: float
+    cramers_v: float
+    min_expected: float
+    expected: list[list[float]]
+
+
+class BootstrapResult(StatResult):
+    statistic: Literal["mean", "median"]
+    n: int
+    estimate: float
+    ci_low: float
+    ci_high: float
+    confidence: float
+    n_boot: int
+    seed: int
+
+
+class RegressionResult(StatResult):
+    n: int
+    slope: float
+    intercept: float
+    r_squared: float
+    slope_se: float | None = None
+    slope_ci_low: float | None = None
+    slope_ci_high: float | None = None
+    p_value: float | None = None  # for slope != 0
+    residual_sd: float | None = None
+    confidence: float = 0.95
+
+
+class OutlierResult(StatResult):
+    method: Literal["iqr", "zscore"]
+    n: int
+    threshold: float
+    lower_bound: float
+    upper_bound: float
+    n_outliers: int
+    outlier_indices: list[int] = Field(default_factory=list)  # positions in the input, capped
+    outlier_values: list[float] = Field(default_factory=list)
+    indices_truncated: bool = False
+
+
+class PAdjustResult(StatResult):
+    method: Literal["bonferroni", "benjamini_hochberg"]
+    m: int
+    alpha: float
+    adjusted: list[float]
+    rejected: list[bool]
