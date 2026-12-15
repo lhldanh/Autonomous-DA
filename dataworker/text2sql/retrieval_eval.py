@@ -3,15 +3,17 @@
     uv run python -m dataworker.text2sql.retrieval_eval            # markdown to stdout
     uv run python -m dataworker.text2sql.retrieval_eval --write-doc docs/schema-retrieval-v2.md
 
-Three datasets: the linking fixture (14 Olist questions), the 15 Olist gold tasks, and a toy
-retail/HR schema (6 tables, 15 questions, split ``dev`` / ``heldout``: only ``dev`` was used
-while tuning). Variants: v1 with its built-in Olist synonyms, v1 without synonyms, v2 with
+Datasets: the linking fixture (14 Olist questions), the 15 original Olist gold tasks (tuning
+set), the 28 gold tasks added later (held-out, never seen while tuning) and a toy retail/HR schema
+(6 tables, 15 questions, split ``dev`` / ``heldout``: only ``dev`` was used while tuning).
+Variants: v1 with its built-in Olist synonyms, v1 without synonyms, v2 with
 generic synonyms only, v2 with the Olist synonym table on top.
 """
 
 from __future__ import annotations
 
 import argparse
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -32,6 +34,15 @@ FIXTURES = ROOT / "tests" / "fixtures"
 OLIST_VALUES = Path(__file__).parent / "data" / "olist_value_samples.json"
 MARK_START = "<!-- retrieval-eval:start -->"
 MARK_END = "<!-- retrieval-eval:end -->"
+
+
+TUNING_GOLD_IDS = re.compile(r"^t(0[1-9]|1[0-5])_")  # the original 15 tasks v2 was tuned on
+
+
+def gold_items(*, held_out: bool) -> list[dict[str, Any]]:
+    """Gold tasks split by id: t01..t15 (tuning set) or everything added later (held-out)."""
+    items = load_items(ROOT / "benchmarks" / "olist" / "tasks")
+    return [i for i in items if bool(TUNING_GOLD_IDS.match(i["id"])) != held_out]
 
 
 @dataclass
@@ -69,10 +80,11 @@ def datasets(*, include_heldout: bool = True) -> list[Dataset]:
     toy_all = load_items(FIXTURES / "toy_retail_cases.json")
     out = [
         Dataset("olist fixture (14)", load_items(FIXTURES / "linking_cases.json"), ol),
-        Dataset("olist gold tasks (15)", load_items(ROOT / "benchmarks" / "olist" / "tasks"), ol),
+        Dataset("gold (15, tuning set)", gold_items(held_out=False), ol),
         Dataset("toy retail/HR dev (8)", [i for i in toy_all if i["split"] == "dev"], toy),
     ]
     if include_heldout:
+        out.insert(2, Dataset("gold held-out (28)", gold_items(held_out=True), ol))
         out.append(
             Dataset(
                 "toy retail/HR held-out (7)", [i for i in toy_all if i["split"] == "heldout"], toy

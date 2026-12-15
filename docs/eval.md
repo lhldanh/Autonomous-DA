@@ -2,7 +2,9 @@
 
 The eval comes first: every later component (schema context, agent, verifier, memory) must beat the numbers in `benchmarks/results/`.
 
-## Gold task set v0 (`benchmarks/olist/`)
+## Gold task set (`benchmarks/olist/`)
+
+v0 is t01..t15; v1 (ADA-233) grows it to 43 tasks with harder, more varied ones, see [gold-suite.md](gold-suite.md) for coverage, portable-SQL rules and expected baseline failures.
 
 - `tasks/*.json`: one file per task, validated by `dataworker.eval.tasks.GoldTask`; `task.schema.json` is the generated JSON Schema (a test fails if it is stale).
 - Fields: `question`, `categories`, `difficulty`, `reference_sql`, `expected_answer` (scalar or table), `comparison` rules (order sensitivity, column-order sensitivity, float tolerance, case), `expected_evidence` (tables, columns, filters, joins), `ambiguous_metric` / `trap` flags, `alternatives` + `expected_clarification` for ambiguous tasks, `trap_description`, `notes`, and `dataset.counts_sha256` (hash of `infra/olist_expected_counts.json`, the dataset version).

@@ -1,0 +1,74 @@
+{
+  "id": "t19_orders_without_items_by_status",
+  "question": "How many orders have no order items at all? Break them down by order status, most frequent status first (ties by status name).",
+  "categories": [
+    "data_quality_trap",
+    "join",
+    "aggregate"
+  ],
+  "difficulty": "medium",
+  "dataset": {
+    "name": "olist",
+    "counts_sha256": "cc40ada8d324361d279800051e33f8c8da674fc57bd25ee9f6f1a8057ca6a5fb"
+  },
+  "reference_sql": "SELECT o.order_status AS status, COUNT(*) AS orders FROM orders o LEFT JOIN order_items oi ON oi.order_id = o.order_id WHERE oi.order_id IS NULL GROUP BY o.order_status ORDER BY orders DESC, status",
+  "expected_answer": {
+    "type": "table",
+    "columns": [
+      "status",
+      "orders"
+    ],
+    "rows": [
+      [
+        "unavailable",
+        603
+      ],
+      [
+        "canceled",
+        164
+      ],
+      [
+        "created",
+        5
+      ],
+      [
+        "invoiced",
+        2
+      ],
+      [
+        "shipped",
+        1
+      ]
+    ]
+  },
+  "comparison": {
+    "order_sensitive": true,
+    "column_order_sensitive": false,
+    "case_sensitive": false,
+    "abs_tol": 0.0,
+    "rel_tol": 0.0
+  },
+  "expected_evidence": {
+    "tables": [
+      "orders",
+      "order_items"
+    ],
+    "columns": [
+      "orders.order_id",
+      "orders.order_status",
+      "order_items.order_id"
+    ],
+    "filters": [
+      "order_items.order_id IS NULL"
+    ],
+    "joins": [
+      "order_items.order_id = orders.order_id (LEFT JOIN)"
+    ]
+  },
+  "ambiguous_metric": false,
+  "trap": true,
+  "alternatives": [],
+  "expected_clarification": null,
+  "trap_description": "775 orders (mostly unavailable and canceled, plus a few created, invoiced or shipped ones) have no rows in order_items. Any inner join from orders to order_items silently drops them, so revenue-style queries and order counts disagree.",
+  "notes": "Anti-join; the answer is a small status table."
+}

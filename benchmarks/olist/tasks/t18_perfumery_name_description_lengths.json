@@ -1,0 +1,58 @@
+{
+  "id": "t18_perfumery_name_description_lengths",
+  "question": "For products in the 'perfumery' category (English name), what are the average product name length and the average product description length, in characters as recorded in the products table? Round to 2 decimals.",
+  "categories": [
+    "data_quality_trap",
+    "join",
+    "aggregate"
+  ],
+  "difficulty": "medium",
+  "dataset": {
+    "name": "olist",
+    "counts_sha256": "cc40ada8d324361d279800051e33f8c8da674fc57bd25ee9f6f1a8057ca6a5fb"
+  },
+  "reference_sql": "SELECT ROUND(AVG(p.product_name_lenght), 2) AS avg_name_length, ROUND(AVG(p.product_description_lenght), 2) AS avg_description_length FROM products p JOIN product_category_translation t ON t.product_category_name = p.product_category_name WHERE t.product_category_name_english = 'perfumery'",
+  "expected_answer": {
+    "type": "table",
+    "columns": [
+      "avg_name_length",
+      "avg_description_length"
+    ],
+    "rows": [
+      [
+        45.08,
+        694.22
+      ]
+    ]
+  },
+  "comparison": {
+    "order_sensitive": false,
+    "column_order_sensitive": false,
+    "case_sensitive": false,
+    "abs_tol": 0.01,
+    "rel_tol": 0.0
+  },
+  "expected_evidence": {
+    "tables": [
+      "products",
+      "product_category_translation"
+    ],
+    "columns": [
+      "products.product_name_lenght",
+      "products.product_description_lenght",
+      "product_category_translation.product_category_name_english"
+    ],
+    "filters": [
+      "product_category_name_english = 'perfumery'"
+    ],
+    "joins": [
+      "products.product_category_name = product_category_translation.product_category_name"
+    ]
+  },
+  "ambiguous_metric": false,
+  "trap": true,
+  "alternatives": [],
+  "expected_clarification": null,
+  "trap_description": "The source columns are misspelled: product_name_lenght and product_description_lenght (not 'length'). A query using the correct English spelling fails, and the category filter is on the English name, which needs the translation table (the Portuguese name is 'perfumaria').",
+  "notes": "Both lengths are averaged over products with a non-null value."
+}

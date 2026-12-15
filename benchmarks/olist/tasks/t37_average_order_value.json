@@ -1,0 +1,69 @@
+{
+  "id": "t37_average_order_value",
+  "question": "What is the average order value?",
+  "categories": [
+    "ambiguous_metric",
+    "aggregate",
+    "join"
+  ],
+  "difficulty": "hard",
+  "dataset": {
+    "name": "olist",
+    "counts_sha256": "cc40ada8d324361d279800051e33f8c8da674fc57bd25ee9f6f1a8057ca6a5fb"
+  },
+  "reference_sql": "SELECT ROUND(AVG(t.total), 2) AS avg_order_value FROM (SELECT o.order_id, SUM(oi.price + oi.freight_value) AS total FROM orders o JOIN order_items oi ON oi.order_id = o.order_id WHERE o.order_status = 'delivered' GROUP BY o.order_id) t",
+  "expected_answer": {
+    "type": "scalar",
+    "value": 159.83
+  },
+  "comparison": {
+    "order_sensitive": false,
+    "column_order_sensitive": false,
+    "case_sensitive": false,
+    "abs_tol": 0.01,
+    "rel_tol": 0.0
+  },
+  "expected_evidence": {
+    "tables": [
+      "orders",
+      "order_items"
+    ],
+    "columns": [
+      "order_items.price",
+      "order_items.freight_value",
+      "orders.order_status",
+      "order_items.order_id"
+    ],
+    "filters": [
+      "order_status = 'delivered'"
+    ],
+    "joins": [
+      "order_items.order_id = orders.order_id"
+    ]
+  },
+  "ambiguous_metric": true,
+  "trap": false,
+  "alternatives": [
+    {
+      "label": "item_price_only",
+      "description": "Order value = sum of item prices of the order, freight excluded.",
+      "reference_sql": "SELECT ROUND(AVG(t.total), 2) AS avg_order_value FROM (SELECT o.order_id, SUM(oi.price) AS total FROM orders o JOIN order_items oi ON oi.order_id = o.order_id WHERE o.order_status = 'delivered' GROUP BY o.order_id) t",
+      "expected_answer": {
+        "type": "scalar",
+        "value": 137.04
+      }
+    },
+    {
+      "label": "payment_value",
+      "description": "Order value = sum of payment values paid for the order (includes freight, vouchers and installment interest).",
+      "reference_sql": "SELECT ROUND(AVG(t.total), 2) AS avg_order_value FROM (SELECT o.order_id, SUM(p.payment_value) AS total FROM orders o JOIN order_payments p ON p.order_id = o.order_id WHERE o.order_status = 'delivered' GROUP BY o.order_id) t",
+      "expected_answer": {
+        "type": "scalar",
+        "value": 159.86
+      }
+    }
+  ],
+  "expected_clarification": "'Order value' has several defensible definitions (item price, item price plus freight, total payment value) and the scope (which statuses, which period) is unstated. The agent should ask which is wanted or state its assumption explicitly (delivered orders, all time) and ideally show the alternatives. v0 execution accuracy accepts a result matching any definition.",
+  "trap_description": null,
+  "notes": "Primary: price + freight per delivered order, averaged over delivered orders with at least one item. The average must be taken over orders, not over items or payment rows."
+}

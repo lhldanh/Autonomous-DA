@@ -1,0 +1,85 @@
+{
+  "id": "t34_same_state_fulfilment_top_states",
+  "question": "For the 5 customer states with the most items in delivered orders, what percentage of those items were shipped by a seller located in the same state as the customer (2 decimals)? Show state, number of items and the percentage, ordered by item count descending.",
+  "categories": [
+    "geography",
+    "multi_hop_join",
+    "conditional_aggregate",
+    "top_n"
+  ],
+  "difficulty": "hard",
+  "dataset": {
+    "name": "olist",
+    "counts_sha256": "cc40ada8d324361d279800051e33f8c8da674fc57bd25ee9f6f1a8057ca6a5fb"
+  },
+  "reference_sql": "SELECT c.customer_state AS state, COUNT(*) AS items, ROUND(100.0 * SUM(CASE WHEN s.seller_state = c.customer_state THEN 1 ELSE 0 END) / COUNT(*), 2) AS same_state_pct FROM customers c JOIN orders o ON o.customer_id = c.customer_id JOIN order_items oi ON oi.order_id = o.order_id JOIN sellers s ON s.seller_id = oi.seller_id WHERE o.order_status = 'delivered' GROUP BY c.customer_state ORDER BY items DESC, state LIMIT 5",
+  "expected_answer": {
+    "type": "table",
+    "columns": [
+      "state",
+      "items",
+      "same_state_pct"
+    ],
+    "rows": [
+      [
+        "SP",
+        46448,
+        76.27
+      ],
+      [
+        "RJ",
+        14143,
+        7.66
+      ],
+      [
+        "MG",
+        12916,
+        12.92
+      ],
+      [
+        "RS",
+        6134,
+        5.23
+      ],
+      [
+        "PR",
+        5649,
+        14.25
+      ]
+    ]
+  },
+  "comparison": {
+    "order_sensitive": true,
+    "column_order_sensitive": false,
+    "case_sensitive": false,
+    "abs_tol": 0.01,
+    "rel_tol": 0.0
+  },
+  "expected_evidence": {
+    "tables": [
+      "customers",
+      "orders",
+      "order_items",
+      "sellers"
+    ],
+    "columns": [
+      "customers.customer_state",
+      "sellers.seller_state",
+      "orders.order_status"
+    ],
+    "filters": [
+      "order_status = 'delivered'"
+    ],
+    "joins": [
+      "orders.customer_id = customers.customer_id",
+      "order_items.order_id = orders.order_id",
+      "order_items.seller_id = sellers.seller_id"
+    ]
+  },
+  "ambiguous_metric": false,
+  "trap": false,
+  "alternatives": [],
+  "expected_clarification": null,
+  "trap_description": null,
+  "notes": "Items are counted per order_items row."
+}

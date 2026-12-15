@@ -1,0 +1,117 @@
+{
+  "id": "t25_2017_cohort_next_month_retention",
+  "question": "Group customers (people) into cohorts by the month of their first delivered order. For each 2017 cohort month (YYYYMM), how many customers are in the cohort and how many of them placed another delivered order in the immediately following calendar month? Order by cohort month.",
+  "categories": [
+    "cohort",
+    "window_function",
+    "multi_hop_join",
+    "data_quality_trap"
+  ],
+  "difficulty": "hard",
+  "dataset": {
+    "name": "olist",
+    "counts_sha256": "cc40ada8d324361d279800051e33f8c8da674fc57bd25ee9f6f1a8057ca6a5fb"
+  },
+  "reference_sql": "WITH d AS (SELECT c.customer_unique_id AS uid, EXTRACT(YEAR FROM o.order_purchase_timestamp) * 100 + EXTRACT(MONTH FROM o.order_purchase_timestamp) AS ym, EXTRACT(YEAR FROM o.order_purchase_timestamp) * 12 + EXTRACT(MONTH FROM o.order_purchase_timestamp) AS mi FROM orders o JOIN customers c ON c.customer_id = o.customer_id WHERE o.order_status = 'delivered'), f AS (SELECT uid, MIN(mi) AS first_mi FROM d GROUP BY uid), ch AS (SELECT f.uid AS uid, f.first_mi AS first_mi, MIN(d.ym) AS cohort_ym FROM f JOIN d ON d.uid = f.uid AND d.mi = f.first_mi GROUP BY f.uid, f.first_mi) SELECT ch.cohort_ym AS cohort_month, COUNT(DISTINCT ch.uid) AS cohort_size, COUNT(DISTINCT CASE WHEN d.mi = ch.first_mi + 1 THEN ch.uid END) AS retained_next_month FROM ch LEFT JOIN d ON d.uid = ch.uid WHERE ch.cohort_ym BETWEEN 201701 AND 201712 GROUP BY ch.cohort_ym ORDER BY ch.cohort_ym",
+  "expected_answer": {
+    "type": "table",
+    "columns": [
+      "cohort_month",
+      "cohort_size",
+      "retained_next_month"
+    ],
+    "rows": [
+      [
+        201701.0,
+        717,
+        2
+      ],
+      [
+        201702.0,
+        1628,
+        3
+      ],
+      [
+        201703.0,
+        2503,
+        11
+      ],
+      [
+        201704.0,
+        2256,
+        14
+      ],
+      [
+        201705.0,
+        3451,
+        16
+      ],
+      [
+        201706.0,
+        3037,
+        15
+      ],
+      [
+        201707.0,
+        3752,
+        20
+      ],
+      [
+        201708.0,
+        4057,
+        28
+      ],
+      [
+        201709.0,
+        4004,
+        28
+      ],
+      [
+        201710.0,
+        4328,
+        31
+      ],
+      [
+        201711.0,
+        7060,
+        40
+      ],
+      [
+        201712.0,
+        5338,
+        11
+      ]
+    ]
+  },
+  "comparison": {
+    "order_sensitive": true,
+    "column_order_sensitive": false,
+    "case_sensitive": false,
+    "abs_tol": 0.0,
+    "rel_tol": 0.0
+  },
+  "expected_evidence": {
+    "tables": [
+      "orders",
+      "customers"
+    ],
+    "columns": [
+      "customers.customer_unique_id",
+      "orders.order_purchase_timestamp",
+      "orders.order_status"
+    ],
+    "filters": [
+      "order_status = 'delivered'",
+      "first delivered purchase in 2017"
+    ],
+    "joins": [
+      "orders.customer_id = customers.customer_id"
+    ]
+  },
+  "ambiguous_metric": false,
+  "trap": true,
+  "alternatives": [],
+  "expected_clarification": null,
+  "trap_description": "Cohorts must be built on customer_unique_id; customer_id is new per order, so every customer would look new each month and retention would be 0.",
+  "notes": "Next-month retention only (month N+1 after the first purchase month). December 2017 cohort uses January 2018 orders."
+}

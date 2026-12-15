@@ -1,0 +1,47 @@
+{
+  "id": "t28_median_delivery_days",
+  "question": "What is the median number of full days between purchase and delivery to the customer, over delivered orders that have a delivery date? When the count is even, average the two middle values.",
+  "categories": [
+    "percentile",
+    "date_arithmetic",
+    "window_function"
+  ],
+  "difficulty": "hard",
+  "dataset": {
+    "name": "olist",
+    "counts_sha256": "cc40ada8d324361d279800051e33f8c8da674fc57bd25ee9f6f1a8057ca6a5fb"
+  },
+  "reference_sql": "WITH d AS (SELECT EXTRACT(DAY FROM (o.order_delivered_customer_date - o.order_purchase_timestamp)) AS days FROM orders o WHERE o.order_status = 'delivered' AND o.order_delivered_customer_date IS NOT NULL), r AS (SELECT days, ROW_NUMBER() OVER (ORDER BY days) AS rn, COUNT(*) OVER () AS cnt FROM d) SELECT AVG(days) AS median_days FROM r WHERE rn * 2 IN (cnt, cnt + 1, cnt + 2)",
+  "expected_answer": {
+    "type": "scalar",
+    "value": 10.0
+  },
+  "comparison": {
+    "order_sensitive": false,
+    "column_order_sensitive": false,
+    "case_sensitive": false,
+    "abs_tol": 0.01,
+    "rel_tol": 0.0
+  },
+  "expected_evidence": {
+    "tables": [
+      "orders"
+    ],
+    "columns": [
+      "orders.order_delivered_customer_date",
+      "orders.order_purchase_timestamp",
+      "orders.order_status"
+    ],
+    "filters": [
+      "order_status = 'delivered'",
+      "order_delivered_customer_date IS NOT NULL"
+    ],
+    "joins": []
+  },
+  "ambiguous_metric": false,
+  "trap": false,
+  "alternatives": [],
+  "expected_clarification": null,
+  "trap_description": null,
+  "notes": "Median computed with ROW_NUMBER/COUNT because percentile_cont (PostgreSQL) and percentile_approx (Spark) are not portable. Full days = whole 24h periods (truncated)."
+}

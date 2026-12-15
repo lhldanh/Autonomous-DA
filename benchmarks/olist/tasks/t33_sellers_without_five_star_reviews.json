@@ -1,0 +1,55 @@
+{
+  "id": "t33_sellers_without_five_star_reviews",
+  "question": "How many sellers with at least one delivered order never received a 5-star review on any order they took part in?",
+  "categories": [
+    "set_logic",
+    "reviews",
+    "multi_hop_join",
+    "duplicate_join_trap"
+  ],
+  "difficulty": "hard",
+  "dataset": {
+    "name": "olist",
+    "counts_sha256": "cc40ada8d324361d279800051e33f8c8da674fc57bd25ee9f6f1a8057ca6a5fb"
+  },
+  "reference_sql": "SELECT COUNT(*) AS sellers FROM sellers s WHERE EXISTS (SELECT 1 FROM order_items oi JOIN orders o ON o.order_id = oi.order_id WHERE oi.seller_id = s.seller_id AND o.order_status = 'delivered') AND NOT EXISTS (SELECT 1 FROM order_items oi2 JOIN order_reviews r ON r.order_id = oi2.order_id WHERE oi2.seller_id = s.seller_id AND r.review_score = 5)",
+  "expected_answer": {
+    "type": "scalar",
+    "value": 279
+  },
+  "comparison": {
+    "order_sensitive": false,
+    "column_order_sensitive": false,
+    "case_sensitive": false,
+    "abs_tol": 0.0,
+    "rel_tol": 0.0
+  },
+  "expected_evidence": {
+    "tables": [
+      "sellers",
+      "order_items",
+      "orders",
+      "order_reviews"
+    ],
+    "columns": [
+      "order_items.seller_id",
+      "order_reviews.review_score",
+      "orders.order_status",
+      "order_reviews.order_id"
+    ],
+    "filters": [
+      "seller has a delivered order",
+      "no review_score = 5 on any of the seller's orders"
+    ],
+    "joins": [
+      "order_items.order_id = orders.order_id",
+      "order_reviews.order_id = order_items.order_id"
+    ]
+  },
+  "ambiguous_metric": false,
+  "trap": true,
+  "alternatives": [],
+  "expected_clarification": null,
+  "trap_description": "Anti-join logic: filtering reviews to score <> 5 and counting sellers answers 'sellers with some non-5-star review', not 'sellers with no 5-star review'. Reviews are also multiple per order (duplicate rows), so joins multiply rows.",
+  "notes": "Sellers with no reviews at all count as having no 5-star review."
+}

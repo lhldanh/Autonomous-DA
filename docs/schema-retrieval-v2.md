@@ -100,7 +100,7 @@ All numbers at K=4 (seed tables; v2 adds at most 2 bridge tables like v1).
 | v2 (generic synonyms) | 0.96 | 0.96 | 0.98 | 0.47 | 1.6 | 5.3 | 273 |
 | v2 (+ olist synonyms) | 1.00 | 0.93 | 1.00 | 0.41 | 1.7 | 5.8 | 309 |
 
-### olist gold tasks (15)
+### gold (15, tuning set)
 
 | variant | tbl recall | tbl precision | col recall | col precision | tables/slice | columns/slice | tokens/slice |
 |---|---|---|---|---|---|---|---|
@@ -108,6 +108,15 @@ All numbers at K=4 (seed tables; v2 adds at most 2 bridge tables like v1).
 | v1 (no synonyms) | 1.00 | 0.49 | 0.91 | 0.18 | 3.7 | 13.8 | 667 |
 | v2 (generic synonyms) | 1.00 | 0.89 | 0.98 | 0.43 | 1.9 | 5.9 | 341 |
 | v2 (+ olist synonyms) | 1.00 | 0.84 | 1.00 | 0.43 | 2.1 | 6.7 | 392 |
+
+### gold held-out (28)
+
+| variant | tbl recall | tbl precision | col recall | col precision | tables/slice | columns/slice | tokens/slice |
+|---|---|---|---|---|---|---|---|
+| v1 (olist synonyms) | 0.99 | 0.54 | 0.91 | 0.18 | 3.6 | 15.3 | 724 |
+| v1 (no synonyms) | 0.99 | 0.56 | 0.88 | 0.19 | 3.5 | 14.6 | 695 |
+| v2 (generic synonyms) | 0.87 | 0.71 | 0.85 | 0.34 | 2.3 | 7.8 | 457 |
+| v2 (+ olist synonyms) | 0.89 | 0.76 | 0.88 | 0.36 | 2.3 | 7.9 | 460 |
 
 ### toy retail/HR dev (8)
 
@@ -129,13 +138,45 @@ All numbers at K=4 (seed tables; v2 adds at most 2 bridge tables like v1).
 
 olist fixture (14): 
 - `Monthly total of installments used for credit card payments` missing tables ['orders'], columns ['orders.order_purchase_timestamp']; extra tables -
-olist gold tasks (15): 
+gold (15, tuning set): 
 - `What was the total revenue in 2017?` missing tables -, columns ['orders.order_status']; extra tables -
+gold held-out (28): 
+- `Considering delivered orders placed by customers in the state of SP, which 5 pro` missing tables ['sellers'], columns ['sellers.seller_state']; extra tables -
+- `Group customers (people) into cohorts by the month of their first delivered orde` missing tables ['customers'], columns ['customers.customer_unique_id']; extra tables -
+- `Among customers (people) whose first delivered order was placed in 2017, how man` missing tables ['customers'], columns ['customers.customer_unique_id']; extra tables ['order_payments']
+- `How many sellers with at least one delivered order never received a 5-star revie` missing tables -, columns ['order_reviews.review_score']; extra tables -
+- `What is the average order value?` missing tables ['order_items', 'orders'], columns ['order_items.freight_value', 'order_items.order_id', 'order_items.price', 'orders.order_status']; extra tables ['order_payments']
+- `What is the best-selling product?` missing tables ['order_items', 'orders'], columns ['order_items.product_id', 'orders.order_status']; extra tables ['products']
+- `What is the average delivery time in days?` missing tables -, columns ['orders.order_status']; extra tables -
+- `How many active customers did we have in 2018?` missing tables ['customers'], columns ['customers.customer_unique_id', 'orders.order_status']; extra tables -
 toy retail/HR dev (8): 
 - `Top 5 cashiers by number of transactions in the Berlin stores` missing tables ['employees'], columns ['employees.full_name']; extra tables -
 toy retail/HR held-out (7): 
 - `Total gross margin by product category` missing tables -, columns ['products.unit_cost', 'sales.quantity', 'sales.unit_price']; extra tables ['employees']
 <!-- retrieval-eval:end -->
+
+### Held-out gold tasks: v2 is below v1 on recall
+
+The 28 gold tasks t16..t43 (ADA-233) were added after v2 was tuned, so they are the honest
+number; the 15-task row above is the tuning set and its floors are pinned to t01..t15 only. On
+the held-out set v2 (+ olist synonyms) trades recall for precision: table recall 0.89 vs v1's
+0.99, column recall 0.88 vs 0.91, against table precision 0.76 vs 0.54 and column precision 0.36
+vs 0.18, with a ~37% smaller slice. The "Remaining v2 misses" list above shows where tables are
+lost (generic-synonyms variant). Causes that are visible there:
+
+- **Person/customer questions** (cohorts, repeat within 90 days, active customers): the question
+  never names the `customers` table; the needed hop is `orders -> customers.customer_unique_id`,
+  which neither names nor synonyms point to.
+- **Ambiguous short questions** ("average order value", "best-selling product"): there is almost
+  no lexical signal, v2 picks `order_payments` / `products` and misses `orders` and `order_items`
+  that the primary interpretation needs (the labels follow the primary interpretation).
+- **Multi-hop joins** (t16): the `sellers` table is only implied by "sellers located outside SP"
+  and loses to the coverage rule.
+- **Implicit filters**: `orders.order_status` (delivered) and `order_reviews.review_score` are
+  column misses, not table misses.
+
+v2 retrieval logic was not changed here; improving it is a separate task. Do not read the
+tuning-set 1.00 recall as the expected recall on new questions.
 
 ### Reading the numbers
 

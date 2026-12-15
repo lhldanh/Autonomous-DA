@@ -1,0 +1,77 @@
+{
+  "id": "t29_p90_delivery_days_top_states",
+  "question": "For the 5 customer states with the most delivered orders (with a delivery date), what is the 90th percentile of full days between purchase and delivery to the customer (nearest-rank: the smallest value such that at least 90% of that state's orders took that many days or fewer)? Order by state.",
+  "categories": [
+    "percentile",
+    "date_arithmetic",
+    "window_function",
+    "geography"
+  ],
+  "difficulty": "hard",
+  "dataset": {
+    "name": "olist",
+    "counts_sha256": "cc40ada8d324361d279800051e33f8c8da674fc57bd25ee9f6f1a8057ca6a5fb"
+  },
+  "reference_sql": "WITH d AS (SELECT c.customer_state AS state, EXTRACT(DAY FROM (o.order_delivered_customer_date - o.order_purchase_timestamp)) AS days FROM orders o JOIN customers c ON c.customer_id = o.customer_id WHERE o.order_status = 'delivered' AND o.order_delivered_customer_date IS NOT NULL), top AS (SELECT state FROM d GROUP BY state ORDER BY COUNT(*) DESC, state LIMIT 5), r AS (SELECT state, days, ROW_NUMBER() OVER (PARTITION BY state ORDER BY days) AS rn, COUNT(*) OVER (PARTITION BY state) AS cnt FROM d WHERE state IN (SELECT state FROM top)) SELECT state, MIN(days) AS p90_days FROM r WHERE rn * 10 >= 9 * cnt GROUP BY state ORDER BY state",
+  "expected_answer": {
+    "type": "table",
+    "columns": [
+      "state",
+      "p90_days"
+    ],
+    "rows": [
+      [
+        "MG",
+        20.0
+      ],
+      [
+        "PR",
+        20.0
+      ],
+      [
+        "RJ",
+        29.0
+      ],
+      [
+        "RS",
+        25.0
+      ],
+      [
+        "SP",
+        15.0
+      ]
+    ]
+  },
+  "comparison": {
+    "order_sensitive": true,
+    "column_order_sensitive": false,
+    "case_sensitive": false,
+    "abs_tol": 0.0,
+    "rel_tol": 0.0
+  },
+  "expected_evidence": {
+    "tables": [
+      "orders",
+      "customers"
+    ],
+    "columns": [
+      "customers.customer_state",
+      "orders.order_delivered_customer_date",
+      "orders.order_purchase_timestamp",
+      "orders.order_status"
+    ],
+    "filters": [
+      "order_status = 'delivered'",
+      "order_delivered_customer_date IS NOT NULL"
+    ],
+    "joins": [
+      "orders.customer_id = customers.customer_id"
+    ]
+  },
+  "ambiguous_metric": false,
+  "trap": false,
+  "alternatives": [],
+  "expected_clarification": null,
+  "trap_description": null,
+  "notes": "Nearest-rank percentile via integer arithmetic (rn * 10 >= 9 * cnt) to avoid integer/float division differences between PostgreSQL and Spark."
+}
