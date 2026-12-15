@@ -19,8 +19,11 @@ from typing import Any
 
 from sqlalchemy.exc import NoResultFound
 
+from dataworker.agents import AgentRunRepository
+from dataworker.api.agent_tree import agent_views
 from dataworker.api.errors import clip
 from dataworker.api.models import (
+    AgentList,
     ApiStatus,
     ArtifactDetail,
     ArtifactList,
@@ -74,6 +77,7 @@ class ApiDeps:
     rate_limiter: RateLimiter | None = None  # default: in-memory, from settings
     runner: Runner | None = None  # default: `ThreadRunner`; tests pass a synchronous one
     replay: ReplayHub | None = None  # replay-only demo; default: built from settings
+    agents: AgentRunRepository | None = None  # agent_run tree for GET /runs/{id}/agents
     on_shutdown: Callable[[], None] | None = field(default=None, repr=False)
 
 
@@ -313,6 +317,7 @@ class RunService:
             input_tokens=e.input_tokens,
             output_tokens=e.output_tokens,
             duration_ms=e.duration_ms,
+            agent_run_id=e.agent_run_id,
         )
 
     def stopped(self, run: AnalysisRun) -> tuple[ApiStatus, bool]:
@@ -332,6 +337,18 @@ class RunService:
             next_after=page[-1].seq if page else after,
             done=stopped and len(rows) <= limit,
         )
+
+    # --- agents ---------------------------------------------------------------------------
+    def agents(self, run_id: str) -> AgentList:
+        """The agent tree from the repository; `[]` without one (the default single-agent run)."""
+        repo = self.deps.agents
+        if repo is None:
+            return AgentList(run_id=run_id, agents=[])
+        try:
+            return AgentList(run_id=run_id, agents=agent_views(repo.tree(run_id)))
+        except Exception:
+            log.exception("could not read the agent tree of %s", run_id)
+            return AgentList(run_id=run_id, agents=[])
 
     # --- artifacts ------------------------------------------------------------------------
     @staticmethod

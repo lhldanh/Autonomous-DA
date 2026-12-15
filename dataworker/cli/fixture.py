@@ -11,7 +11,9 @@ Schema (version 1):
      "run": {"id", "objective", "outcome", "report_kind", "report_markdown",
              "report_truncated", "duration_ms"},
      "events": [{"seq", "t_ms", "type", "node", "payload", "payload_truncated",
-                 "input_tokens", "output_tokens", "duration_ms"}, ...]}
+                 "input_tokens", "output_tokens", "duration_ms", "agent_run_id"?}, ...]}
+
+`agent_run_id` is optional and only present on events of an agent run (trace viewer tree).
 
 A breaking change bumps `version`; `load_fixture` refuses versions it does not know.
 Result heads inside events are real rows of the queried dataset: review a fixture before
@@ -72,6 +74,7 @@ def build_fixture(events: Sequence[EventRecord]) -> dict[str, Any]:
             "input_tokens": e.input_tokens,
             "output_tokens": e.output_tokens,
             "duration_ms": e.duration_ms,
+            **({"agent_run_id": e.agent_run_id} if e.agent_run_id else {}),
         }
         for e in events
     ]
@@ -124,6 +127,7 @@ def parse_fixture(data: Any) -> Fixture:
                 input_tokens=e.get("input_tokens"),
                 output_tokens=e.get("output_tokens"),
                 duration_ms=e.get("duration_ms"),
+                agent_run_id=e.get("agent_run_id"),
             )
             for e in data["events"]
         ]

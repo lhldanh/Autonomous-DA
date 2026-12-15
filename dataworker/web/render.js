@@ -2,6 +2,8 @@
 // No network and no globals, so `node --test` can load it. Everything that ends up on screen is
 // set with textContent / setAttribute, never innerHTML: all text here is untrusted.
 
+import { splitSentences, citationsOf, numbersOf, ART_ID } from "./evidence.js";
+
 export const PHASES = [
   { id: "understand", label: "Understand" },
   { id: "clarify", label: "Clarify" },
@@ -23,6 +25,7 @@ export const EVENT_TYPES = [
 export const RESULT_KINDS = [
   "run_started", "ambiguity_assumed", "schema_explored", "plan_saved", "replan_triggered",
   "replan_blocked", "repair_attempt", "repair_escalated", "verification", "verified", "final_report",
+  "fan_out_started", "investigator_started", "investigator_finished", "fan_out_collected",
 ];
 
 // `payload.kind` values carried by checkpoint events (dataworker/clarify/node.py).
@@ -96,7 +99,7 @@ export function newState() {
 
 function addRow(st, ev, row) {
   const r = {
-    id: `r${st.rows.length}`, seq: ev.seq, ts: ev.ts, node: ev.node, phase: st.phase,
+    id: `r${st.rows.length}`, seq: ev.seq, ts: ev.ts, node: ev.node, phase: st.phase, agentRunId: ev.agent_run_id ?? null,
     kind: "unknown", title: "", detail: "", status: "", durationMs: null, tokens: null,
     sql: null, columns: null, head: null, payload: ev.payload ?? {}, ...row,
   };
@@ -110,8 +113,8 @@ function tokensOf(ev) {
   return i == null && o == null ? null : { in: i ?? 0, out: o ?? 0 };
 }
 
-function sqlKey(p) {
-  return `sql:${p.step_id ?? "-"}:${p.attempt ?? 0}`;
+function sqlKey(p, ev) {
+  return `sql:${ev?.agent_run_id ?? "-"}:${p.step_id ?? "-"}:${p.attempt ?? 0}`;
 }
 
 function toolSummary(input) {
@@ -166,7 +169,7 @@ export function applyEvent(st, ev) {
           kind: "sql", title: `SQL · step ${p.step_id ?? "?"} · try ${p.attempt ?? 1}`, status: "running",
           sql: String(p.sql ?? p.input?.sql ?? ""),
         });
-        st.index[sqlKey(p)] = row;
+        st.index[sqlKey(p, ev)] = row;
       } else {
         const row = addRow(st, ev, {
           kind: "tool", title: `Tool · ${p.tool ?? "call"}`, detail: toolSummary(p.input), status: "running",
@@ -294,6 +297,32 @@ function toolResult(st, ev, p, dur, tok) {
         detail: p.steps ? Object.entries(p.steps).map(([k, v]) => `${v} ${k}`).join(", ") : "",
       });
       return;
+    case "fan_out_started": {
+      const n = Array.isArray(p.agent_run_ids) ? p.agent_run_ids.length : (Array.isArray(p.step_ids) ? p.step_ids.length : 0);
+      addRow(st, ev, {
+        kind: "agent", title: `Fan-out wave ${p.wave ?? 0} · ${n} investigator${n === 1 ? "" : "s"}`, status: "ok",
+        detail: clip(`Steps ${(p.step_ids ?? []).join(", ")}${p.max_parallel ? ` · up to ${p.max_parallel} in parallel` : ""}${p.deferred ? ` · ${p.deferred} deferred` : ""}`, 200),
+      });
+      return;
+    }
+    case "investigator_started":
+      addRow(st, ev, { kind: "agent", title: `Investigator started · step ${p.step_id ?? "?"}`, status: "ok" });
+      return;
+    case "investigator_finished": {
+      const bad = p.status === "failed" || p.status === "cancelled";
+      addRow(st, ev, {
+        kind: "agent", title: `Investigator ${bad ? p.status : "finished"} · step ${p.step_id ?? "?"}`,
+        detail: p.error ? clip(p.error, 240) : `${p.findings ?? 0} finding${p.findings === 1 ? "" : "s"}${p.tokens ? ` · ${fmtNumber(p.tokens)} tokens` : ""}`,
+        status: bad ? "error" : p.status === "budget_exhausted" ? "retry" : "ok",
+      });
+      return;
+    }
+    case "fan_out_collected":
+      addRow(st, ev, {
+        kind: "agent", title: "Fan-out collected", status: (p.failed ?? []).length ? "retry" : "ok",
+        detail: `${(p.done ?? []).length} done${(p.failed ?? []).length ? `, ${p.failed.length} failed` : ""} · ${(p.findings ?? []).length} finding${(p.findings ?? []).length === 1 ? "" : "s"}`,
+      });
+      return;
     case "final_report":
       st.report = { kind: p.report_kind ?? "full", markdown: String(p.markdown ?? ""), truncated: !!p.markdown_truncated };
       addRow(st, ev, {
@@ -304,7 +333,7 @@ function toolResult(st, ev, p, dur, tok) {
     default:
   }
   if (p.tool === "run_sql") {
-    const row = st.index[sqlKey(p)] ?? addRow(st, ev, { kind: "sql", title: `SQL · step ${p.step_id ?? "?"}`, sql: "" });
+    const row = st.index[sqlKey(p, ev)] ?? addRow(st, ev, { kind: "sql", title: `SQL · step ${p.step_id ?? "?"}`, sql: "" });
     row.durationMs = dur;
     row.columns = p.columns ?? null;
     row.head = p.head ?? null;
@@ -448,39 +477,64 @@ export function parseMarkdown(md) {
 }
 
 // AST -> DOM. `doc` is a Document (injected so this stays testable).
-export function inlineToDOM(doc, nodes, parent) {
+export function inlineToDOM(doc, nodes, parent, opts = {}) {
+  const steps = opts.stepArtifacts ?? {};
   for (const n of nodes) {
     if (n.t === "text") parent.append(doc.createTextNode(n.v));
     else if (n.t === "code") {
       // Real reports name artifacts as `art-<hex>` in code spans: make them open the preview.
-      const isArtifact = /^art-[a-z0-9]{6,}$/.test(n.v);
-      const e = doc.createElement(isArtifact ? "a" : "code");
+      // With `stepArtifacts`, a plan step id (`s1`) links to the artifact that step produced.
+      const aid = ART_ID.test(n.v) ? n.v : Object.hasOwn(steps, n.v) ? steps[n.v] : null;
+      const e = doc.createElement(aid ? "a" : "code");
       e.textContent = n.v;
-      if (isArtifact) { e.href = "#"; e.dataset.artifact = n.v; e.className = "artifact-ref"; }
+      if (aid) { e.href = "#"; e.dataset.artifact = aid; e.className = "artifact-ref"; if (aid !== n.v) e.title = `Result ${aid}`; }
       parent.append(e);
     }
-    else if (n.t === "strong" || n.t === "em") { const e = doc.createElement(n.t); inlineToDOM(doc, n.c, e); parent.append(e); }
+    else if (n.t === "strong" || n.t === "em") { const e = doc.createElement(n.t); inlineToDOM(doc, n.c, e, opts); parent.append(e); }
     else if (n.t === "link") {
       const e = doc.createElement("a");
       if (n.href.startsWith("artifact:")) { e.href = "#"; e.dataset.artifact = n.href.slice(9); }
       else { e.href = n.href; e.rel = "noopener noreferrer"; if (/^https?:/i.test(n.href)) e.target = "_blank"; }
-      inlineToDOM(doc, n.c, e);
+      inlineToDOM(doc, n.c, e, opts);
       parent.append(e);
     }
   }
 }
 
-export function markdownToDOM(doc, md, { onCode } = {}) {
+// Paragraph / list item content. With `opts.evidence`, each sentence that cites an artifact is
+// wrapped in <span class="claim" data-artifacts data-figures> so the console can open the cited
+// preview and highlight the rows that hold the sentence's figures.
+function blockInline(doc, nodes, parent, opts) {
+  if (!opts.evidence) { inlineToDOM(doc, nodes, parent, opts); return; }
+  const segs = splitSentences(nodes);
+  segs.forEach((seg, i) => {
+    const ids = citationsOf(seg, opts.stepArtifacts);
+    let host = parent;
+    if (ids.length) {
+      host = doc.createElement("span");
+      host.className = "claim";
+      host.dataset.artifacts = ids.join(" ");
+      host.dataset.figures = JSON.stringify(numbersOf(seg));
+      host.title = "Show the evidence for this statement";
+      parent.append(host);
+    }
+    inlineToDOM(doc, seg, host, opts);
+    if (i < segs.length - 1) parent.append(doc.createTextNode(" "));
+  });
+}
+
+export function markdownToDOM(doc, md, { onCode, evidence = false, stepArtifacts = {} } = {}) {
+  const opts = { evidence, stepArtifacts };
   const root = doc.createElement("div");
   root.className = "md";
   for (const b of parseMarkdown(md)) {
-    if (b.t === "h") { const e = doc.createElement(`h${Math.min(b.n + 1, 5)}`); inlineToDOM(doc, b.c, e); root.append(e); }
-    else if (b.t === "p") { const e = doc.createElement("p"); inlineToDOM(doc, b.c, e); root.append(e); }
+    if (b.t === "h") { const e = doc.createElement(`h${Math.min(b.n + 1, 5)}`); inlineToDOM(doc, b.c, e, opts); root.append(e); }
+    else if (b.t === "p") { const e = doc.createElement("p"); blockInline(doc, b.c, e, opts); root.append(e); }
     else if (b.t === "hr") root.append(doc.createElement("hr"));
-    else if (b.t === "quote") { const e = doc.createElement("blockquote"); inlineToDOM(doc, b.c, e); root.append(e); }
+    else if (b.t === "quote") { const e = doc.createElement("blockquote"); inlineToDOM(doc, b.c, e, opts); root.append(e); }
     else if (b.t === "list") {
       const e = doc.createElement(b.ordered ? "ol" : "ul");
-      for (const it of b.items) { const l = doc.createElement("li"); inlineToDOM(doc, it, l); e.append(l); }
+      for (const it of b.items) { const l = doc.createElement("li"); blockInline(doc, it, l, opts); e.append(l); }
       root.append(e);
     } else if (b.t === "code") {
       root.append(onCode ? onCode(b.v, b.lang) : plainCode(doc, b.v));
@@ -490,12 +544,12 @@ export function markdownToDOM(doc, md, { onCode } = {}) {
       const t = doc.createElement("table");
       const thead = doc.createElement("thead");
       const hr = doc.createElement("tr");
-      b.head.forEach((c, k) => { const th = doc.createElement("th"); th.scope = "col"; th.dataset.align = b.align[k] || "left"; inlineToDOM(doc, c, th); hr.append(th); });
+      b.head.forEach((c, k) => { const th = doc.createElement("th"); th.scope = "col"; th.dataset.align = b.align[k] || "left"; inlineToDOM(doc, c, th, opts); hr.append(th); });
       thead.append(hr);
       const tbody = doc.createElement("tbody");
       for (const r of b.rows) {
         const tr = doc.createElement("tr");
-        r.forEach((c, k) => { const td = doc.createElement("td"); td.dataset.align = b.align[k] || "left"; inlineToDOM(doc, c, td); tr.append(td); });
+        r.forEach((c, k) => { const td = doc.createElement("td"); td.dataset.align = b.align[k] || "left"; inlineToDOM(doc, c, td, opts); tr.append(td); });
         tbody.append(tr);
       }
       t.append(thead, tbody);

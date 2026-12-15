@@ -3,6 +3,7 @@
   "statuses": ["pending", "running", "paused", "cancelling", "cancelled", "succeeded", "failed", "partial"],
   "terminal_statuses": ["succeeded", "failed", "partial", "cancelled"],
   "event_types": ["node_start", "node_end", "llm_call", "tool_call", "tool_result", "checkpoint", "cancel_requested", "cancelled", "error"],
+  "agent_statuses": ["pending", "running", "succeeded", "failed", "cancelled", "budget_exhausted"],
   "sse": { "event_name": "run_event", "end_event_name": "end" },
   "shapes": {
     "run_accepted": {
@@ -43,7 +44,8 @@
       "payload_truncated": "boolean",
       "input_tokens": "integer?",
       "output_tokens": "integer?",
-      "duration_ms": "integer?"
+      "duration_ms": "integer?",
+      "agent_run_id": "string?"
     },
     "events_page": {
       "run_id": "string",
@@ -56,6 +58,24 @@
       "status": "enum:pending|running|paused|cancelling|cancelled|succeeded|failed|partial",
       "reason": "string",
       "last_seq": "integer"
+    },
+    "agent_list": {
+      "run_id": "string",
+      "agents": [{ "$ref": "agent" }]
+    },
+    "agent": {
+      "id": "string",
+      "parent_id": "string?",
+      "role": "string",
+      "status": "string",
+      "brief_summary": "string?",
+      "result_summary": "string?",
+      "budget": { "max_tokens": "integer?", "max_steps": "integer?", "max_sql_calls": "integer?" },
+      "usage": { "tokens": "integer", "steps": "integer", "sql_calls": "integer" },
+      "started_at": "string?",
+      "finished_at": "string?",
+      "findings_count": "integer",
+      "error": "string?"
     },
     "artifact_list": {
       "run_id": "string",

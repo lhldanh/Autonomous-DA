@@ -37,7 +37,7 @@ const REVENUE_REPORT = `# Total revenue in 2017
 |---|---|---:|
 | Revenue 2017 | sum of \`order_items.price\`, delivered orders | R$ 6,921,000 |
 
-The figure comes from [the query result](artifact:art-7a1c0de5e1f2a9b30c41).
+Item revenue of delivered orders in 2017 was R$ 6,921,000 ([the query result](artifact:art-7a1c0de5e1f2a9b30c41)).
 
 ## SQL used
 
@@ -96,7 +96,7 @@ const LATE_REPORT = `# Delivery delays and review scores
 | 4-7 days late | 2,300 | 2.28 |
 | 8+ days late | 2,400 | 1.69 |
 
-See [the on-time vs late result](artifact:art-b3f9120c44d7e8a56f10) and [the lateness buckets](artifact:art-c8e4d2b7a9015f3e6d28).
+Late orders average a review score of 2.57 against 4.29 for on-time orders ([the on-time vs late result](artifact:art-b3f9120c44d7e8a56f10)). Orders 8 or more days late average 1.69 ([the lateness buckets](artifact:art-c8e4d2b7a9015f3e6d28)).
 
 ## Hypotheses
 
@@ -241,8 +241,148 @@ export const FIXTURES = {
   },
 };
 
+
+// ---------- fan-out run: 3 parallel investigators, one fails and is retried ----------
+
+const ORCH = "ar_orch0001";
+const AG = { s1: "ar_inv00s1a", s2: "ar_inv00s2a", s3: "ar_inv00s3a", s3r: "ar_inv00s3b" };
+const A = (agent, ev) => ({ ...ev, agent });
+const fanKind = (agent, k, p = {}, extra = {}) => A(agent, kind("execute", k, p, extra));
+const inv = (id, step, extra = {}) => fanKind(id, "investigator_started", { step_id: step, agent_run_id: id, invocation: 1000, budget: { max_tokens: 18000, max_steps: 8, max_sql_calls: 6 }, ...extra });
+const done = (id, step, status, findings, tokens, error = null) => fanKind(id, "investigator_finished", { step_id: step, agent_run_id: id, status, findings, tokens, error });
+const agentLlm = (id, i, o, d) => A(id, llm("execute", MODEL, i, o, d));
+const agentSql = (id, step, attempt, sql, result, dur) => sqlStep(step, attempt, sql, result, dur).map((e) => A(id, e));
+
+const MONTHLY_SQL = `SELECT to_char(o.order_purchase_timestamp, 'YYYY-MM') AS month,
+       COUNT(*) AS orders
+FROM orders o
+WHERE o.order_purchase_timestamp >= DATE '2017-01-01'
+  AND o.order_purchase_timestamp <  DATE '2018-01-01'
+GROUP BY 1
+ORDER BY 1`;
+const STATUS_SQL = `SELECT o.order_status, COUNT(*) AS orders
+FROM orders o
+WHERE o.order_purchase_timestamp >= DATE '2017-01-01'
+  AND o.order_purchase_timestamp <  DATE '2018-01-01'
+GROUP BY 1
+ORDER BY 2 DESC`;
+const CATEGORY_SQL = `SELECT t.product_category_name_english AS category,
+       COUNT(*) FILTER (WHERE EXTRACT(year FROM o.order_purchase_timestamp) = 2016) AS orders_2016,
+       COUNT(*) FILTER (WHERE EXTRACT(year FROM o.order_purchase_timestamp) = 2017) AS orders_2017
+FROM order_items oi
+JOIN orders o ON o.order_id = oi.order_id
+JOIN products p ON p.product_id = oi.product_id
+JOIN product_category_name_translation t ON t.product_category_name = p.product_category_name
+GROUP BY 1
+ORDER BY orders_2017 DESC
+LIMIT 6`;
+
+const MONTHLY_ROWS = [["2017-01", 800], ["2017-02", 1780], ["2017-03", 2682], ["2017-04", 2404], ["2017-05", 3700], ["2017-06", 3245], ["2017-07", 4026], ["2017-08", 4331], ["2017-09", 4285], ["2017-10", 4631], ["2017-11", 7544], ["2017-12", 5673]];
+const STATUS_ROWS = [["delivered", 38400], ["shipped", 520], ["canceled", 330], ["unavailable", 290], ["invoiced", 210], ["processing", 205]];
+const CATEGORY_ROWS = [["bed_bath_table", 233, 3598], ["health_beauty", 156, 3128], ["sports_leisure", 132, 2680], ["furniture_decor", 93, 2744], ["computers_accessories", 74, 2470], ["housewares", 62, 2213]];
+const A_MONTHLY = "art-5f0a1c7e2b9d4a63", A_STATUS = "art-8d21e6c04b7f1a95", A_CATEGORY = "art-3c9b7a1e5d204f68";
+
+const FAN_REPORT = `# Monthly orders in 2017
+
+**Answer.** Order volume grew almost every month of 2017 and peaked in November. This is sample data from the built-in mock: do not quote these numbers.
+
+## Findings
+
+Orders per month rose from 800 in January to 4,631 in October before the November peak of 7,544 (\`${A_MONTHLY}\`). November was almost ten times January's 800 orders (\`${A_MONTHLY}\`). December fell back to 5,673 orders (\`${A_MONTHLY}\`).
+
+Delivered orders were 38,400 of the 39,955 orders placed in 2017 (\`${A_STATUS}\`). Cancelled orders were 330 (\`${A_STATUS}\`).
+
+Among the largest categories, bed_bath_table grew from 233 orders in 2016 to 3,598 in 2017 (\`${A_CATEGORY}\`). The growth is broad: no single category explains the whole increase.
+
+| Month | Orders |
+|---|---:|
+| 2017-01 | 800 |
+| 2017-10 | 4,631 |
+| 2017-11 | 7,544 |
+
+## SQL used
+
+\`\`\`sql
+${MONTHLY_SQL}
+\`\`\`
+
+## Caveats
+
+- Step s3 ran twice: its first investigator timed out and a second one finished the job.
+- Association only: the data does not say why volume rose.
+
+## Run
+
+- plan revision 1
+- tokens: 41200, orchestrator steps: 2
+- claim coverage: 7/8 quantitative statements trace to a stored result (88%)`;
+
+const SQL_FAN = { [A_MONTHLY]: MONTHLY_SQL, [A_STATUS]: STATUS_SQL, [A_CATEGORY]: CATEGORY_SQL };
+const artifactOf = (id, tables, columns, rows, sql) => ({ artifact_id: id, tables, columns, rows, row_count: rows.length, sql, elapsed_ms: 380 });
+
+FIXTURES.fanout = {
+  objective: "How did monthly order volume develop in 2017, and which categories drove it?",
+  status: "succeeded",
+  events: [
+    T("node_start", "understand"),
+    kind("pipeline", "run_started", { objective: "How did monthly order volume develop in 2017, and which categories drove it?" }),
+    T("node_end", "understand", {}, ms(260)),
+    T("node_start", "explore"),
+    kind("explore", "schema_explored", { tables: TABLES }),
+    T("node_end", "explore", {}, ms(170)),
+    T("node_start", "plan"),
+    llm("plan", MODEL, 1610, 402, 2650),
+    kind("plan", "plan_saved", { rev: 1, steps: 3 }),
+    T("node_end", "plan", {}, ms(2720)),
+    T("node_start", "execute"),
+    fanKind(ORCH, "fan_out_started", { wave: 0, step_ids: ["s1", "s2", "s3"], agent_run_ids: [AG.s1, AG.s2, AG.s3], max_parallel: 3, sub_budget: { max_tokens: 18000, max_steps: 8 }, timeout_s: 90, deferred: 0 }),
+    inv(AG.s1, "s1"), inv(AG.s2, "s2"), inv(AG.s3, "s3"),
+    agentLlm(AG.s1, 2210, 118, 2300), agentLlm(AG.s2, 2150, 96, 1900), agentLlm(AG.s3, 2890, 210, 3100),
+    ...agentSql(AG.s2, "s2", 1, STATUS_SQL, { status: "ok", rows: 6, truncated: false, columns: ["order_status", "orders"], head: STATUS_ROWS, artifact_id: A_STATUS }, 640),
+    ...agentSql(AG.s1, "s1", 1, MONTHLY_SQL, { status: "ok", rows: 12, truncated: false, columns: ["month", "orders"], head: MONTHLY_ROWS, artifact_id: A_MONTHLY }, 1100),
+    A(AG.s3, T("tool_call", "execute", { tool: "run_sql", step_id: "s3", attempt: 1, sql: CATEGORY_SQL })),
+    agentLlm(AG.s2, 1320, 160, 1700),
+    done(AG.s2, "s2", "succeeded", 1, 3920),
+    agentLlm(AG.s1, 1730, 214, 2200),
+    done(AG.s1, "s1", "succeeded", 2, 6270),
+    A(AG.s3, T("tool_result", "execute", { tool: "run_sql", step_id: "s3", attempt: 1, status: "error", error_code: "timeout", message: "statement exceeded the 25 s limit" }, ms(25000))),
+    done(AG.s3, "s3", "failed", 0, 3100, "TimeoutError: the query exceeded 25 s"),
+    fanKind(ORCH, "fan_out_collected", { steps: { s1: "done", s2: "done", s3: "failed" }, done: ["s1", "s2"], failed: ["s3"], findings: ["f1", "f2", "f3"], tokens: 13290 }),
+    T("node_end", "execute", {}, ms(9800)),
+    T("node_start", "verify"),
+    kind("verify", "verification", { finding_id: "f1", severity: "info", l1: [], critic: { verdict: "supported", reasons: ["Peak and January figures match the result."], valid: true, prompt_version: "v1" } }, ms(900)),
+    kind("verify", "verified", { verdict: "retry_execute", steps: { done: 2, failed: 1 }, empty_results: [], unreadable: [] }),
+    T("node_end", "verify", {}, ms(1500)),
+    T("node_start", "execute"),
+    fanKind(ORCH, "fan_out_started", { wave: 0, step_ids: ["s3"], agent_run_ids: [AG.s3r], max_parallel: 3, sub_budget: { max_tokens: 24000, max_steps: 8 }, timeout_s: 90, deferred: 0 }),
+    inv(AG.s3r, "s3", { budget: { max_tokens: 24000, max_steps: 8, max_sql_calls: 6 } }),
+    agentLlm(AG.s3r, 3010, 188, 2600),
+    ...agentSql(AG.s3r, "s3", 1, CATEGORY_SQL, { status: "ok", rows: 6, truncated: false, columns: ["category", "orders_2016", "orders_2017"], head: CATEGORY_ROWS, artifact_id: A_CATEGORY }, 2300),
+    agentLlm(AG.s3r, 1500, 240, 2100),
+    done(AG.s3r, "s3", "succeeded", 1, 6940),
+    fanKind(ORCH, "fan_out_collected", { steps: { s3: "done" }, done: ["s3"], failed: [], findings: ["f4"], tokens: 6940 }),
+    T("node_end", "execute", {}, ms(8200)),
+    T("node_start", "verify"),
+    kind("verify", "verification", { finding_id: "f4", severity: "info", l1: [], critic: { verdict: "supported", reasons: ["Category counts match the stored result."], valid: true, prompt_version: "v1" } }, ms(980)),
+    llm("verify", MODEL, 1320, 90, 1150),
+    kind("verify", "verified", { verdict: "pass", steps: { done: 3 }, empty_results: [], unreadable: [] }),
+    T("node_end", "verify", {}, ms(1400)),
+    T("node_start", "report"),
+    kind("pipeline", "final_report", { report_kind: "full", markdown: FAN_REPORT, markdown_truncated: false }),
+    T("node_end", "report", {}, ms(80)),
+    T("node_start", "reflect"),
+    T("node_end", "reflect", {}, ms(25)),
+  ],
+  artifacts: {
+    [A_MONTHLY]: artifactOf(A_MONTHLY, ["orders"], ["month", "orders"], MONTHLY_ROWS, SQL_FAN[A_MONTHLY]),
+    [A_STATUS]: artifactOf(A_STATUS, ["orders"], ["order_status", "orders"], STATUS_ROWS, SQL_FAN[A_STATUS]),
+    [A_CATEGORY]: artifactOf(A_CATEGORY, ["order_items", "orders", "products", "product_category_name_translation"], ["category", "orders_2016", "orders_2017"], CATEGORY_ROWS, SQL_FAN[A_CATEGORY]),
+  },
+};
+
 export function pickFixture(objective) {
   const o = String(objective).toLowerCase();
+  if (/month|volume|trend|fan-?out|parallel/.test(o)) return FIXTURES.fanout;
   if (/revenue|sales|gmv/.test(o)) return FIXTURES.revenue;
   return FIXTURES.late;
 }

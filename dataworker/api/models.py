@@ -98,6 +98,7 @@ class EventView(BaseModel):
     input_tokens: int | None = None
     output_tokens: int | None = None
     duration_ms: int | None = None
+    agent_run_id: str | None = None  # None: the run itself (docs/agent-runs.md)
 
 
 class EventsPage(BaseModel):
@@ -136,3 +137,37 @@ class ArtifactDetail(BaseModel):
     tables: list[str]
     elapsed_ms: int
     preview: ArtifactPreview
+
+
+class AgentBudgetView(BaseModel):
+    max_tokens: int | None = None
+    max_steps: int | None = None
+    max_sql_calls: int | None = None
+
+
+class AgentUsageView(BaseModel):
+    tokens: int = 0
+    steps: int = 0
+    sql_calls: int = 0
+
+
+class AgentView(BaseModel):
+    """One agent run for the trace viewer. Text fields are clipped and redacted."""
+
+    id: str
+    parent_id: str | None = None
+    role: str
+    status: str
+    brief_summary: str | None = None  # what it was asked (question or hypothesis), capped
+    result_summary: str | None = None
+    budget: AgentBudgetView = Field(default_factory=AgentBudgetView)
+    usage: AgentUsageView = Field(default_factory=AgentUsageView)
+    started_at: datetime | None = None
+    finished_at: datetime | None = None
+    findings_count: int = 0
+    error: str | None = None
+
+
+class AgentList(BaseModel):
+    run_id: str
+    agents: list[AgentView]  # parents before children, creation order

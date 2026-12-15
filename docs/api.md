@@ -8,7 +8,7 @@ time; those are created when the first run starts.
 
 `create_app(deps, settings)` takes an `ApiDeps`: `pipeline_factory(run_id, options) -> Pipeline`,
 `runs` (a `RunManager`), `sink` (event reader), `artifacts` (an `ArtifactStore`), and optionally
-`rate_limiter` and `runner`. Tests use fakes (`InMemoryRunManager`, `InMemoryEventSink`, sqlite
+`rate_limiter`, `runner` and `agents` (an `AgentRunRepository`, for `/runs/{id}/agents`). Tests use fakes (`InMemoryRunManager`, `InMemoryEventSink`, sqlite
 connector, scripted model); see `tests/api/conftest.py`.
 
 The static run console (`dataworker/web/`, see [web-ui.md](web-ui.md)) is served at `/` after the
@@ -25,6 +25,7 @@ API routes. `python -m dataworker.api --demo-fake` serves the app over offline s
 | `POST /runs/{id}/cancel` | Cancel at the next node boundary (a paused or not-started run at once) | 200 `{run_id, status}` |
 | `POST /runs/{id}/answer` | `{answer}`: reply to a clarification; resumes the paused run | 202 |
 | `POST /runs/{id}/resume` | Continue a `failed`, `partial` or crashed `running` run from its checkpoint | 202 |
+| `GET /runs/{id}/agents` | Agent tree of the run (trace viewer), `{run_id, agents: [...]}`; `[]` without an agent repository | 200 |
 | `GET /runs/{id}/artifacts` | Artifacts produced by this run | 200 |
 | `GET /runs/{id}/artifacts/{artifact_id}?limit=N` | Provenance and a preview of the rows | 200 |
 | `GET /healthz` (also `/health`) | Liveness; no dependencies touched | 200 |
@@ -48,7 +49,7 @@ retry: 3000
 
 id: 7
 event: run_event
-data: {"seq":7,"ts":"...","event_type":"tool_call","node":"execute","payload":{...},"payload_truncated":false,"input_tokens":null,"output_tokens":null,"duration_ms":null}
+data: {"seq":7,"ts":"...","event_type":"tool_call","node":"execute","payload":{...},"payload_truncated":false,"input_tokens":null,"output_tokens":null,"duration_ms":null,"agent_run_id":null}
 
 : heartbeat
 
@@ -66,6 +67,22 @@ data: {"status":"succeeded","reason":"succeeded","last_seq":42}
   "timeout"` means the stream hit `SSE_MAX_S` (default 1 h); the run is unaffected, reconnect.
 * Runs continue independently of the connection.
 * Events are read by polling the event store (`SSE_POLL_S`, 0.5 s).
+
+## Agents
+
+`GET /runs/{id}/agents` returns `{run_id, agents: [AgentView]}`, parents before children. An
+`AgentView` is `{id, parent_id, role, status, brief_summary, result_summary, budget {max_tokens,
+max_steps, max_sql_calls}, usage {tokens, steps, sql_calls}, started_at, finished_at,
+findings_count, error}`; text fields are redacted and clipped (brief 240, summary 400, error 300
+characters), the list holds at most 200 agents. Live runs read it from `AgentRunRepository.tree`
+(`ApiDeps.agents`; `runtime.py` wires the Postgres one); without a repository, or for a run that
+never fanned out, it is `[]`. Replay sessions get a tree rebuilt from the fixture's tagged events
+(`dataworker/api/agent_tree.py`: orchestrator = the agent tagged on `fan_out_started`, investigators
+named by `investigator_started` / `investigator_finished`), `[]` when no event is tagged.
+
+Every event in the SSE frames and in the polling page carries `agent_run_id` (`null` = the run
+itself), so a client can split one stream per agent. Fixture v1 files may carry the same optional
+key per event (`dataworker/cli/fixture.py`).
 
 ## Artifacts
 

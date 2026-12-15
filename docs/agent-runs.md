@@ -77,4 +77,4 @@ build + run. `brief.investigator_config()` lowers `max_steps`/`max_tokens` to th
   (`docs/orchestrator-fanout.md`) does.
 - `max_sql_calls` is stored and shown in the brief but the investigator does not enforce it, and
   `sql_calls_used` is only what a caller records.
-- No API/SSE exposure of the tree (`dataworker/api` is out of scope here).
+- The tree is exposed by `GET /runs/{id}/agents` and `agent_run_id` on event JSON (docs/api.md); the console's Trace tab renders it (docs/web-ui.md).
