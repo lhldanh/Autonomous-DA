@@ -87,11 +87,22 @@ def _route(state: GraphState) -> str:
     return state.next_phase.value
 
 
-def _await_clarification(state: GraphState) -> dict[str, Any]:
+def _make_await_clarification(
+    payload: Callable[[GraphState], dict[str, Any]] | None,
+) -> Callable[[GraphState], dict[str, Any]]:
+    def await_clarification(state: GraphState) -> dict[str, Any]:
+        return _await_clarification(state, payload)
+
+    return await_clarification
+
+
+def _await_clarification(
+    state: GraphState, payload: Callable[[GraphState], dict[str, Any]] | None = None
+) -> dict[str, Any]:
     """Pause until the user answers. Deliberately NOT wrapped by `instrument_node`: interrupt()
     works by raising, which that wrapper would record as a node error. It is also untimed, so
     the user's thinking time is not charged to the wall-clock budget."""
-    answer = interrupt({"question": state.clarification_question})
+    answer = interrupt(payload(state) if payload else {"question": state.clarification_question})
     return {"clarification_answer": str(answer)[:MAX_TEXT], "needs_clarification": False}
 
 
@@ -103,12 +114,14 @@ def build_graph(
     sink: EventSink | None = None,
     cancel_check: Callable[[str], bool] | None = None,
     clock: Callable[[], float] = time.monotonic,
+    clarification_payload: Callable[[GraphState], dict[str, Any]] | None = None,
 ) -> Any:
     """Compile the orchestrator.
 
     With a `sink`, every node emits node_start/node_end/error and `cancel_check` stops the run
     at the next node boundary (invoke with configurable.thread_id = run_id). Without a
     checkpointer an in-memory one is used, because the clarification pause needs one.
+    `clarification_payload` builds the interrupt value (default: just the question text).
     """
     nodes = nodes or OrchestratorNodes()
     budgets = budgets or BudgetConfig()
@@ -123,7 +136,8 @@ def build_graph(
         # a `Send` fan-out of investigator subgraphs plus a join. Single-agent mode stays this
         # same graph. Fan-out needs a reducer on `budget` (parallel writers); not needed yet.
         g.add_node(phase.value, fn)
-    g.add_node(AWAIT_CLARIFICATION, _await_clarification)
+    pause: Callable[..., Any] = _make_await_clarification(clarification_payload)
+    g.add_node(AWAIT_CLARIFICATION, pause)
 
     g.add_edge(START, START_PHASE.value)
     for phase, targets in TRANSITIONS.items():
