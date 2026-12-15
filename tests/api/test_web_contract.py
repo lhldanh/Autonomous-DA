@@ -205,7 +205,7 @@ def test_console_is_served_after_the_api_routes(raw_client: TestClient):
     ):
         r = raw_client.get(path)
         assert r.status_code == 200 and mime in r.headers["content-type"], path
-    assert raw_client.get("/contract.json").status_code == 200
+    assert raw_client.get("/contract.json").status_code == 404  # shipped, not served (SEC-09)
     # API routes win over the static mount
     assert raw_client.get("/healthz").json()["status"] == "ok"
     assert raw_client.get("/docs").status_code == 200

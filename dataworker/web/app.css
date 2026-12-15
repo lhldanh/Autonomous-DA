@@ -487,3 +487,5 @@ tbody tr.is-evidence td:first-child { box-shadow: inset 3px 0 0 var(--accent-tex
   .agent__stream { margin-left: 0; padding: var(--s-3); }
   .budgets { grid-template-columns: minmax(0, 1fr); }
 }
+
+.noscript { padding: 24px; }
