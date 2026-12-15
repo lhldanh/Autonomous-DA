@@ -56,6 +56,10 @@ pipe = build_pipeline(
     memory_workspace_id="default",
     memory_budget_tokens=500,
     reflect=None,  # reflect_factory(Reflector, workspace_id): fills the Reflect phase
+    config=None,  # PipelineConfig: fan-out, toolset, budgets, cache, queue, memory, reflect (below)
+    agent_repo=None,  # AgentRunRepository for the fan-out's agent_run rows (in memory by default)
+    sandbox=None,  # Sandbox backing the execute_python tool of the toolset (none: "unavailable")
+    llm_queue=None,  # LlmCallQueue shared by the run's models (default: the process-wide one)
 )
 result = pipe.run("Which order statuses are most common?")  # PipelineResult
 ```
@@ -98,10 +102,111 @@ the findings quote real figures and the audit can trace each one.
 `tool_result` events with a `kind` (`run_started`, `schema_explored`, `plan_saved`,
 `repair_attempt`, `verified`, `final_report`, and with clarification `clarification_*` checkpoints). All go through the sink's redaction.
 
+## Pipeline configuration (`PipelineConfig`) and what is wired
+
+`dataworker/pipeline/config.py`. One pydantic settings object holds the switches of the optional
+modules. It can be built in code (`PipelineConfig(fanout=True)`), from `PIPELINE_*` environment
+variables (`PIPELINE_FANOUT=1`; explicit arguments win over the environment), or with
+`PipelineConfig.from_settings(settings)`, which takes the LLM queue limits from the process
+settings (`LLM_MAX_CONCURRENCY`, `LLM_REQUESTS_PER_MINUTE`, ...). `build_pipeline(config=None)` uses
+`PipelineConfig()`. Both real runtimes (`dataworker/cli/runtime.py`, `dataworker/api/runtime.py`)
+build theirs with `from_settings`, so the environment and the CLI flags below reach them.
+
+Defaults are safe: protective limits are on, anything that spends more LLM calls or needs a model
+that calls tools is off.
+
+| Field (`PIPELINE_<NAME>`) | Default | CLI flag | What it does |
+|---|---|---|---|
+| `fanout` | **off** | `--fanout` / `--no-fanout` | Execute phase runs one investigator per ready plan step instead of the sequential SQL loop |
+| `max_parallel_investigators` | 3 | `--max-parallel N` | thread-pool size of the fan-out (also `max_investigators_per_wave`, `investigator_timeout_s`) |
+| `max_sql_calls` | 12 (on) | `--max-sql-calls N` | data queries (`execute_sql`, `sample_table`, `count_rows_where`, `distinct_values`) per investigator; 0 = no cap |
+| `shared_cache` | on (fan-out only) | `--cache` / `--no-cache` | identical SQL of one run runs and is stored once (below) |
+| `toolset` | on (fan-out only) | `--toolset` / `--no-toolset` | investigators get `build_registry`'s 27 tools and per-tool call budgets; off: the 5-tool minimal registry |
+| `scan_budget_bytes` | 50 GiB (on) | `--scan-budget-gib G` | estimated scan per run for investigator SQL (`ScanBudgetHook`; per query at most 10 GiB); 0 = off |
+| `llm_max_concurrency` | 4 (on) | `--llm-concurrency N` | in-flight provider requests through one shared `LlmCallQueue`; 0 = no queue (also `llm_requests_per_minute`, `llm_tokens_per_minute`, `llm_queue_max_wait_s`) |
+| `memory` | **off** | `--memory` / `--no-memory` | builds a default in-memory `MemoryManager` when `memory=` is not passed |
+| `reflect` | **off** | `--reflect` / `--no-reflect` | builds a `Reflector` (one LLM call, caller label `reflect`) when `reflect=` is not passed |
+| `verifier_agent` | off | `--verifier-agent` | reserved placeholder; logs a warning, no effect until the verifier agent is merged |
+
+Objects passed to `build_pipeline` (`memory=`, `reflect=`, `ledger=`, ...) always win; the flags only
+decide whether to build a default one. The CLI and API runtimes pass a Postgres-backed manager
+when `memory` or `reflect` is on (workspace `olist`). With an explicit `config`, each run records a
+`pipeline_configured` event with the effective switches (no secrets).
+
+What the config switches on, and what stays a separate decision:
+
+| Module | State after this change |
+|---|---|
+| LLM call queue (ADA-195) | **on by default** for every `ManagedChatModel` (both runtimes); `build_pipeline` routes the factory's models through it; a cancelled run drops its waiting calls |
+| Scan budget (ADA-166) | on by default **on the gateway path** (fan-out investigators). The single-agent path keeps the executor's `CostGate` (still not passed by default). Cache hits are charged like misses (conservative) |
+| `max_sql_calls` (ADA-191) | enforced in the investigator (`InvestigatorConfig.max_sql_calls`, a gateway hook), so it also holds outside the fan-out; `InvestigatorResult.sql_calls` and `agent_run.usage.sql_calls` report it |
+| Per-tool call budgets | `toolset.TOOL_CALL_LIMITS` apply per investigator (own `RunContext`) and across the run's investigators (`RunCallBudgetHook`) |
+| Fan-out (ADA-183/187/191) | **opt-in** (`fanout`); single-agent stays the default |
+| Toolset registry (ADA-150) | used by fan-out investigators (`build_registry` per investigator, `record_finding` into the investigator's private ledger). `execute_python` answers "unavailable" unless `sandbox=` is passed; neither runtime passes one |
+| Memory, Reflect | **opt-in** (`memory`, `reflect`) |
+| Verification | unchanged: L1 and L3 always, L2 only with `critic=`. No config flag; the verifier agent is a placeholder |
+
+### Fan-out in the pipeline (ADA-191)
+
+With `fanout=True` the orchestrator graph is built with `FanOut(...).nodes(nodes)`
+(`docs/orchestrator-fanout.md`): Execute runs the ready steps as investigators on a bounded pool;
+Verify is wrapped so failed steps are retried or replanned. Everything downstream (verify, report,
+partial report, reflect) is the pipeline's own and unchanged, including the L1/L3 checks of
+investigator findings and the report's step table built from the plan and the stored artifacts.
+
+- The investigator model is `chat_model_factory("investigator")` and must support tool calls
+  (`bind_tools`). The factory is called with the labels `plan`, `text2sql`, `investigator` and
+  (with `reflect`) `reflect`.
+- Each investigator gets its own registry, gateway, `RunContext` and cancel check (the agent's stop
+  event). Tool-call ids are prefixed with the agent run id so two investigators whose model both
+  says `call_0` do not overwrite each other's events or collide on finding ids.
+- Budgets in aggregate: sub-budgets are carved from the run budget (25% stays reserved for verify,
+  report and reflect); investigators that cannot be paid for do not start, and the report lists
+  those steps as "not executed". A budget too small for any investigator ends in the partial
+  report.
+- Failure isolation: an investigator that raises, times out or exhausts its caps fails only its
+  step; siblings keep their findings. A failed step is retried (`max_step_attempts`), then
+  replanned or reported as failed.
+- Cancellation: `cancel_check` stops running investigators at their next node, queued ones never
+  start, their steps return to `pending`, the orchestrator agent run is `cancelled`, the run's
+  waiting LLM calls are dropped, and `pipe.run` raises `RunCancelled` (`RunManager` records it).
+
+### Shared SQL cache (ADA-191)
+
+`dataworker/execution/cache.py`. With `fanout` and `shared_cache`, the run's `SafeExecutor` has a
+`SqlResultCache`: the key is the workspace/run scope, the connector fingerprint, the validated
+normalized SQL and the effective row cap and head size, so two spellings of one query share an
+entry and a preview or a different cap does not. Identical concurrent queries are single-flight:
+the connector runs the query once and the artifact store writes it once; the others wait and get
+the same `ExecutionResult` (same artifact id). A failed query is not cached and a waiter retries
+it. The cache belongs to one run of one workspace and its scope is part of every key, so it never
+serves another run or workspace; at most 256 entries (LRU). It is off on the single-agent path: a
+cache hit would give two plan steps the same artifact id, which that path uses as the finding id.
+Two steps with identical SQL in a fan-out run share an artifact; verification feedback for it goes
+to the last of those steps.
+
+### Single vs fan-out, side by side (ADA-202)
+
+```bash
+python -m dataworker.eval.compare_modes --llm-latency-ms 50 --query-latency-ms 100 --runs 2
+python -m dataworker.eval.compare_modes --real --tasks 't01*' 't05*' --runs 3 --price-in 0.15 --price-out 0.6
+```
+
+Runs the same tasks through the pipeline with `fanout=False` and `fanout=True` and prints accuracy,
+LLM calls, tokens, wall time, cost and whether both modes returned the same table
+(`--json PATH` also writes it). Offline (default) it uses a scripted model and a sqlite connector
+with simulated latency: it shows the pipeline's concurrency and bookkeeping, not model quality.
+Example, 4 independent steps per task, 50 ms per LLM call and 100 ms per query, 4 workers: fan-out
+is about 1.5x faster, makes 13 instead of 5 LLM calls per task and reads about 2.6x the input tokens
+(each investigator re-reads its brief and the tool schemas). `--real` needs the environment of the
+first real run below and costs tokens; it has not been run in CI or by the author.
+
 ## CLI
 
 ```bash
 python -m dataworker.cli run "<objective>" [--yes] [--run-id ID] [--json] [--trace] [--artifacts-dir DIR]
+    [--fanout] [--max-parallel N] [--max-sql-calls N] [--no-cache] [--no-toolset]
+    [--scan-budget-gib G] [--llm-concurrency N] [--memory] [--reflect]   # see the config table
 python -m dataworker.cli trace <run-id> [-v] [--json]
 python -m dataworker.cli trace --fixture demo.json
 python -m dataworker.cli export-fixture <run-id> --out demo.json
@@ -162,7 +267,8 @@ unknown versions. SQL result heads are real dataset rows: review a fixture befor
 - The report is assembled, not written by a model: findings are result summaries, not narrative.
 - Verification is L1 (deterministic) plus an optional L2 critic that nothing enables by default; the L3 audit checks that quoted figures exist in the stored results, not that the interpretation is right. A claim built from a step description with a number and a text-only result can fail L1 ("no claimed number appears").
 - The Run section lists the latency of every LLM call. In the first real run the planner call took ~129 s: the factory's `LLM_TIMEOUT_S` is 60 s and a timeout is retried by `ManagedChatModel`, so a slow model costs one timeout plus a backoff before the successful attempt; raise `LLM_TIMEOUT_S` (or lower the model's reasoning effort) rather than the prompt, which is already capped (schema 6,000 chars, metrics 3,000).
-- Steps run one at a time (no parallel investigators); the ReAct investigator subgraph
-  (`docs/investigator.md`) is not used yet.
+- By default steps run one at a time. Fan-out (`PipelineConfig.fanout`) runs them as parallel
+  ReAct investigators (`docs/investigator.md`); it is opt-in and, like the real LLM and Spark
+  paths, has only been exercised offline with scripted models.
 - Explore only lists tables; profiling and value probes are not wired.
 - Artifacts are local files; a resumed run on another machine would not find them.

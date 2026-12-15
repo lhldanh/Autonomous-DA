@@ -1,8 +1,8 @@
 # Orchestrator fan-out (ADA-183, ADA-187)
 
 Parallel investigators for the Execute phase. Code: `dataworker/orchestrator/fanout.py`; tests:
-`tests/orchestrator/test_fanout.py`. Opt-in: the single-agent pipeline (`build_pipeline`) and
-`make_execute_node` are unchanged and remain the default. No migration: it reuses `app.agent_run`
+`tests/orchestrator/test_fanout.py`. Opt-in: `build_pipeline(config=PipelineConfig(fanout=True))`
+builds and wires it (see `docs/pipeline.md`); the single-agent pipeline stays the default. No migration: it reuses `app.agent_run`
 (0003) and the existing plan, ledger and event stores.
 
 ## Shape
@@ -153,10 +153,15 @@ graph = build_graph(
 # at the end of the run: fan.finish_orchestrator()
 ```
 
-- `build_pipeline(..., fanout=...)` is NOT added: the pipeline's single-agent execute is a
-  per-step SQL repair loop, not the investigator subgraph, and the investigator factory
-  (gateway, run context, models) is not pipeline configuration yet. Follow-up ticket.
+- `build_pipeline(config=PipelineConfig(fanout=True))` does the wiring above
+  (`dataworker/pipeline/fanout_wiring.py`): the investigator factory is
+  `chat_model_factory("investigator")`, each investigator gets its own registry (the toolset),
+  gateway and tool budget, plus the run's scan budget, shared SQL cache and LLM queue
+  (`docs/pipeline.md`). The pipeline's own plan node supplies the replan reason (failed steps and
+  their caveats), so `replan_decision` is not needed there; `Pipeline.run` closes the
+  orchestrator agent run.
 - Blocked replans end in the full report with the failure recorded as an error, not in `partial`
   (the transition table has no verify-to-partial edge for it). Follow-up: let a node request it.
-- `max_sql_calls` is stored in the brief but not enforced by the investigator (unchanged).
+- `max_sql_calls` is enforced by the investigator at its gateway (`InvestigatorConfig.max_sql_calls`,
+  lowered from the brief's budget); the pipeline sets it from `PipelineConfig.max_sql_calls`.
 - The orchestrator agent run is closed by `finish_orchestrator()` (or on cancel), not by a node.
