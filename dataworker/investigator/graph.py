@@ -1,0 +1,249 @@
+"""The investigator ReAct loop as a LangGraph subgraph. The only module of this package that
+imports langgraph (tool/message glue stays in ``dataworker.tools.langgraph_adapter``).
+
+    START -> model --tool calls--> tools --(stop condition?)--> END
+               |  ^                  |
+               |  +------ no -------+
+               +--no tool calls--> END          (the reply is the final answer)
+
+* ``model``: compacts old tool results if the history is over budget, calls the chat model that
+  has only the tools visible to (agent, phase) bound, counts steps and tokens.
+* ``tools``: the gateway-wrapped tool node. Every call goes through ``PolicyGateway``; results in
+  the history are the gateway's capped summary + head + artifact id. Counts consecutive errors,
+  collects findings recorded by ``record_finding``, then applies the stop condition.
+
+The same compiled graph serves the multi-agent orchestrator (later, one invocation per ``Send``)
+and single-agent mode (one invocation from the Execute node); see ``execute_node.py``.
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Callable
+from typing import Annotated, Any, TypedDict
+
+from langchain_core.language_models import BaseChatModel
+from langchain_core.messages import (
+    AIMessage,
+    AnyMessage,
+    HumanMessage,
+    SystemMessage,
+    ToolMessage,
+)
+from langchain_core.runnables import RunnableConfig
+from langchain_core.runnables.config import merge_configs
+from langgraph.graph import END, START, StateGraph
+from langgraph.graph.message import add_messages
+
+from dataworker.events import EventCallbackHandler, EventSink, instrument_node, run_id_from_config
+from dataworker.investigator.compaction import TokenCounter, compact_messages, estimate_tokens
+from dataworker.investigator.prompts import PROMPT_VERSION, render_system_prompt
+from dataworker.investigator.state import (
+    InvestigatorConfig,
+    InvestigatorResult,
+    StopReason,
+    decide_stop,
+)
+from dataworker.investigator.tools import RECORD_FINDING
+from dataworker.orchestrator.state import FindingRef, merge_findings
+from dataworker.tools.gateway import PolicyGateway
+from dataworker.tools.langgraph_adapter import RunContextFor, make_tool_node, to_structured_tools
+from dataworker.tools.results import ToolError, ToolErrorCode
+from dataworker.tools.spec import Agent, Phase
+
+MODEL_NODE = "investigator.model"
+TOOLS_NODE = "investigator.tools"
+INVOCATION_KEY = "investigator_invocation"
+_STEP_STRIDE = 10_000
+
+
+class InvestigatorState(TypedDict, total=False):
+    """Small by design: the message list (tool results already capped) and a few counters."""
+
+    messages: Annotated[list[AnyMessage], add_messages]
+    findings: Annotated[list[FindingRef], merge_findings]
+    steps: int
+    tokens_used: int
+    consecutive_errors: int
+    tool_errors: int
+    stop_reason: str | None
+    final_answer: str | None
+
+
+def _invocation(config: RunnableConfig) -> int:
+    return int((config.get("configurable") or {}).get(INVOCATION_KEY, 0))
+
+
+def _step(config: RunnableConfig) -> int:
+    return int((config.get("metadata") or {}).get("langgraph_step", 0))
+
+
+def _text(msg: AIMessage) -> str:
+    return msg.content if isinstance(msg.content, str) else json.dumps(msg.content)
+
+
+def _reply_tokens(reply: AIMessage, sent: list[Any], count: TokenCounter) -> int:
+    usage = reply.usage_metadata
+    if usage:
+        return int(usage.get("total_tokens") or usage["input_tokens"] + usage["output_tokens"])
+    return count([*sent, reply])  # provider reported nothing: fall back to the estimate
+
+
+class Investigator:
+    """A compiled investigator graph plus the way to run it."""
+
+    def __init__(self, graph: Any, config: InvestigatorConfig, phase: Phase) -> None:
+        self.graph = graph
+        self.config = config
+        self.phase = phase
+
+    def run(self, task: str, *, run_id: str, invocation: int = 0) -> InvestigatorResult:
+        """Run one investigation. ``invocation`` must differ between runs of the same run id
+        (it scopes event idempotency keys) and be stable when the same one is replayed."""
+        cfg: RunnableConfig = {
+            "configurable": {"thread_id": run_id, INVOCATION_KEY: invocation},
+            "recursion_limit": 2 * self.config.max_steps + 6,
+        }
+        text = task[: self.config.max_task_chars]
+        out = self.graph.invoke({"messages": [HumanMessage(text)]}, cfg)
+        return InvestigatorResult(
+            findings=out.get("findings", []),
+            stop_reason=StopReason(out["stop_reason"]),
+            steps=out.get("steps", 0),
+            tokens_used=out.get("tokens_used", 0),
+            tool_errors=out.get("tool_errors", 0),
+            final_answer=out.get("final_answer"),
+            prompt_version=PROMPT_VERSION,
+        )
+
+
+def build_investigator(
+    model: BaseChatModel,
+    gateway: PolicyGateway,
+    ctx_for: RunContextFor,
+    *,
+    sink: EventSink,
+    phase: Phase = Phase.EXECUTE,
+    agent: str = Agent.INVESTIGATOR,
+    config: InvestigatorConfig | None = None,
+    cancel_check: Callable[[str], bool] | None = None,
+    count_tokens: TokenCounter = estimate_tokens,
+) -> Investigator:
+    """Compile the subgraph. ``model`` should be a ``ManagedChatModel`` (retry + usage); it only
+    needs ``bind_tools``. The model is bound to the tools visible to (agent, phase) and nothing
+    else; the gateway re-checks every call regardless."""
+    cfg = config or InvestigatorConfig()
+    system = SystemMessage(render_system_prompt(phase=phase.value, max_steps=cfg.max_steps))
+    bound = model.bind_tools(to_structured_tools(gateway, agent, phase, ctx_for))
+    run_tools = make_tool_node(gateway, agent, phase, ctx_for)
+
+    def model_node(state: InvestigatorState, config: RunnableConfig) -> dict[str, Any]:
+        history = state.get("messages", [])
+        compacted = compact_messages(
+            history,
+            budget_tokens=cfg.compaction_budget_tokens,
+            keep_last=cfg.keep_last_messages,
+            count_tokens=count_tokens,
+        )
+        # Same id => add_messages replaces the stored message, so state shrinks too.
+        replaced = [new for old, new in zip(history, compacted, strict=True) if new is not old]
+        sent: list[Any] = [system, *compacted]
+        handler = EventCallbackHandler(
+            sink,
+            run_id_from_config(config),
+            MODEL_NODE,
+            _invocation(config) * _STEP_STRIDE + _step(config),
+        )
+        reply = bound.invoke(sent, merge_configs(config, {"callbacks": [handler]}))
+        if not isinstance(reply, AIMessage):
+            raise TypeError(f"chat model returned {type(reply).__name__}, expected AIMessage")
+        update: dict[str, Any] = {
+            "messages": [*replaced, reply],
+            "steps": state.get("steps", 0) + 1,
+            "tokens_used": state.get("tokens_used", 0) + _reply_tokens(reply, sent, count_tokens),
+        }
+        if not (reply.tool_calls or reply.invalid_tool_calls):
+            update["stop_reason"] = StopReason.FINAL_ANSWER.value
+            update["final_answer"] = _text(reply)
+        return update
+
+    def tools_node(state: InvestigatorState, config: RunnableConfig) -> dict[str, Any]:
+        last = state.get("messages", [None])[-1]
+        assert isinstance(last, AIMessage)
+        out: list[ToolMessage] = list(run_tools(dict(state), config)["messages"])
+        # A malformed call still needs an answer or the provider rejects the next request.
+        for bad in last.invalid_tool_calls:
+            err = ToolError(
+                tool=str(bad.get("name") or "unknown")[:64],
+                call_id=bad.get("id") or "invalid",
+                code=ToolErrorCode.INVALID_ARGUMENTS.value,
+                message="The tool call arguments were not valid JSON.",
+                repairable=True,
+                hint="Send a JSON object matching the tool's parameter schema.",
+            )
+            out.append(
+                ToolMessage(
+                    content=err.render(gateway.max_result_bytes),
+                    tool_call_id=bad.get("id") or "invalid",
+                    name=str(bad.get("name") or "unknown"),
+                    status="error",
+                )
+            )
+        consecutive = state.get("consecutive_errors", 0)
+        errors = 0
+        findings: list[FindingRef] = []
+        for m in out:
+            if m.status == "error":
+                consecutive += 1
+                errors += 1
+            else:
+                consecutive = 0
+                if m.name == RECORD_FINDING and (ref := _finding_ref(m)) is not None:
+                    findings.append(ref)
+        reason = decide_stop(
+            steps=state.get("steps", 0),
+            tokens_used=state.get("tokens_used", 0),
+            consecutive_errors=consecutive,
+            config=cfg,
+        )
+        return {
+            "messages": out,
+            "findings": findings,
+            "consecutive_errors": consecutive,
+            "tool_errors": state.get("tool_errors", 0) + errors,
+            "stop_reason": reason.value if reason else None,
+        }
+
+    def after_model(state: InvestigatorState) -> str:
+        return END if state.get("stop_reason") else TOOLS_NODE
+
+    def after_tools(state: InvestigatorState) -> str:
+        return END if state.get("stop_reason") else MODEL_NODE
+
+    def wrap(name: str, fn: Callable[..., Any]) -> Callable[..., Any]:
+        return instrument_node(
+            name,
+            fn,
+            sink,
+            cancel_check=cancel_check,
+            key_scope=lambda c: f"inv{_invocation(c)}",
+        )
+
+    g = StateGraph(InvestigatorState)
+    g.add_node(MODEL_NODE, wrap(MODEL_NODE, model_node))
+    g.add_node(TOOLS_NODE, wrap(TOOLS_NODE, tools_node))
+    g.add_edge(START, MODEL_NODE)
+    g.add_conditional_edges(MODEL_NODE, after_model, [TOOLS_NODE, END])
+    g.add_conditional_edges(TOOLS_NODE, after_tools, [MODEL_NODE, END])
+    # checkpointer=False: never inherit the orchestrator's checkpointer when invoked from a node.
+    # An investigation is short and is re-run from its start after a crash; its durable outputs
+    # are the ledger and the event log.
+    return Investigator(g.compile(checkpointer=False), cfg, phase)
+
+
+def _finding_ref(msg: ToolMessage) -> FindingRef | None:
+    try:
+        data = json.loads(str(msg.content))["data"]
+        return FindingRef(id=data["finding_id"], claim=data["claim"])
+    except (ValueError, KeyError, TypeError):
+        return None

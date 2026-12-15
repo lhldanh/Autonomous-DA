@@ -1,0 +1,94 @@
+# Investigator (ReAct subgraph)
+
+`dataworker/investigator/` is the investigator agent: a ReAct loop built as a LangGraph subgraph
+with two nodes. It is the only thing that talks to the data; everything it does goes through the
+policy gateway (`docs/tools.md`).
+
+```
+            +------------- tool calls -------------+
+            v                                       |
+START --> model --- no tool calls ---> END       tools --- stop condition ---> END
+            |                                       ^
+            +------ AI message with tool calls -----+
+```
+
+* `model` (`investigator.model`): compacts old tool results if the history is over budget, calls
+  the chat model with the system prompt and only the tools visible to (agent, phase), then counts
+  one step and the reply's tokens. A reply without tool calls is the final answer and ends the loop.
+* `tools` (`investigator.tools`): `make_tool_node` over `PolicyGateway`, so every call is checked
+  (exists, allowed for this agent and phase, valid and small arguments, budgets) and logged.
+  Malformed tool calls get an error message too (providers reject a missing answer). Then it
+  counts consecutive errors, collects findings recorded this round and applies the stop condition.
+
+Only `graph.py` imports `langgraph`; everything else (`state.py` stop logic, `compaction.py`,
+`ledger.py`, `tools.py`, `execute_node.py`, `prompts.py`) is plain Python plus LangChain messages.
+
+## State
+
+Subgraph state is small: `messages`, `findings` (id + claim refs), and counters (`steps`,
+`tokens_used`, `consecutive_errors`, `tool_errors`, `stop_reason`, `final_answer`). Tool results
+in `messages` are exactly what the gateway returned: a size-capped JSON of summary, head rows and
+`artifact_id` (never the result set). The subgraph is compiled with `checkpointer=False`: it does
+not write into the orchestrator's checkpoint; its durable outputs are the findings ledger, the
+artifacts and the event log.
+
+## Stop conditions (`InvestigatorConfig`, `StopReason`)
+
+| Reason | When | Default |
+|--------|------|---------|
+| `final_answer` | the model replied without a tool call | - |
+| `tool_errors` | N consecutive failed tool calls (a success resets the count) | 3 |
+| `token_budget` | tokens used (in + out, from the provider's usage) reach the cap | 60 000 |
+| `step_cap` | model calls reach the cap | 12 |
+
+Limits are checked after each tool round, so a started round always finishes and every tool call
+has its answer in the history. Cancellation (`cancel_check`) raises `RunCancelled` at the next
+node boundary. The orchestrator's own budgets still apply between its nodes; the investigator's
+tokens are reported through `NodeResult.tokens_used`.
+
+## Compaction
+
+When the message list is over `compaction_budget_tokens` (estimated as chars / 4, replaceable),
+tool messages older than the last `keep_last_messages` messages are replaced, oldest first and
+only until it fits, by a one-line digest: `[digest] execute_sql ok: artifact=art-... rows=7`.
+The artifact id stays, so older evidence can still be cited. Message order and tool-call pairing
+are unchanged, the stored state is shrunk as well, and digesting is idempotent.
+
+## Findings ledger
+
+`record_finding(claim, evidence_artifact_ids, caveat, confidence)` is a registered tool
+(`investigator/tools.py`, next to the ledger and not in `dataworker/tools`, because it needs the
+ledger and artifact store and `tools` must not depend on the investigator). Allowed for the
+investigator in explore, execute and verify. The gateway validates the arguments (claim at most
+300 characters, 1-10 evidence ids, confidence low/medium/high); the handler additionally requires
+each evidence id to be an existing artifact of this run (provenance `query_id` starts with the run
+id) and otherwise returns a repairable `unknown_evidence` error. The finding id is derived from
+run id and tool-call id, so a replayed call stores one finding. `FindingsLedger` is a protocol;
+`InMemoryFindingsLedger` is the only implementation so far (Postgres later).
+
+## Orchestrator integration and single-agent mode
+
+`make_execute_node(investigator, run_id=...)` returns an `OrchestratorNodes.execute` node. It builds
+a task from the state (objective, clarification answer, plan step ids, earlier claims), runs the
+subgraph once, and returns a `NodeResult`: findings, `done_step_ids` (the planned steps not yet
+done, only if the investigator finished with a final answer and recorded a finding), tokens, and
+diagnostic `errors` for early stops or no findings. That is single-agent mode. The multi-agent
+version will invoke the same compiled graph once per `Send`; nothing in the subgraph changes.
+Events from several invocations in a run stay distinct because their idempotency keys are scoped
+by `invocation` (the orchestrator's step count).
+
+Prompt: `prompts.py`, versioned by `PROMPT_VERSION` (returned in `InvestigatorResult`).
+
+## Guaranteed, and not
+
+Guaranteed (tested): the model is bound only to tools visible for its agent and phase, and the
+gateway re-checks every call; illegal or malformed calls come back as actionable errors and the
+loop continues; tool messages never exceed the gateway's byte cap and carry head rows and an
+artifact id, not result sets; a finding cannot cite an artifact that does not exist or belongs to
+another run; the loop always ends (step, token, error caps); cancel stops at a node boundary.
+
+Not guaranteed: that a claim is true or follows from its evidence (the ledger checks the evidence
+exists, the verifier phase judges it); that the head rows are representative; token accounting
+when the provider reports no usage (falls back to the chars / 4 estimate); a model call or tool in
+flight is not interrupted by cancel; findings recorded before a crash stay in the ledger but the
+interrupted investigation restarts from its first message.
