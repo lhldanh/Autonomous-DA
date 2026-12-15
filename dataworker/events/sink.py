@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from dataworker.db.models import AnalysisRun, EventType, RunEvent
 from dataworker.events.payload import MAX_PAYLOAD_BYTES, Redactor, default_redact, prepare_payload
+from dataworker.events.tagging import current_agent_run_id
 
 
 @dataclass(frozen=True, slots=True)
@@ -27,6 +28,7 @@ class EventRecord:
     output_tokens: int | None = None
     duration_ms: int | None = None
     idempotency_key: str | None = None
+    agent_run_id: str | None = None  # None: the run itself
 
 
 @runtime_checkable
@@ -42,12 +44,16 @@ class EventSink(Protocol):
         output_tokens: int | None = None,
         duration_ms: int | None = None,
         idempotency_key: str | None = None,
+        agent_run_id: str | None = None,
     ) -> EventRecord:
         """Append an event. With an idempotency key already stored for this run, nothing is
-        written and the stored record is returned (so re-running a node after resume is safe)."""
+        written and the stored record is returned (so re-running a node after resume is safe).
+        `agent_run_id` defaults to the ambient `agent_scope`, else None."""
         ...
 
-    def list_events(self, run_id: str) -> list[EventRecord]: ...
+    def list_events(self, run_id: str, *, agent_run_id: str | None = None) -> list[EventRecord]:
+        """Events in seq order; with `agent_run_id`, only those tagged with it."""
+        ...
 
 
 def _record(e: RunEvent) -> EventRecord:
@@ -63,6 +69,7 @@ def _record(e: RunEvent) -> EventRecord:
         output_tokens=e.output_tokens,
         duration_ms=e.duration_ms,
         idempotency_key=e.idempotency_key,
+        agent_run_id=e.agent_run_id,
     )
 
 
@@ -92,8 +99,10 @@ class PostgresEventSink:
         output_tokens: int | None = None,
         duration_ms: int | None = None,
         idempotency_key: str | None = None,
+        agent_run_id: str | None = None,
     ) -> EventRecord:
         data, truncated = prepare_payload(payload, self._redactor, self._max)
+        tag = agent_run_id if agent_run_id is not None else current_agent_run_id()
         with self._sf.begin() as s:
             locked = s.execute(
                 select(AnalysisRun.id).where(AnalysisRun.id == run_id).with_for_update()
@@ -125,18 +134,19 @@ class PostgresEventSink:
                 output_tokens=output_tokens,
                 duration_ms=duration_ms,
                 idempotency_key=idempotency_key,
+                agent_run_id=tag,
             )
             s.add(row)
             s.flush()
             s.refresh(row)
             return _record(row)
 
-    def list_events(self, run_id: str) -> list[EventRecord]:
+    def list_events(self, run_id: str, *, agent_run_id: str | None = None) -> list[EventRecord]:
+        stmt = select(RunEvent).where(RunEvent.run_id == run_id)
+        if agent_run_id is not None:
+            stmt = stmt.where(RunEvent.agent_run_id == agent_run_id)
         with self._sf() as s:
-            rows = s.execute(
-                select(RunEvent).where(RunEvent.run_id == run_id).order_by(RunEvent.seq)
-            ).scalars()
-            return [_record(r) for r in rows]
+            return [_record(r) for r in s.execute(stmt.order_by(RunEvent.seq)).scalars()]
 
 
 class InMemoryEventSink:
@@ -161,8 +171,10 @@ class InMemoryEventSink:
         output_tokens: int | None = None,
         duration_ms: int | None = None,
         idempotency_key: str | None = None,
+        agent_run_id: str | None = None,
     ) -> EventRecord:
         data, truncated = prepare_payload(payload, self._redactor, self._max)
+        tag = agent_run_id if agent_run_id is not None else current_agent_run_id()
         with self._lock:
             events = self._events.setdefault(run_id, [])
             if idempotency_key is not None:
@@ -181,10 +193,14 @@ class InMemoryEventSink:
                 output_tokens=output_tokens,
                 duration_ms=duration_ms,
                 idempotency_key=idempotency_key,
+                agent_run_id=tag,
             )
             events.append(rec)
             return rec
 
-    def list_events(self, run_id: str) -> list[EventRecord]:
+    def list_events(self, run_id: str, *, agent_run_id: str | None = None) -> list[EventRecord]:
         with self._lock:
-            return list(self._events.get(run_id, []))
+            events = list(self._events.get(run_id, []))
+        if agent_run_id is None:
+            return events
+        return [e for e in events if e.agent_run_id == agent_run_id]
