@@ -1,0 +1,1078 @@
+{
+  "name": "baseline_v1_pipeline_fixed",
+  "solver": "pipeline",
+  "model": "gpt-6-luna",
+  "model_versions_seen": [
+    "gpt-6-luna"
+  ],
+  "llm_settings": {
+    "temperature": "provider default",
+    "timeout_s": 60.0,
+    "max_attempts": 5,
+    "custom_base_url": false
+  },
+  "connector": "SparkJdbcConnector (Spark SQL over JDBC, role analyst_ro, schema olist)",
+  "dataset": {
+    "name": "olist",
+    "counts_sha256": "cc40ada8d324361d279800051e33f8c8da674fc57bd25ee9f6f1a8057ca6a5fb"
+  },
+  "task_set_sha256": "b41524b390630b9a7a02420af6e02eca367dc82c2eab03aac7281630521f59da",
+  "runs_requested": 1,
+  "seed": null,
+  "answer_source": "artifact",
+  "clarification_mode": "assume",
+  "llm_judge": "off",
+  "git_commit": "d8fd41d-dirty",
+  "date": "2026-12-15",
+  "schema_version": 2,
+  "n_tasks": 43,
+  "runs_per_task": 1,
+  "n_runs_total": 43,
+  "execution_accuracy": 0.6977,
+  "per_run_accuracy": [
+    0.6977
+  ],
+  "tasks_always_passed": 30,
+  "tasks_never_passed": 13,
+  "error_kinds": {},
+  "tokens": {
+    "input": 234176,
+    "output": 31229,
+    "llm_calls": 88,
+    "cost_usd": null
+  },
+  "latency_s": {
+    "mean_total": 10.477,
+    "mean_solve": 10.477,
+    "mean_exec": 0.0
+  },
+  "per_task": [
+    {
+      "task_id": "t01_delivered_order_count",
+      "categories": [
+        "aggregate"
+      ],
+      "difficulty": "easy",
+      "ambiguous_metric": false,
+      "trap": false,
+      "runs": 1,
+      "passes": 1,
+      "pass_rate": 1.0,
+      "error_kinds": {},
+      "outcomes": [
+        true
+      ],
+      "pass_at_1": 1.0,
+      "stdev": null,
+      "flaky": false,
+      "majority_pass": true,
+      "clarified_runs": 0
+    },
+    {
+      "task_id": "t02_average_review_score",
+      "categories": [
+        "aggregate",
+        "reviews"
+      ],
+      "difficulty": "easy",
+      "ambiguous_metric": false,
+      "trap": false,
+      "runs": 1,
+      "passes": 1,
+      "pass_rate": 1.0,
+      "error_kinds": {},
+      "outcomes": [
+        true
+      ],
+      "pass_at_1": 1.0,
+      "stdev": null,
+      "flaky": false,
+      "majority_pass": true,
+      "clarified_runs": 0
+    },
+    {
+      "task_id": "t03_top_states_by_customers",
+      "categories": [
+        "top_n",
+        "geography"
+      ],
+      "difficulty": "easy",
+      "ambiguous_metric": false,
+      "trap": false,
+      "runs": 1,
+      "passes": 1,
+      "pass_rate": 1.0,
+      "error_kinds": {},
+      "outcomes": [
+        true
+      ],
+      "pass_at_1": 1.0,
+      "stdev": null,
+      "flaky": false,
+      "majority_pass": true,
+      "clarified_runs": 0
+    },
+    {
+      "task_id": "t04_monthly_orders_2017",
+      "categories": [
+        "time_window",
+        "aggregate"
+      ],
+      "difficulty": "medium",
+      "ambiguous_metric": false,
+      "trap": false,
+      "runs": 1,
+      "passes": 1,
+      "pass_rate": 1.0,
+      "error_kinds": {},
+      "outcomes": [
+        true
+      ],
+      "pass_at_1": 1.0,
+      "stdev": null,
+      "flaky": false,
+      "majority_pass": true,
+      "clarified_runs": 0
+    },
+    {
+      "task_id": "t05_quarterly_item_revenue_2017",
+      "categories": [
+        "time_window",
+        "join",
+        "aggregate"
+      ],
+      "difficulty": "medium",
+      "ambiguous_metric": false,
+      "trap": false,
+      "runs": 1,
+      "passes": 1,
+      "pass_rate": 1.0,
+      "error_kinds": {},
+      "outcomes": [
+        true
+      ],
+      "pass_at_1": 1.0,
+      "stdev": null,
+      "flaky": false,
+      "majority_pass": true,
+      "clarified_runs": 0
+    },
+    {
+      "task_id": "t06_late_delivery_rate",
+      "categories": [
+        "ratio",
+        "aggregate"
+      ],
+      "difficulty": "medium",
+      "ambiguous_metric": false,
+      "trap": false,
+      "runs": 1,
+      "passes": 1,
+      "pass_rate": 1.0,
+      "error_kinds": {},
+      "outcomes": [
+        true
+      ],
+      "pass_at_1": 1.0,
+      "stdev": null,
+      "flaky": false,
+      "majority_pass": true,
+      "clarified_runs": 0
+    },
+    {
+      "task_id": "t07_top_categories_by_items",
+      "categories": [
+        "top_n",
+        "join"
+      ],
+      "difficulty": "medium",
+      "ambiguous_metric": false,
+      "trap": false,
+      "runs": 1,
+      "passes": 1,
+      "pass_rate": 1.0,
+      "error_kinds": {},
+      "outcomes": [
+        true
+      ],
+      "pass_at_1": 1.0,
+      "stdev": null,
+      "flaky": false,
+      "majority_pass": true,
+      "clarified_runs": 0
+    },
+    {
+      "task_id": "t08_avg_credit_card_installments",
+      "categories": [
+        "payments",
+        "aggregate"
+      ],
+      "difficulty": "easy",
+      "ambiguous_metric": false,
+      "trap": false,
+      "runs": 1,
+      "passes": 1,
+      "pass_rate": 1.0,
+      "error_kinds": {},
+      "outcomes": [
+        true
+      ],
+      "pass_at_1": 1.0,
+      "stdev": null,
+      "flaky": false,
+      "majority_pass": true,
+      "clarified_runs": 0
+    },
+    {
+      "task_id": "t09_orders_by_payment_type",
+      "categories": [
+        "payments",
+        "aggregate"
+      ],
+      "difficulty": "medium",
+      "ambiguous_metric": false,
+      "trap": false,
+      "runs": 1,
+      "passes": 1,
+      "pass_rate": 1.0,
+      "error_kinds": {},
+      "outcomes": [
+        true
+      ],
+      "pass_at_1": 1.0,
+      "stdev": null,
+      "flaky": false,
+      "majority_pass": true,
+      "clarified_runs": 0
+    },
+    {
+      "task_id": "t10_review_score_late_deliveries",
+      "categories": [
+        "reviews",
+        "join",
+        "ratio"
+      ],
+      "difficulty": "medium",
+      "ambiguous_metric": false,
+      "trap": false,
+      "runs": 1,
+      "passes": 1,
+      "pass_rate": 1.0,
+      "error_kinds": {},
+      "outcomes": [
+        true
+      ],
+      "pass_at_1": 1.0,
+      "stdev": null,
+      "flaky": false,
+      "majority_pass": true,
+      "clarified_runs": 0
+    },
+    {
+      "task_id": "t11_state_highest_avg_freight",
+      "categories": [
+        "geography",
+        "join",
+        "top_n"
+      ],
+      "difficulty": "medium",
+      "ambiguous_metric": false,
+      "trap": false,
+      "runs": 1,
+      "passes": 1,
+      "pass_rate": 1.0,
+      "error_kinds": {},
+      "outcomes": [
+        true
+      ],
+      "pass_at_1": 1.0,
+      "stdev": null,
+      "flaky": false,
+      "majority_pass": true,
+      "clarified_runs": 0
+    },
+    {
+      "task_id": "t12_total_revenue_2017",
+      "categories": [
+        "ambiguous_metric",
+        "aggregate",
+        "join"
+      ],
+      "difficulty": "hard",
+      "ambiguous_metric": true,
+      "trap": false,
+      "runs": 1,
+      "passes": 0,
+      "pass_rate": 0.0,
+      "error_kinds": {},
+      "outcomes": [
+        false
+      ],
+      "pass_at_1": 0.0,
+      "stdev": null,
+      "flaky": false,
+      "majority_pass": false,
+      "clarified_runs": 1
+    },
+    {
+      "task_id": "t13_voucher_orders_item_revenue",
+      "categories": [
+        "join",
+        "payments",
+        "duplicate_join_trap"
+      ],
+      "difficulty": "hard",
+      "ambiguous_metric": false,
+      "trap": true,
+      "runs": 1,
+      "passes": 1,
+      "pass_rate": 1.0,
+      "error_kinds": {},
+      "outcomes": [
+        true
+      ],
+      "pass_at_1": 1.0,
+      "stdev": null,
+      "flaky": false,
+      "majority_pass": true,
+      "clarified_runs": 0
+    },
+    {
+      "task_id": "t14_delivered_orders_with_one_star_review",
+      "categories": [
+        "reviews",
+        "join",
+        "duplicate_join_trap"
+      ],
+      "difficulty": "hard",
+      "ambiguous_metric": false,
+      "trap": true,
+      "runs": 1,
+      "passes": 1,
+      "pass_rate": 1.0,
+      "error_kinds": {},
+      "outcomes": [
+        true
+      ],
+      "pass_at_1": 1.0,
+      "stdev": null,
+      "flaky": false,
+      "majority_pass": true,
+      "clarified_runs": 0
+    },
+    {
+      "task_id": "t15_top_sellers_by_sales",
+      "categories": [
+        "top_n",
+        "aggregate"
+      ],
+      "difficulty": "easy",
+      "ambiguous_metric": false,
+      "trap": false,
+      "runs": 1,
+      "passes": 0,
+      "pass_rate": 0.0,
+      "error_kinds": {},
+      "outcomes": [
+        false
+      ],
+      "pass_at_1": 0.0,
+      "stdev": null,
+      "flaky": false,
+      "majority_pass": false,
+      "clarified_runs": 0
+    },
+    {
+      "task_id": "t16_sp_buyers_out_of_state_sellers_top_categories",
+      "categories": [
+        "multi_hop_join",
+        "join",
+        "top_n",
+        "aggregate"
+      ],
+      "difficulty": "hard",
+      "ambiguous_metric": false,
+      "trap": false,
+      "runs": 1,
+      "passes": 1,
+      "pass_rate": 1.0,
+      "error_kinds": {},
+      "outcomes": [
+        true
+      ],
+      "pass_at_1": 1.0,
+      "stdev": null,
+      "flaky": false,
+      "majority_pass": true,
+      "clarified_runs": 0
+    },
+    {
+      "task_id": "t17_items_without_category_or_translation",
+      "categories": [
+        "data_quality_trap",
+        "join",
+        "conditional_aggregate"
+      ],
+      "difficulty": "medium",
+      "ambiguous_metric": false,
+      "trap": true,
+      "runs": 1,
+      "passes": 1,
+      "pass_rate": 1.0,
+      "error_kinds": {},
+      "outcomes": [
+        true
+      ],
+      "pass_at_1": 1.0,
+      "stdev": null,
+      "flaky": false,
+      "majority_pass": true,
+      "clarified_runs": 0
+    },
+    {
+      "task_id": "t18_perfumery_name_description_lengths",
+      "categories": [
+        "data_quality_trap",
+        "join",
+        "aggregate"
+      ],
+      "difficulty": "medium",
+      "ambiguous_metric": false,
+      "trap": true,
+      "runs": 1,
+      "passes": 1,
+      "pass_rate": 1.0,
+      "error_kinds": {},
+      "outcomes": [
+        true
+      ],
+      "pass_at_1": 1.0,
+      "stdev": null,
+      "flaky": false,
+      "majority_pass": true,
+      "clarified_runs": 0
+    },
+    {
+      "task_id": "t19_orders_without_items_by_status",
+      "categories": [
+        "data_quality_trap",
+        "join",
+        "aggregate"
+      ],
+      "difficulty": "medium",
+      "ambiguous_metric": false,
+      "trap": true,
+      "runs": 1,
+      "passes": 1,
+      "pass_rate": 1.0,
+      "error_kinds": {},
+      "outcomes": [
+        true
+      ],
+      "pass_at_1": 1.0,
+      "stdev": null,
+      "flaky": false,
+      "majority_pass": true,
+      "clarified_runs": 0
+    },
+    {
+      "task_id": "t20_repeat_buyers",
+      "categories": [
+        "data_quality_trap",
+        "aggregate",
+        "join"
+      ],
+      "difficulty": "medium",
+      "ambiguous_metric": false,
+      "trap": true,
+      "runs": 1,
+      "passes": 1,
+      "pass_rate": 1.0,
+      "error_kinds": {},
+      "outcomes": [
+        true
+      ],
+      "pass_at_1": 1.0,
+      "stdev": null,
+      "flaky": false,
+      "majority_pass": true,
+      "clarified_runs": 0
+    },
+    {
+      "task_id": "t21_monthly_item_revenue_mom_growth_2017",
+      "categories": [
+        "window_function",
+        "time_window",
+        "aggregate"
+      ],
+      "difficulty": "hard",
+      "ambiguous_metric": false,
+      "trap": false,
+      "runs": 1,
+      "passes": 0,
+      "pass_rate": 0.0,
+      "error_kinds": {},
+      "outcomes": [
+        false
+      ],
+      "pass_at_1": 0.0,
+      "stdev": null,
+      "flaky": false,
+      "majority_pass": false,
+      "clarified_runs": 0
+    },
+    {
+      "task_id": "t22_cumulative_delivered_orders_by_month",
+      "categories": [
+        "window_function",
+        "time_window",
+        "aggregate"
+      ],
+      "difficulty": "medium",
+      "ambiguous_metric": false,
+      "trap": false,
+      "runs": 1,
+      "passes": 0,
+      "pass_rate": 0.0,
+      "error_kinds": {},
+      "outcomes": [
+        false
+      ],
+      "pass_at_1": 0.0,
+      "stdev": null,
+      "flaky": false,
+      "majority_pass": false,
+      "clarified_runs": 0
+    },
+    {
+      "task_id": "t23_top_seller_per_state",
+      "categories": [
+        "window_function",
+        "multi_hop_join",
+        "aggregate"
+      ],
+      "difficulty": "hard",
+      "ambiguous_metric": false,
+      "trap": false,
+      "runs": 1,
+      "passes": 1,
+      "pass_rate": 1.0,
+      "error_kinds": {},
+      "outcomes": [
+        true
+      ],
+      "pass_at_1": 1.0,
+      "stdev": null,
+      "flaky": false,
+      "majority_pass": true,
+      "clarified_runs": 0
+    },
+    {
+      "task_id": "t24_three_month_moving_average_orders",
+      "categories": [
+        "window_function",
+        "time_window",
+        "aggregate"
+      ],
+      "difficulty": "hard",
+      "ambiguous_metric": false,
+      "trap": false,
+      "runs": 1,
+      "passes": 0,
+      "pass_rate": 0.0,
+      "error_kinds": {},
+      "outcomes": [
+        false
+      ],
+      "pass_at_1": 0.0,
+      "stdev": null,
+      "flaky": false,
+      "majority_pass": false,
+      "clarified_runs": 0
+    },
+    {
+      "task_id": "t25_2017_cohort_next_month_retention",
+      "categories": [
+        "cohort",
+        "window_function",
+        "multi_hop_join",
+        "data_quality_trap"
+      ],
+      "difficulty": "hard",
+      "ambiguous_metric": false,
+      "trap": true,
+      "runs": 1,
+      "passes": 0,
+      "pass_rate": 0.0,
+      "error_kinds": {},
+      "outcomes": [
+        false
+      ],
+      "pass_at_1": 0.0,
+      "stdev": null,
+      "flaky": false,
+      "majority_pass": false,
+      "clarified_runs": 1
+    },
+    {
+      "task_id": "t26_second_order_within_90_days",
+      "categories": [
+        "cohort",
+        "date_arithmetic",
+        "window_function"
+      ],
+      "difficulty": "hard",
+      "ambiguous_metric": false,
+      "trap": false,
+      "runs": 1,
+      "passes": 1,
+      "pass_rate": 1.0,
+      "error_kinds": {},
+      "outcomes": [
+        true
+      ],
+      "pass_at_1": 1.0,
+      "stdev": null,
+      "flaky": false,
+      "majority_pass": true,
+      "clarified_runs": 0
+    },
+    {
+      "task_id": "t27_cancellation_rate_by_year",
+      "categories": [
+        "conditional_aggregate",
+        "time_window",
+        "ratio"
+      ],
+      "difficulty": "medium",
+      "ambiguous_metric": false,
+      "trap": false,
+      "runs": 1,
+      "passes": 1,
+      "pass_rate": 1.0,
+      "error_kinds": {},
+      "outcomes": [
+        true
+      ],
+      "pass_at_1": 1.0,
+      "stdev": null,
+      "flaky": false,
+      "majority_pass": true,
+      "clarified_runs": 0
+    },
+    {
+      "task_id": "t28_median_delivery_days",
+      "categories": [
+        "percentile",
+        "date_arithmetic",
+        "window_function"
+      ],
+      "difficulty": "hard",
+      "ambiguous_metric": false,
+      "trap": false,
+      "runs": 1,
+      "passes": 1,
+      "pass_rate": 1.0,
+      "error_kinds": {},
+      "outcomes": [
+        true
+      ],
+      "pass_at_1": 1.0,
+      "stdev": null,
+      "flaky": false,
+      "majority_pass": true,
+      "clarified_runs": 0
+    },
+    {
+      "task_id": "t29_p90_delivery_days_top_states",
+      "categories": [
+        "percentile",
+        "date_arithmetic",
+        "window_function",
+        "geography"
+      ],
+      "difficulty": "hard",
+      "ambiguous_metric": false,
+      "trap": false,
+      "runs": 1,
+      "passes": 1,
+      "pass_rate": 1.0,
+      "error_kinds": {},
+      "outcomes": [
+        true
+      ],
+      "pass_at_1": 1.0,
+      "stdev": null,
+      "flaky": false,
+      "majority_pass": true,
+      "clarified_runs": 0
+    },
+    {
+      "task_id": "t30_states_with_most_sla_breaches",
+      "categories": [
+        "date_arithmetic",
+        "ratio",
+        "geography",
+        "top_n",
+        "conditional_aggregate"
+      ],
+      "difficulty": "hard",
+      "ambiguous_metric": false,
+      "trap": false,
+      "runs": 1,
+      "passes": 0,
+      "pass_rate": 0.0,
+      "error_kinds": {},
+      "outcomes": [
+        false
+      ],
+      "pass_at_1": 0.0,
+      "stdev": null,
+      "flaky": false,
+      "majority_pass": false,
+      "clarified_runs": 0
+    },
+    {
+      "task_id": "t31_delivery_time_buckets",
+      "categories": [
+        "date_arithmetic",
+        "conditional_aggregate",
+        "aggregate"
+      ],
+      "difficulty": "medium",
+      "ambiguous_metric": false,
+      "trap": false,
+      "runs": 1,
+      "passes": 1,
+      "pass_rate": 1.0,
+      "error_kinds": {},
+      "outcomes": [
+        true
+      ],
+      "pass_at_1": 1.0,
+      "stdev": null,
+      "flaky": false,
+      "majority_pass": true,
+      "clarified_runs": 0
+    },
+    {
+      "task_id": "t32_customers_in_both_2017_and_2018",
+      "categories": [
+        "set_logic",
+        "data_quality_trap",
+        "join"
+      ],
+      "difficulty": "hard",
+      "ambiguous_metric": false,
+      "trap": true,
+      "runs": 1,
+      "passes": 1,
+      "pass_rate": 1.0,
+      "error_kinds": {},
+      "outcomes": [
+        true
+      ],
+      "pass_at_1": 1.0,
+      "stdev": null,
+      "flaky": false,
+      "majority_pass": true,
+      "clarified_runs": 0
+    },
+    {
+      "task_id": "t33_sellers_without_five_star_reviews",
+      "categories": [
+        "set_logic",
+        "reviews",
+        "multi_hop_join",
+        "duplicate_join_trap"
+      ],
+      "difficulty": "hard",
+      "ambiguous_metric": false,
+      "trap": true,
+      "runs": 1,
+      "passes": 1,
+      "pass_rate": 1.0,
+      "error_kinds": {},
+      "outcomes": [
+        true
+      ],
+      "pass_at_1": 1.0,
+      "stdev": null,
+      "flaky": false,
+      "majority_pass": true,
+      "clarified_runs": 0
+    },
+    {
+      "task_id": "t34_same_state_fulfilment_top_states",
+      "categories": [
+        "geography",
+        "multi_hop_join",
+        "conditional_aggregate",
+        "top_n"
+      ],
+      "difficulty": "hard",
+      "ambiguous_metric": false,
+      "trap": false,
+      "runs": 1,
+      "passes": 1,
+      "pass_rate": 1.0,
+      "error_kinds": {},
+      "outcomes": [
+        true
+      ],
+      "pass_at_1": 1.0,
+      "stdev": null,
+      "flaky": false,
+      "majority_pass": true,
+      "clarified_runs": 0
+    },
+    {
+      "task_id": "t35_customers_with_geolocation_match",
+      "categories": [
+        "geography",
+        "duplicate_join_trap",
+        "conditional_aggregate"
+      ],
+      "difficulty": "hard",
+      "ambiguous_metric": false,
+      "trap": true,
+      "runs": 1,
+      "passes": 0,
+      "pass_rate": 0.0,
+      "error_kinds": {},
+      "outcomes": [
+        false
+      ],
+      "pass_at_1": 0.0,
+      "stdev": null,
+      "flaky": false,
+      "majority_pass": false,
+      "clarified_runs": 0
+    },
+    {
+      "task_id": "t36_orders_with_multiple_payment_types",
+      "categories": [
+        "payments",
+        "duplicate_join_trap",
+        "aggregate"
+      ],
+      "difficulty": "medium",
+      "ambiguous_metric": false,
+      "trap": true,
+      "runs": 1,
+      "passes": 1,
+      "pass_rate": 1.0,
+      "error_kinds": {},
+      "outcomes": [
+        true
+      ],
+      "pass_at_1": 1.0,
+      "stdev": null,
+      "flaky": false,
+      "majority_pass": true,
+      "clarified_runs": 0
+    },
+    {
+      "task_id": "t37_average_order_value",
+      "categories": [
+        "ambiguous_metric",
+        "aggregate",
+        "join"
+      ],
+      "difficulty": "hard",
+      "ambiguous_metric": true,
+      "trap": false,
+      "runs": 1,
+      "passes": 0,
+      "pass_rate": 0.0,
+      "error_kinds": {},
+      "outcomes": [
+        false
+      ],
+      "pass_at_1": 0.0,
+      "stdev": null,
+      "flaky": false,
+      "majority_pass": false,
+      "clarified_runs": 0
+    },
+    {
+      "task_id": "t38_best_selling_product",
+      "categories": [
+        "ambiguous_metric",
+        "top_n",
+        "aggregate"
+      ],
+      "difficulty": "hard",
+      "ambiguous_metric": true,
+      "trap": false,
+      "runs": 1,
+      "passes": 0,
+      "pass_rate": 0.0,
+      "error_kinds": {},
+      "outcomes": [
+        false
+      ],
+      "pass_at_1": 0.0,
+      "stdev": null,
+      "flaky": false,
+      "majority_pass": false,
+      "clarified_runs": 0
+    },
+    {
+      "task_id": "t39_average_delivery_time",
+      "categories": [
+        "ambiguous_metric",
+        "date_arithmetic",
+        "aggregate"
+      ],
+      "difficulty": "hard",
+      "ambiguous_metric": true,
+      "trap": false,
+      "runs": 1,
+      "passes": 0,
+      "pass_rate": 0.0,
+      "error_kinds": {},
+      "outcomes": [
+        false
+      ],
+      "pass_at_1": 0.0,
+      "stdev": null,
+      "flaky": false,
+      "majority_pass": false,
+      "clarified_runs": 0
+    },
+    {
+      "task_id": "t40_active_customers_2018",
+      "categories": [
+        "ambiguous_metric",
+        "data_quality_trap",
+        "aggregate"
+      ],
+      "difficulty": "hard",
+      "ambiguous_metric": true,
+      "trap": true,
+      "runs": 1,
+      "passes": 1,
+      "pass_rate": 1.0,
+      "error_kinds": {},
+      "outcomes": [
+        true
+      ],
+      "pass_at_1": 1.0,
+      "stdev": null,
+      "flaky": false,
+      "majority_pass": true,
+      "clarified_runs": 0
+    },
+    {
+      "task_id": "t41_credit_card_installment_profile",
+      "categories": [
+        "payments",
+        "conditional_aggregate",
+        "ratio"
+      ],
+      "difficulty": "medium",
+      "ambiguous_metric": false,
+      "trap": false,
+      "runs": 1,
+      "passes": 0,
+      "pass_rate": 0.0,
+      "error_kinds": {},
+      "outcomes": [
+        false
+      ],
+      "pass_at_1": 0.0,
+      "stdev": null,
+      "flaky": false,
+      "majority_pass": false,
+      "clarified_runs": 0
+    },
+    {
+      "task_id": "t42_distinct_review_ids",
+      "categories": [
+        "reviews",
+        "data_quality_trap",
+        "aggregate"
+      ],
+      "difficulty": "medium",
+      "ambiguous_metric": false,
+      "trap": true,
+      "runs": 1,
+      "passes": 1,
+      "pass_rate": 1.0,
+      "error_kinds": {},
+      "outcomes": [
+        true
+      ],
+      "pass_at_1": 1.0,
+      "stdev": null,
+      "flaky": false,
+      "majority_pass": true,
+      "clarified_runs": 0
+    },
+    {
+      "task_id": "t43_delay_mentions_in_review_comments",
+      "categories": [
+        "reviews",
+        "data_quality_trap",
+        "aggregate"
+      ],
+      "difficulty": "medium",
+      "ambiguous_metric": false,
+      "trap": true,
+      "runs": 1,
+      "passes": 0,
+      "pass_rate": 0.0,
+      "error_kinds": {},
+      "outcomes": [
+        false
+      ],
+      "pass_at_1": 0.0,
+      "stdev": null,
+      "flaky": false,
+      "majority_pass": false,
+      "clarified_runs": 0
+    }
+  ],
+  "statistics": {
+    "pass_at_1_mean": 0.6977,
+    "accuracy_ci95_runs": [
+      0.5489,
+      0.814
+    ],
+    "per_run_accuracy_mean": 0.6977,
+    "per_run_accuracy_stdev": null,
+    "task_majority_accuracy": 0.6977,
+    "task_majority_ci95": [
+      0.5489,
+      0.814
+    ],
+    "flaky_tasks": [],
+    "cost_per_correct_usd": null,
+    "tokens_per_correct": 8846.8,
+    "caveat": "Intervals treat runs as independent and tasks as a random sample; both are only roughly true. With few tasks they are wide and approximate. See docs/eval.md."
+  },
+  "clarification": {
+    "ambiguous_tasks": 5,
+    "n_runs": 5,
+    "clarified_runs": 1,
+    "clarified_rate": 0.2,
+    "correct_runs": 1,
+    "correct_rate": 0.2,
+    "clarified_and_correct": 0,
+    "clarified_not_correct": 1,
+    "not_clarified_correct": 1,
+    "assumed_defaults": {
+      "revenue = revenue_incl_freight (assumed default)": 1
+    }
+  },
+  "pipeline": {
+    "mean_steps": 1.02,
+    "status_counts": {
+      "succeeded": 43
+    },
+    "answer_source": [
+      "artifact"
+    ]
+  }
+}
