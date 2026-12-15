@@ -4,8 +4,10 @@
     uv run python -m dataworker.text2sql.retrieval_eval --write-doc docs/schema-retrieval-v2.md
 
 Datasets: the linking fixture (14 Olist questions), the 15 original Olist gold tasks (tuning
-set), the 28 gold tasks added later (held-out, never seen while tuning) and a toy retail/HR schema
-(6 tables, 15 questions, split ``dev`` / ``heldout``: only ``dev`` was used while tuning).
+set), the 28 gold tasks added later (held out when v2 was first tuned; the recall work in
+``docs/schema-retrieval-v2.md`` tuned on them, so they are a tuning set now), a toy retail/HR
+schema (6 tables, 15 questions, split ``dev`` / ``heldout``) and two *fresh* sets written before the
+recall work and never tuned on: 12 Olist questions and 8 toy questions.
 Variants: v1 with its built-in Olist synonyms, v1 without synonyms, v2 with
 generic synonyms only, v2 with the Olist synonym table on top.
 """
@@ -36,6 +38,8 @@ MARK_START = "<!-- retrieval-eval:start -->"
 MARK_END = "<!-- retrieval-eval:end -->"
 
 
+FRESH_OLIST = "linking_cases_fresh.json"
+FRESH_TOY = "toy_retail_cases_fresh.json"
 TUNING_GOLD_IDS = re.compile(r"^t(0[1-9]|1[0-5])_")  # the original 15 tasks v2 was tuned on
 
 
@@ -84,7 +88,11 @@ def datasets(*, include_heldout: bool = True) -> list[Dataset]:
         Dataset("toy retail/HR dev (8)", [i for i in toy_all if i["split"] == "dev"], toy),
     ]
     if include_heldout:
-        out.insert(2, Dataset("gold held-out (28)", gold_items(held_out=True), ol))
+        out.insert(2, Dataset("gold t16-t43 (28, tuning set 2)", gold_items(held_out=True), ol))
+        out.append(Dataset("fresh olist (12, untouched)", load_items(FIXTURES / FRESH_OLIST), ol))
+        out.append(
+            Dataset("fresh toy retail/HR (8, untouched)", load_items(FIXTURES / FRESH_TOY), toy)
+        )
         out.append(
             Dataset(
                 "toy retail/HR held-out (7)", [i for i in toy_all if i["split"] == "heldout"], toy

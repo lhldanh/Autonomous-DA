@@ -1,7 +1,7 @@
 """Floors for v2 vs v1 (ADA-146). Margins are asserted well under the measured gap so the test
 fails on a real regression, not on noise; the report in docs/schema-retrieval-v2.md has the exact
-numbers. Remember the tuning bias: the Olist sets were visible while v2 was built, only the toy
-held-out split was not tuned on."""
+numbers. Remember the tuning bias: the 14 + 15 + 28 Olist questions and the toy dev split were
+visible while v2 was built; only the toy held-out split and the two fresh sets were not tuned on."""
 
 from __future__ import annotations
 
@@ -16,6 +16,8 @@ from dataworker.text2sql.linking_eval import (
     slice_size,
 )
 from dataworker.text2sql.retrieval_eval import (
+    FRESH_OLIST,
+    FRESH_TOY,
     MARK_END,
     MARK_START,
     datasets,
@@ -74,17 +76,40 @@ def test_gold_floor_v2_keeps_recall_and_improves_precision() -> None:
 
 
 @pytest.mark.skipif(not GOLD.is_dir(), reason="gold tasks not on this branch")
-def test_gold_held_out_is_reported_not_gated() -> None:
-    """The 28 tasks added after tuning: v1 vs v2 are reported in the doc, with no floor."""
+def test_gold_28_floors_now_a_tuning_set() -> None:
+    """t16..t43: the recall work (entities, metrics, low-signal widening) was tuned on these, so
+    they are a tuning set and gated; the untouched numbers are the fresh sets below."""
     items = gold_items(held_out=True)
     assert len(items) == 28 and not {i["id"] for i in items} & {
         i["id"] for i in gold_items(held_out=False)
     }
     lk = olist_linkers()
-    for name in ("v1 (olist synonyms)", "v2 (+ olist synonyms)"):
-        m = _m(items, lk[name])
-        assert all(0.0 <= m[key] <= 1.0 for key in ("table_recall", "column_recall"))
-    assert "### gold held-out (28)" in report()
+    v1 = _m(items, lk["v1 (olist synonyms)"])
+    for name in ("v2 (+ olist synonyms)", "v2 (generic synonyms)"):
+        v2 = _m(items, lk[name])
+        assert v2["table_recall"] >= 0.97
+        assert v2["column_recall"] >= 0.9
+        assert v2["table_precision"] >= 0.65
+        assert v2["table_precision"] >= v1["table_precision"] + 0.1
+        assert v2["column_precision"] >= v1["column_precision"] + 0.1
+    assert _m(items, lk["v2 (+ olist synonyms)"])["table_recall"] >= v1["table_recall"] - 0.02
+
+
+def test_fresh_sets_are_reported_not_gated() -> None:
+    """Written before the recall work and never tuned on: the doc reports them, no floor."""
+    olist = load_items(FIXTURES / FRESH_OLIST)
+    toy = load_items(FIXTURES / FRESH_TOY)
+    assert len(olist) == 12 and len(toy) == 8
+    assert {i["question"] for i in olist}.isdisjoint(
+        {i["question"] for i in gold_items(held_out=True) + gold_items(held_out=False)}
+    )
+    for items, lk in ((olist, olist_linkers()), (toy, toy_linkers())):
+        for linker in lk.values():
+            m = _m(items, linker)
+            assert all(0.0 <= m[key] <= 1.0 for key in ("table_recall", "column_recall"))
+    text = report()
+    assert "### fresh olist (12, untouched)" in text
+    assert "### fresh toy retail/HR (8, untouched)" in text
 
 
 def test_olist_fixture_floor() -> None:
@@ -135,4 +160,4 @@ def test_report_cli(capsys: pytest.CaptureFixture[str], tmp_path: Path) -> None:
     assert main(["--write-doc", str(doc)]) == 0
     assert "STALE" not in doc.read_text() and doc.read_text().endswith("y\n")
     assert len(datasets(include_heldout=False)) == 3
-    assert len(datasets()) == 5
+    assert len(datasets()) == 7

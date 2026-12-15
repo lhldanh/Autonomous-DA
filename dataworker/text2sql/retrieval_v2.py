@@ -72,6 +72,7 @@ from dataworker.text2sql.linking import (
     SliceTable,
     TableDesc,
 )
+from dataworker.text2sql.semantic import MetricDef, SemanticLayer, default_layer
 from dataworker.text2sql.text import BM25, Retriever, split_identifier, stem, tokenize
 
 # ---------------------------------------------------------------------------------------------
@@ -91,6 +92,13 @@ class V2Config(BaseModel):
     col_rel_score: float = Field(default=0.3, ge=0.0, le=1.0)  # vs best column of the slice
     keep_primary_keys: bool = False  # PKs of seed tables (join keys are always kept)
     ambiguity_damp: float = Field(default=0.35, ge=0.0, le=1.0)
+    # recall layers (all deterministic, see ``SchemaLinkerV2._augment``)
+    use_entities: bool = True  # plural / person nouns name an entity table -> seed it
+    use_metrics: bool = True  # semantic-layer metrics seed their tables and columns
+    widen_low_signal: bool = True  # few terms or a small margin: widen via metrics / neighbours
+    max_extra_tables: int = Field(default=3, ge=0)  # augmentation seeds beyond ``k_tables``
+    low_signal_terms: int = Field(default=3, ge=1)  # <= this many core terms: low signal
+    low_signal_margin: float = Field(default=0.15, ge=0.0, le=1.0)  # top-2 table score gap
 
 
 # Field weights for the evidence of a (term, table) pair.
@@ -209,6 +217,70 @@ GENERIC_SYNONYMS: dict[str, str] = {
 }
 
 OLIST_SYNONYMS: dict[str, str] = dict(DEFAULT_SYNONYMS)  # the v1 table, for like-for-like runs
+
+# Entity nouns: words that name *the things being counted or listed* without being a table name.
+# word -> singular head noun; the head noun resolves to the table whose name ends with it
+# (``customer`` -> ``customers``). Person words are the ones the doc calls "customers as people".
+ENTITY_ALIASES: dict[str, str] = {
+    **dict.fromkeys(
+        (
+            "people",
+            "person",
+            "persons",
+            "buyer",
+            "buyers",
+            "shopper",
+            "shoppers",
+            "client",
+            "clients",
+            "consumer",
+            "consumers",
+            "purchaser",
+            "purchasers",
+            "patron",
+            "patrons",
+            "user",
+            "users",
+        ),
+        "customer",
+    ),
+    **dict.fromkeys(
+        (
+            "cashier",
+            "cashiers",
+            "clerk",
+            "clerks",
+            "associate",
+            "associates",
+            "manager",
+            "managers",
+        ),
+        "employee",
+    ),
+    **dict.fromkeys(("merchant", "merchants", "vendor", "vendors"), "seller"),
+}
+# Questions that count / list the entity itself want its stable person/entity identifier.
+_ENTITY_COUNT_CUES = frozenset(
+    {
+        "unique",
+        "distinct",
+        "active",
+        "repeat",
+        "returning",
+        "cohort",
+        "retention",
+        "retained",
+        "churn",
+        "people",
+        "person",
+        "persons",
+        "many",
+        "number",
+        "count",
+        "new",
+    }
+)
+_ENTITY_ID_WORDS = frozenset({"unique", "person", "people", "stable"})
 
 _TIME_WORDS = frozenset(
     {
@@ -748,10 +820,23 @@ class SchemaLinkerV2:
         index: SchemaIndexV2,
         config: V2Config | None = None,
         synonyms: Mapping[str, str] | None = None,
+        semantic: SemanticLayer | None = None,
     ) -> None:
         self.index = index
         self.config = config or V2Config()
         self._synonyms = dict(GENERIC_SYNONYMS if synonyms is None else synonyms)
+        self.semantic = semantic
+        self._metric_terms: dict[str, set[str]] = {}
+        if semantic is not None:
+            known = {t.lower() for t in index.names}
+            for m in semantic.metrics.values():
+                if not set(map(str.lower, m.tables)) <= known:
+                    continue  # a metric of another schema
+                words = [m.name.replace("_", " "), *m.aliases]
+                self._metric_terms[m.name] = {
+                    t for w in words for t in tokenize(w) if t not in QUERY_NOISE
+                }
+        self._forced: dict[str, str] = {}
 
     # -- public API (v1-compatible) -----------------------------------------------------------
 
@@ -765,8 +850,18 @@ class SchemaLinkerV2:
         )
         ev = self._evidence(plan, cfg)
         seeds, scores, gains = self._select(plan, ev, cfg)
+        self._forced = {}
+        reasons: dict[str, str] = {}
+        if seeds or cfg.use_entities or cfg.use_metrics:
+            extra = self._augment(question, plan, ev, seeds, scores, cfg)
+            for n, why in extra.items():
+                if n not in seeds:
+                    seeds.append(n)
+                    gains[n] = 0.0
+                    reasons[n] = why
         if not seeds:
             return SliceV2(question=question)
+        self._reasons = reasons
         bridges, paths, notes = self._expand(seeds, cfg)
         names = [*seeds, *bridges]
         joins, warnings = self._joins(names, paths)
@@ -949,6 +1044,159 @@ class SchemaLinkerV2:
             for t, v in out.ev[best].items():
                 covered[t] = max(covered[t], v)
         return picked, total, gains
+
+    # -- 2b. recall layers: entities, metrics, low-signal widening ---------------------------------
+
+    def _entity_tables(self, question: str) -> dict[str, str]:
+        """Tables the question names as an entity set: ``customers``, ``order items``, aliases
+        (``people``, ``shoppers`` -> customers; ``cashiers`` -> employees). Only plural names
+        count (a singular noun is usually a modifier: "the customer state")."""
+        words = re.findall(r"[a-z]+", question.lower())
+        out: dict[str, str] = {}
+        for n in self.index.names:
+            parts = split_identifier(n)
+            if not parts or not parts[-1].endswith("s") or parts[-1].endswith("ss"):
+                continue
+            if _contains(words, parts):
+                out[n] = f"entity: the question names {' '.join(parts)}"
+        for w in words:
+            head = ENTITY_ALIASES.get(w)
+            if head is None:
+                continue
+            hits = [
+                n
+                for n in self.index.names
+                if (p := split_identifier(n)) and stem(p[-1]) == stem(head) and p[-1].endswith("s")
+            ]
+            if len(hits) == 1:
+                out.setdefault(hits[0], f"entity: '{w}' means {head}")
+        return out
+
+    def _metric_columns(self, m: MetricDef) -> list[str]:
+        """``table.column`` references of a metric's expression and filters (aliases from joins)."""
+        idx = self.index
+        text = " ".join([*m.joins])
+        alias: dict[str, str] = {}
+        for t in m.tables:
+            hit = re.search(rf"\b{re.escape(t)}\s+(?!JOIN\b|ON\b)(\w+)", text, re.IGNORECASE)
+            if hit:
+                alias[hit.group(1).lower()] = t
+        alias.update({t.lower(): t for t in m.tables})
+        out: list[str] = []
+        for a, c in re.findall(
+            r"\b([A-Za-z_]\w*)\.([A-Za-z_]\w*)\b", " ".join([m.expression, *m.filters])
+        ):
+            t = alias.get(a.lower())
+            if (
+                t
+                and t in idx.tables
+                and any(col.name.lower() == c.lower() for col in idx.tables[t])
+            ):
+                out.append(f"{t}.{c.lower()}")
+        return out
+
+    def _augment(
+        self,
+        question: str,
+        plan: QueryPlan,
+        ev: _Eval,
+        seeds: list[str],
+        scores: dict[str, float],
+        cfg: V2Config,
+    ) -> dict[str, str]:
+        """Extra seed tables (with a reason) from the entity and metric layers.
+
+        1. **Entities**: a plural table name or a person/role noun in the question seeds that
+           table even when other tables already explain its words (``customers`` next to
+           ``order_delivered_customer_date``). When the question counts or lists those people
+           ("unique", "active", "repeat", "cohort"), the table's stable identifier column is kept.
+        2. **Metrics**: metrics the question names (aliases) seed their tables and keep the columns
+           of their expression and filters. An ambiguity-flagged term seeds its default
+           interpretation, and *every* candidate interpretation in low-signal questions.
+        3. **Low signal**: with few core terms or a small top-2 margin, the metrics whose
+           names/aliases share the most terms with the question seed their tables; with no metric
+           match the confident relationship neighbours of the top table (with their own evidence).
+        """
+        idx = self.index
+        extra: dict[str, str] = {}
+        budget = cfg.max_extra_tables
+
+        def add(table: str, why: str) -> None:
+            if table in seeds or table in extra or table not in idx.tables:
+                return
+            if len(extra) < budget:
+                extra[table] = why
+
+        words = set(re.findall(r"[a-z]+", question.lower()))
+        if cfg.use_entities:
+            ents = self._entity_tables(question)
+            for n, why in ents.items():
+                add(n, why)
+            cue = {stem(w) for w in words} & {stem(c) for c in _ENTITY_COUNT_CUES}
+            if cue:
+                mentioned = set(ents) | {
+                    n
+                    for n in seeds
+                    if any(plan.terms.get(stem(p), 0.0) >= 1.0 for p in split_identifier(n))
+                }
+                for n in mentioned:
+                    for c in idx.tables[n]:
+                        toks = set(tokenize(c.description)) | set(_name_tokens(c.name))
+                        if (
+                            not c.is_pk
+                            and not c.is_fk
+                            and toks & {stem(x) for x in _ENTITY_ID_WORDS}
+                        ):
+                            self._forced[c.ref] = "entity identifier"
+        sem = self.semantic
+        if not (cfg.use_metrics and sem is not None):
+            return extra
+        core = [t for t, w in plan.terms.items() if w >= 1.0]
+        ranked = sorted(scores.values(), reverse=True)
+        small_margin = (
+            len(ranked) >= 2
+            and ranked[0] > 0
+            and ranked[1] >= (1.0 - cfg.low_signal_margin) * ranked[0]
+        )
+        low = cfg.widen_low_signal and (len(core) <= cfg.low_signal_terms or small_margin)
+
+        def take(m: MetricDef, why: str, columns: bool = True) -> None:
+            for t in m.tables:
+                add(next((n for n in idx.names if n.lower() == t.lower()), t), why)
+            if columns:
+                for ref in self._metric_columns(m):
+                    self._forced.setdefault(ref, f"metric {m.name}")
+
+        explicit = sem.resolve_metrics(question)
+        for m in explicit:
+            take(m, f"metric {m.name}")
+        for amb in sem.ambiguity(question):
+            names = [c.name for c in amb.candidates]
+            pick = amb.default if amb.default in names else names[0]
+            for m in amb.candidates:
+                if m.name == pick:
+                    take(m, f"metric {m.name} (default for '{amb.term}')")
+                elif low:
+                    take(m, f"metric {m.name} (candidate for ambiguous '{amb.term}')", False)
+        if low and not explicit:
+            stems = set(core)
+            overlap = {n: len(stems & t) for n, t in self._metric_terms.items()}
+            best = max(overlap.values(), default=0)
+            if best > 0:
+                for n, o in sorted(overlap.items()):
+                    if o == best:
+                        take(sem.get(n), f"low signal: metric {n} shares terms with the question")
+            elif seeds:
+                top = max(seeds, key=lambda x: (scores.get(x, 0.0), x))
+                near = [
+                    (sum(ev.ev[n].values()), n)
+                    for n, e in idx.edges[top].items()
+                    if e.candidate.confidence >= 0.8 and n not in seeds
+                ]
+                for v, n in sorted(near, key=lambda x: (-x[0], x[1]))[:2]:
+                    if v > 0:
+                        add(n, f"low signal: relationship neighbour of {top}")
+        return extra
 
     # -- 3. relationship expansion --------------------------------------------------------------
 
@@ -1138,7 +1386,9 @@ class SchemaLinkerV2:
         # always: pinned and value-matched columns, then the best time column of the slice
         for n in names:
             for c in idx.tables[n]:
-                if n in seeds and (out.col_why.get(c.ref, set()) & {"pinned", "value"}):
+                if (n in seeds and (out.col_why.get(c.ref, set()) & {"pinned", "value"})) or (
+                    n in seeds and c.ref in self._forced
+                ):
                     kept.add(c.ref)
         if plan.time_cue > 0:
             dates = sorted(
@@ -1189,7 +1439,8 @@ class SchemaLinkerV2:
                     description=idx.table_desc[n],
                     score=round(scores.get(n, 0.0), 3),
                     reason=(
-                        f"coverage gain={gains[n]:.2f}; matched: {', '.join(matched)}"
+                        getattr(self, "_reasons", {}).get(n)
+                        or f"coverage gain={gains[n]:.2f}; matched: {', '.join(matched)}"
                         if is_seed
                         else "relationship bridge between selected tables"
                     ),
@@ -1222,6 +1473,7 @@ def make_linker(
     value_samples: Mapping[str, Sequence[Any]] | None = None,
     config: LinkerConfig | V2Config | None = None,
     retriever_factory: RetrieverFactory | None = None,
+    semantic: SemanticLayer | None = None,
 ) -> SchemaLinker | SchemaLinkerV2:
     """``version="v1"`` -> the BM25 ``SchemaLinker``; ``"v2"`` -> :class:`SchemaLinkerV2`.
 
@@ -1251,10 +1503,13 @@ def make_linker(
         retriever_factory=retriever_factory or _bm25_factory,
         value_samples=value_samples,
     )
-    return SchemaLinkerV2(index, config, synonyms)
+    if semantic is None and descriptions is None:
+        semantic = default_layer()  # the Olist metric registry; other schemas pass their own
+    return SchemaLinkerV2(index, config, synonyms, semantic)
 
 
 __all__ = [
+    "ENTITY_ALIASES",
     "GENERIC_SYNONYMS",
     "OLIST_SYNONYMS",
     "Linker",
