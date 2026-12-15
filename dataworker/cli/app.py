@@ -1,0 +1,235 @@
+"""``python -m dataworker.cli run | trace | export-fixture`` (stdlib argparse, no new dependency).
+
+The commands are written against a small `Runtime` protocol so the whole CLI runs offline in
+tests with fakes; `dataworker.cli.runtime.PostgresRuntime` is the real one (Postgres + Spark JDBC
++ an OpenAI-compatible model) and is only imported when a command needs it.
+
+Exit codes: 0 done, 1 run failed, 2 usage error or not confirmed, 3 a clarification is pending,
+4 finished with a partial report.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+import uuid
+from collections.abc import Callable, Sequence
+from pathlib import Path
+from typing import Any, Protocol, TextIO
+
+from dataworker.cli.fixture import FixtureError, build_fixture, load_fixture, write_fixture
+from dataworker.cli.trace import events_as_json, render_trace
+from dataworker.events import EventRecord, default_redact
+from dataworker.orchestrator.state import MAX_OBJECTIVE
+from dataworker.pipeline import Pipeline, PipelineResult
+from dataworker.runs import RunManager, derive_run_id
+
+OK, FAILED, USAGE, NEEDS_INPUT, PARTIAL = 0, 1, 2, 3, 4
+Ask = Callable[[str], str | None]  # clarification question -> answer (None: cannot ask)
+
+
+class Runtime(Protocol):
+    """What the CLI needs from the outside world."""
+
+    def describe(self) -> str:
+        """One line shown before a run (model, data source); never contains secrets."""
+        ...
+
+    def run(self, objective: str, *, run_id: str, ask: Ask) -> PipelineResult: ...
+
+    def events(self, run_id: str) -> list[EventRecord]: ...
+
+
+RuntimeFactory = Callable[[argparse.Namespace], Runtime]
+
+
+def drive(
+    pipeline: Pipeline,
+    objective: str,
+    ask: Ask,
+    *,
+    manager: RunManager | None = None,
+    params: dict[str, Any] | None = None,
+    run_config: dict[str, Any] | None = None,
+) -> PipelineResult:
+    """Run to completion, relaying clarification questions to `ask` until it declines."""
+    result = pipeline.run(objective, manager=manager, params=params, run_config=run_config)
+    while result.status == "paused" and result.question is not None:
+        answer = ask(result.question)
+        if answer is None:
+            break
+        result = pipeline.answer(answer, manager=manager)
+    return result
+
+
+def new_run_id(objective: str) -> str:
+    return derive_run_id(objective, idempotency_key=uuid.uuid4().hex)
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="python -m dataworker.cli", description=__doc__)
+    sub = p.add_subparsers(dest="command", required=True)
+
+    run = sub.add_parser("run", help="run an analysis objective end to end")
+    run.add_argument("objective", help="the question or analysis to perform")
+    run.add_argument("--yes", "-y", action="store_true", help="do not ask for confirmation")
+    run.add_argument("--run-id", help="use this run id (default: a fresh one)")
+    run.add_argument("--json", action="store_true", help="print one JSON object, not markdown")
+    run.add_argument("--trace", action="store_true", help="print the event timeline afterwards")
+    run.add_argument(
+        "--artifacts-dir", type=Path, default=Path(".dataworker/artifacts"), help="result store"
+    )
+
+    trace = sub.add_parser("trace", help="print the event timeline of a run")
+    trace.add_argument("run_id", nargs="?", help="run id (omit with --fixture)")
+    trace.add_argument("--fixture", type=Path, help="render an exported fixture instead")
+    trace.add_argument("--json", action="store_true", help="events as JSON")
+    trace.add_argument("-v", "--verbose", action="store_true", help="show redacted payloads")
+
+    export = sub.add_parser("export-fixture", help="save a run as a replay demo fixture")
+    export.add_argument("run_id")
+    export.add_argument("--out", type=Path, required=True, help="output .json path")
+    return p
+
+
+def _err(msg: str) -> None:
+    print(msg, file=sys.stderr)
+
+
+def _ask_user(stdin: TextIO, stdout: TextIO) -> Ask:
+    def ask(question: str) -> str | None:
+        stdout.write(f"\nThe analyst needs a clarification: {question}\n> ")
+        stdout.flush()
+        line = stdin.readline()
+        return line.strip() or None if line else None
+
+    return ask
+
+
+def _confirm(runtime: Runtime, objective: str, stdin: TextIO, stdout: TextIO) -> bool:
+    stdout.write(f"{runtime.describe()}\nObjective: {objective}\nRun now? [y/N] ")
+    stdout.flush()
+    return stdin.readline().strip().lower() in ("y", "yes")
+
+
+def cmd_run(args: argparse.Namespace, runtime: Runtime, stdin: TextIO, stdout: TextIO) -> int:
+    objective = " ".join(args.objective.split())
+    if not objective:
+        _err("error: the objective is empty")
+        return USAGE
+    if len(objective) > MAX_OBJECTIVE:
+        _err(f"error: the objective is {len(objective)} characters; the limit is {MAX_OBJECTIVE}")
+        return USAGE
+    interactive = stdin.isatty() and not args.yes
+    if not args.yes:
+        if not stdin.isatty():
+            _err("error: not a terminal; pass --yes to run without confirmation")
+            return USAGE
+        if not _confirm(runtime, objective, stdin, stdout):
+            _err("aborted")
+            return USAGE
+    run_id = args.run_id or new_run_id(objective)
+    ask: Ask = _ask_user(stdin, stdout) if interactive else (lambda _q: None)
+    try:
+        result = runtime.run(objective, run_id=run_id, ask=ask)
+    except Exception as exc:
+        message = str(default_redact(f"{type(exc).__name__}: {exc}"))
+        _err(f"error: run {run_id} failed: {message}")
+        _err(f"see what happened: python -m dataworker.cli trace {run_id}")
+        return FAILED
+
+    if args.json:
+        stdout.write(
+            json.dumps(
+                {
+                    "run_id": result.run_id,
+                    "status": result.status,
+                    "report_kind": result.report_kind,
+                    "report": result.report,
+                    "question": result.question,
+                    "errors": list(result.errors),
+                },
+                indent=2,
+            )
+            + "\n"
+        )
+    elif result.status == "paused":
+        _err(f"run {run_id} needs a clarification: {result.question}")
+    else:
+        stdout.write((result.report or "") + "\n")
+        _err(f"run {run_id}: {result.status}")
+    if args.trace:
+        out = sys.stderr if args.json else stdout
+        out.write("\n" + render_trace(runtime.events(run_id)) + "\n")
+    return {"succeeded": OK, "partial": PARTIAL, "paused": NEEDS_INPUT}.get(result.status, FAILED)
+
+
+def cmd_trace(args: argparse.Namespace, get_runtime: Callable[[], Runtime], out: TextIO) -> int:
+    if args.fixture is not None:
+        try:
+            events = load_fixture(args.fixture).events
+        except (OSError, FixtureError) as exc:
+            _err(f"error: {exc}")
+            return USAGE
+    elif args.run_id:
+        events = get_runtime().events(args.run_id)
+        if not events:
+            _err(f"error: no events recorded for run {args.run_id!r}")
+            return FAILED
+    else:
+        _err("error: give a run id or --fixture")
+        return USAGE
+    if args.json:
+        out.write(json.dumps(events_as_json(events), indent=2) + "\n")
+    else:
+        out.write(render_trace(events, verbose=args.verbose) + "\n")
+    return OK
+
+
+def cmd_export(args: argparse.Namespace, get_runtime: Callable[[], Runtime]) -> int:
+    events = get_runtime().events(args.run_id)
+    if not events:
+        _err(f"error: no events recorded for run {args.run_id!r}")
+        return FAILED
+    try:
+        fixture = build_fixture(events)
+        write_fixture(args.out, fixture)
+    except (OSError, FixtureError) as exc:
+        _err(f"error: {exc}")
+        return FAILED
+    run = fixture["run"]
+    _err(f"wrote {args.out}: {len(fixture['events'])} events, outcome {run['outcome']}")
+    return OK
+
+
+def default_runtime_factory(args: argparse.Namespace) -> Runtime:
+    from dataworker.cli.runtime import PostgresRuntime
+
+    return PostgresRuntime(
+        artifacts_dir=getattr(args, "artifacts_dir", Path(".dataworker/artifacts"))
+    )
+
+
+def main(
+    argv: Sequence[str] | None = None,
+    *,
+    runtime_factory: RuntimeFactory = default_runtime_factory,
+    stdin: TextIO | None = None,
+    stdout: TextIO | None = None,
+) -> int:
+    args = build_parser().parse_args(argv)
+    in_stream: TextIO = stdin if stdin is not None else sys.stdin
+    out_stream: TextIO = stdout if stdout is not None else sys.stdout
+    cache: list[Runtime] = []
+
+    def get_runtime() -> Runtime:
+        if not cache:
+            cache.append(runtime_factory(args))
+        return cache[0]
+
+    if args.command == "run":
+        return cmd_run(args, get_runtime(), in_stream, out_stream)
+    if args.command == "trace":
+        return cmd_trace(args, get_runtime, out_stream)
+    return cmd_export(args, get_runtime)
