@@ -26,7 +26,9 @@ def spark():
     pytest.importorskip("pyspark")
     from dataworker.connectors.spark_session import SparkSettings, get_spark_session
 
-    return get_spark_session(SparkSettings(packages=None, shuffle_partitions=2))
+    # The first call fixes the session config, so keep the JDBC driver when JDBC tests will run.
+    packages = SparkSettings().packages if os.environ.get("DW_TEST_JDBC_URL") else None
+    return get_spark_session(SparkSettings(packages=packages, shuffle_partitions=2))
 
 
 @pytest.fixture(scope="module")
@@ -137,7 +139,10 @@ JDBC_URL = os.environ.get("DW_TEST_JDBC_URL")
 
 @pytest.mark.skipif(not JDBC_URL, reason="set DW_TEST_JDBC_URL/USER/PASSWORD (read-only Postgres)")
 class TestJdbcContract(ConnectorContract):
-    """Needs Postgres with an ``orders`` table (3+ rows, order_id, status) and the driver jar."""
+    """Needs Postgres with an ``orders(order_id, status)`` table (3+ rows) readable by the role.
+
+    Set DW_TEST_JDBC_SCHEMA if it is not in ``public``.
+    """
 
     @pytest.fixture
     def connector(self):
@@ -151,6 +156,7 @@ class TestJdbcContract(ConnectorContract):
         c = SparkJdbcConnector(
             JdbcSource(
                 url=JDBC_URL or "",
+                schema_name=os.environ.get("DW_TEST_JDBC_SCHEMA", "public"),
                 user=os.environ.get("DW_TEST_JDBC_USER", ""),
                 password=SecretStr(os.environ.get("DW_TEST_JDBC_PASSWORD", "")),
                 tables=["orders"],
