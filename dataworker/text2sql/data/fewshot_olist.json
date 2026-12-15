@@ -1,0 +1,170 @@
+{
+  "version": 1,
+  "dataset": "olist",
+  "examples": [
+    {
+      "id": "avg_weight_by_category",
+      "cluster": "aggregate_join",
+      "tags": [
+        "category",
+        "translation",
+        "left join",
+        "average",
+        "weight"
+      ],
+      "question": "What is the average product weight in grams for each English category name? Keep products whose category has no translation.",
+      "sql": "SELECT\n  COALESCE(t.product_category_name_english, p.product_category_name, 'unknown') AS category,\n  ROUND(AVG(p.product_weight_g), 1) AS avg_weight_g,\n  COUNT(*) AS products\nFROM products AS p\nLEFT JOIN product_category_translation AS t\n  ON p.product_category_name = t.product_category_name\nGROUP BY\n  1\nORDER BY\n  avg_weight_g DESC\nLIMIT 20"
+    },
+    {
+      "id": "seller_state_item_share",
+      "cluster": "window",
+      "tags": [
+        "share",
+        "percentage",
+        "window",
+        "seller",
+        "state",
+        "items"
+      ],
+      "question": "What share of all sold items comes from each seller state? Return the state, item count and the percentage of the total.",
+      "sql": "SELECT\n  s.seller_state,\n  COUNT(*) AS items,\n  ROUND(100 * TRY_DIVIDE(COUNT(*), SUM(COUNT(*)) OVER ()), 2) AS pct_of_items\nFROM order_items AS oi\nJOIN sellers AS s\n  ON oi.seller_id = s.seller_id\nGROUP BY\n  s.seller_state\nORDER BY\n  items DESC"
+    },
+    {
+      "id": "monthly_running_gmv",
+      "cluster": "window",
+      "tags": [
+        "running total",
+        "cumulative",
+        "month",
+        "window",
+        "gmv",
+        "trend"
+      ],
+      "question": "Show the cumulative item price per month over the whole period, excluding canceled orders.",
+      "sql": "WITH monthly AS (\n  SELECT\n    DATE_TRUNC('MONTH', o.order_purchase_timestamp) AS month,\n    SUM(oi.price) AS gmv\n  FROM orders AS o\n  JOIN order_items AS oi\n    ON oi.order_id = o.order_id\n  WHERE\n    o.order_status <> 'canceled'\n  GROUP BY\n    1\n)\nSELECT\n  DATE_FORMAT(month, 'yyyy-MM') AS month,\n  gmv,\n  SUM(gmv) OVER (ORDER BY month) AS cumulative_gmv\nFROM monthly\nORDER BY\n  month"
+    },
+    {
+      "id": "delivery_days_by_state",
+      "cluster": "dates",
+      "tags": [
+        "delivery time",
+        "days",
+        "datediff",
+        "state",
+        "average",
+        "delivered"
+      ],
+      "question": "What is the average number of days from purchase to delivery for each customer state, for delivered orders only?",
+      "sql": "SELECT\n  c.customer_state,\n  ROUND(AVG(DATEDIFF(o.order_delivered_customer_date, o.order_purchase_timestamp)), 2) AS avg_days,\n  COUNT(*) AS orders\nFROM orders AS o\nJOIN customers AS c\n  ON o.customer_id = c.customer_id\nWHERE\n  o.order_status = 'delivered' AND NOT o.order_delivered_customer_date IS NULL\nGROUP BY\n  c.customer_state\nORDER BY\n  avg_days DESC"
+    },
+    {
+      "id": "avg_order_value_fanout_safe",
+      "cluster": "dedupe_fanout",
+      "tags": [
+        "fan-out",
+        "order value",
+        "payments",
+        "items",
+        "per order",
+        "average"
+      ],
+      "question": "For each payment type of the first payment, compare the average item total and the average amount paid per order.",
+      "sql": "WITH items AS (\n  SELECT\n    order_id,\n    SUM(price) AS item_total\n  FROM order_items\n  GROUP BY\n    order_id\n), pay AS (\n  SELECT\n    order_id,\n    SUM(payment_value) AS paid\n  FROM order_payments\n  GROUP BY\n    order_id\n), first_pay AS (\n  SELECT\n    order_id,\n    payment_type\n  FROM order_payments\n  WHERE\n    payment_sequential = 1\n)\nSELECT\n  f.payment_type,\n  ROUND(AVG(i.item_total), 2) AS avg_item_total,\n  ROUND(AVG(p.paid), 2) AS avg_paid\nFROM first_pay AS f\nJOIN items AS i\n  ON i.order_id = f.order_id\nJOIN pay AS p\n  ON p.order_id = f.order_id\nGROUP BY\n  f.payment_type\nORDER BY\n  avg_paid DESC"
+    },
+    {
+      "id": "latest_review_distribution",
+      "cluster": "dedupe_fanout",
+      "tags": [
+        "review",
+        "dedupe",
+        "latest",
+        "score",
+        "distribution",
+        "row_number"
+      ],
+      "question": "How many orders have each review score when only the most recent review of each order counts?",
+      "sql": "WITH ranked AS (\n  SELECT\n    order_id,\n    review_score,\n    ROW_NUMBER() OVER (PARTITION BY order_id ORDER BY review_answer_timestamp DESC, review_pk DESC) AS rn\n  FROM order_reviews\n  WHERE\n    NOT review_score IS NULL\n)\nSELECT\n  review_score,\n  COUNT(*) AS orders\nFROM ranked\nWHERE\n  rn = 1\nGROUP BY\n  review_score\nORDER BY\n  review_score"
+    },
+    {
+      "id": "repeat_buyers",
+      "cluster": "aggregate_join",
+      "tags": [
+        "repeat",
+        "customers",
+        "more than one order",
+        "unique",
+        "having"
+      ],
+      "question": "How many people ordered more than once? Count by the person, not by the per-order customer id.",
+      "sql": "SELECT\n  COUNT(*) AS repeat_customers\nFROM (\n  SELECT\n    c.customer_unique_id\n  FROM customers AS c\n  JOIN orders AS o\n    ON o.customer_id = c.customer_id\n  GROUP BY\n    c.customer_unique_id\n  HAVING\n    COUNT(DISTINCT o.order_id) > 1\n) AS t"
+    },
+    {
+      "id": "top_product_per_seller",
+      "cluster": "window",
+      "tags": [
+        "rank",
+        "top",
+        "per seller",
+        "partition",
+        "products"
+      ],
+      "question": "For each of the 10 sellers with the most items, which product did they sell most often?",
+      "sql": "WITH per_product AS (\n  SELECT\n    seller_id,\n    product_id,\n    COUNT(*) AS items\n  FROM order_items\n  GROUP BY\n    seller_id,\n    product_id\n), seller_total AS (\n  SELECT\n    seller_id,\n    SUM(items) AS total_items\n  FROM per_product\n  GROUP BY\n    seller_id\n  ORDER BY\n    total_items DESC\n  LIMIT 10\n), ranked AS (\n  SELECT\n    p.seller_id,\n    p.product_id,\n    p.items,\n    ROW_NUMBER() OVER (PARTITION BY p.seller_id ORDER BY p.items DESC, p.product_id) AS rn\n  FROM per_product AS p\n  JOIN seller_total AS s\n    ON p.seller_id = s.seller_id\n)\nSELECT\n  seller_id,\n  product_id,\n  items\nFROM ranked\nWHERE\n  rn = 1\nORDER BY\n  items DESC"
+    },
+    {
+      "id": "fast_approval_share",
+      "cluster": "dates",
+      "tags": [
+        "rate",
+        "share",
+        "approval",
+        "hours",
+        "unix_timestamp",
+        "null-safe"
+      ],
+      "question": "What percentage of orders were approved within 24 hours of purchase?",
+      "sql": "SELECT\n  ROUND(\n    100 * TRY_DIVIDE(\n      COUNT_IF(\n        (\n          UNIX_TIMESTAMP(order_approved_at) - UNIX_TIMESTAMP(order_purchase_timestamp)\n        ) <= 24 * 3600\n      ),\n      COUNT(*)\n    ),\n    2\n  ) AS pct_approved_within_24h\nFROM orders\nWHERE\n  NOT order_approved_at IS NULL"
+    },
+    {
+      "id": "orders_by_weekday",
+      "cluster": "dates",
+      "tags": [
+        "weekday",
+        "day of week",
+        "date_format",
+        "distribution",
+        "purchase"
+      ],
+      "question": "How many orders were placed on each day of the week? Show the day name.",
+      "sql": "SELECT\n  DATE_FORMAT(order_purchase_timestamp, 'EEEE') AS weekday,\n  COUNT(*) AS orders\nFROM orders\nWHERE\n  NOT order_purchase_timestamp IS NULL\nGROUP BY\n  DAYOFWEEK(order_purchase_timestamp),\n  DATE_FORMAT(order_purchase_timestamp, 'EEEE')\nORDER BY\n  DAYOFWEEK(order_purchase_timestamp)"
+    },
+    {
+      "id": "customer_state_centroid",
+      "cluster": "dedupe_fanout",
+      "tags": [
+        "geolocation",
+        "latitude",
+        "longitude",
+        "zip",
+        "aggregate first",
+        "map"
+      ],
+      "question": "Give an approximate map position for each customer state: the average coordinates of the zip prefixes of its customers.",
+      "sql": "WITH zip_pos AS (\n  SELECT\n    geolocation_zip_code_prefix AS zip,\n    AVG(geolocation_lat) AS lat,\n    AVG(geolocation_lng) AS lng\n  FROM geolocation\n  GROUP BY\n    geolocation_zip_code_prefix\n)\nSELECT\n  c.customer_state,\n  AVG(z.lat) AS avg_lat,\n  AVG(z.lng) AS avg_lng,\n  COUNT(DISTINCT c.customer_id) AS customers\nFROM customers AS c\nJOIN zip_pos AS z\n  ON c.customer_zip_code_prefix = z.zip\nGROUP BY\n  c.customer_state\nORDER BY\n  customers DESC"
+    },
+    {
+      "id": "monthly_order_growth",
+      "cluster": "window",
+      "tags": [
+        "growth",
+        "month over month",
+        "lag",
+        "change",
+        "orders",
+        "percent"
+      ],
+      "question": "What is the month-over-month growth in the number of orders?",
+      "sql": "WITH m AS (\n  SELECT\n    DATE_TRUNC('MONTH', order_purchase_timestamp) AS month,\n    COUNT(*) AS orders\n  FROM orders\n  WHERE\n    NOT order_purchase_timestamp IS NULL\n  GROUP BY\n    1\n)\nSELECT\n  DATE_FORMAT(month, 'yyyy-MM') AS month,\n  orders,\n  ROUND(\n    100 * TRY_DIVIDE(orders - LAG(orders) OVER (ORDER BY month), LAG(orders) OVER (ORDER BY month)),\n    1\n  ) AS growth_pct\nFROM m\nORDER BY\n  month"
+    }
+  ]
+}
