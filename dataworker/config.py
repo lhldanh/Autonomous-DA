@@ -8,7 +8,7 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
     database_url: str = Field(
-        default="postgresql+psycopg://dataworker:dataworker@localhost:5432/dataworker"
+        default="postgresql+psycopg://dataworker:dataworker@localhost:5433/dataworker"
     )
     llm_provider: str = "ollama"
     demo_mode: bool = False
