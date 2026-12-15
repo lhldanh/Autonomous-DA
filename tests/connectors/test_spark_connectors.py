@@ -81,13 +81,11 @@ def test_hive_partitions_exposed(parquet: Connector) -> None:
     assert res.rows == [[3]]
 
 
-def test_json_safe_values_and_artifact(parquet: Connector, tmp_path: Path) -> None:
+def test_json_safe_values(parquet: Connector) -> None:
     res = parquet.execute_query(
         "SELECT order_id, CAST(order_id AS DECIMAL(10,2)) AS d, current_date() AS t FROM orders",
-        artifact_dir=str(tmp_path),
     )
     assert isinstance(res.rows[0][1], str)
-    assert res.artifact_path and Path(res.artifact_path).exists()
 
 
 def test_timeout_cancels_and_returns_typed_error(parquet: Connector) -> None:

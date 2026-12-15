@@ -80,7 +80,6 @@ class SparkConnectorBase:
     """Base for connectors that expose registered Spark views and run Spark SQL on them."""
 
     _capabilities: ConnectorCapabilities
-    artifact_max_rows = 1_000_000
 
     def __init__(self, *, pool: str = DEFAULT_POOL, spark: SparkSession | None = None) -> None:
         self._spark = spark
@@ -178,7 +177,6 @@ class SparkConnectorBase:
         max_rows: int = 1000,
         timeout_s: float = 60.0,
         query_id: str | None = None,
-        artifact_dir: str | None = None,
     ) -> QueryResult:
         self._ensure_ready()
         normalized = validate_select_only(sql, allowed_tables=self._tables)
@@ -204,9 +202,6 @@ class SparkConnectorBase:
             rows = df.limit(cap + 1).collect()
             truncated = len(rows) > cap
             rows = rows[:cap]
-            artifact_path = (
-                self._write_artifact(df, artifact_dir, query_id) if artifact_dir else None
-            )
             return QueryResult(
                 columns=_columns(schema),
                 rows=[[to_json_value(v) for v in r] for r in rows],
@@ -214,7 +209,6 @@ class SparkConnectorBase:
                 truncated=truncated,
                 elapsed_ms=int((time.monotonic() - started) * 1000),
                 query_id=query_id,
-                artifact_path=artifact_path,
             )
         except ConnectorError:
             raise
@@ -235,13 +229,6 @@ class SparkConnectorBase:
                 self._running.pop(query_id, None)
             sc.setLocalProperty("spark.jobGroup.id", None)  # pyright: ignore[reportArgumentType]
             sc.setLocalProperty("spark.scheduler.pool", None)  # pyright: ignore[reportArgumentType]
-
-    def _write_artifact(self, df: DataFrame, artifact_dir: str, query_id: str) -> str:
-        # Trusted code path: the only write Spark does, to a caller-chosen artifact directory.
-        target = Path(artifact_dir) / f"{query_id}.parquet"
-        target.parent.mkdir(parents=True, exist_ok=True)
-        df.limit(self.artifact_max_rows).write.mode("error").parquet(str(target))
-        return str(target)
 
     def _expire(self, state: _Running) -> None:
         state.timed_out = True

@@ -93,7 +93,7 @@ class TableProfile(BaseModel):
 
 
 class QueryResult(BaseModel):
-    """Bounded inline preview plus an optional reference to the full result artifact."""
+    """Bounded inline preview of a read-only query result."""
 
     columns: list[ColumnInfo]
     rows: list[list[Any]]  # JSON-safe values, at most the effective row cap
@@ -101,7 +101,6 @@ class QueryResult(BaseModel):
     truncated: bool  # more rows existed than were returned
     elapsed_ms: int
     query_id: str
-    artifact_path: str | None = None  # Parquet file holding the (capped) full result
 
 
 class ExplainResult(BaseModel):
@@ -131,7 +130,6 @@ class Connector(Protocol):
         max_rows: int = 1000,
         timeout_s: float = 60.0,
         query_id: str | None = None,
-        artifact_dir: str | None = None,
     ) -> QueryResult: ...
 
     def explain_query(self, sql: str) -> ExplainResult: ...

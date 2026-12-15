@@ -58,7 +58,6 @@ class FakeConnector:
         max_rows: int = 1000,
         timeout_s: float = 60.0,
         query_id: str | None = None,
-        artifact_dir: str | None = None,
     ) -> QueryResult:
         normalized = validate_select_only(sql, allowed_tables={"orders"})
         match = _SIMPLE.match(normalized.replace("\n", " ").strip())
