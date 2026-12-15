@@ -88,14 +88,20 @@ class InvestigatorBrief(BaseModel):
         return render_brief(self)
 
     def investigator_config(self, base: InvestigatorConfig | None = None) -> InvestigatorConfig:
-        """`base` with its step and token caps lowered to this brief's sub-budget (never raised).
-        The SQL-call cap has no counterpart in the investigator and is not enforced there."""
+        """`base` with its step, token and SQL-call caps lowered to this brief's sub-budget
+        (never raised). The investigator enforces the SQL-call cap at its gateway."""
         base = base or InvestigatorConfig()
         upd: dict[str, int] = {}
         if self.budget.max_steps is not None:
             upd["max_steps"] = min(base.max_steps, self.budget.max_steps)
         if self.budget.max_tokens is not None:
             upd["max_tokens"] = min(base.max_tokens, self.budget.max_tokens)
+        if self.budget.max_sql_calls is not None:
+            upd["max_sql_calls"] = (
+                self.budget.max_sql_calls
+                if base.max_sql_calls is None
+                else min(base.max_sql_calls, self.budget.max_sql_calls)
+            )
         return base.model_copy(update=upd)
 
 

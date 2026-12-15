@@ -87,6 +87,13 @@ than adding near-duplicates.
 Call limits live in `TOOL_CALL_LIMITS`; `toolset_budget()` returns a `ToolBudget` carrying them and
 a test requires a limit for every tool.
 
+`build_registry` is called by the pipeline's fan-out (`dataworker/pipeline/fanout_wiring.py`,
+`PipelineConfig.toolset`, `docs/pipeline.md`): one registry per investigator, with its private
+findings ledger behind `record_finding`, a per-investigator `RunContext(toolset_budget())` and a
+run-wide `RunCallBudgetHook` so the limits above hold across parallel investigators. Not called
+anywhere else; the single-agent default path does not use tools. `record_finding` now also returns
+the claim, which the investigator loop needs to build its finding reference.
+
 ### What the new tools do
 
 - **Catalog**: `search_schema` wraps schema retrieval (any `question -> SchemaSlice` callable, the

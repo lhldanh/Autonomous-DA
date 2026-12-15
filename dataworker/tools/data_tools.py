@@ -120,7 +120,12 @@ def register_data_tools(
     def run(sql: str, *, rows: int, ctx: ToolCallContext):
         limits = executor.limits.model_copy(update={"row_cap": rows, "head_rows": rows})
         scoped = SafeExecutor(
-            connector, catalog, executor.store, limits, cost_gate=executor.cost_gate
+            connector,
+            catalog,
+            executor.store,
+            limits,
+            cost_gate=executor.cost_gate,
+            result_cache=executor.result_cache,
         )
         try:
             return scoped.execute(

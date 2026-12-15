@@ -11,6 +11,7 @@ from dataworker.events.sink import EventSink
 
 PIPELINE_NODE = "pipeline"
 EVENT_RUN_STARTED = "run_started"
+EVENT_PIPELINE_CONFIGURED = "pipeline_configured"
 EVENT_FINAL_REPORT = "final_report"
 EVENT_SCHEMA_EXPLORED = "schema_explored"
 EVENT_ASSUMPTION = "ambiguity_assumed"

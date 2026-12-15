@@ -128,7 +128,12 @@ def register_sql_tools(registry: ToolRegistry, executor: SafeExecutor) -> None:
 
     def run(sql: str, *, preview: bool, limits: ExecutionLimits, ctx: ToolCallContext):
         scoped = SafeExecutor(
-            connector, catalog, executor.store, limits, cost_gate=executor.cost_gate
+            connector,
+            catalog,
+            executor.store,
+            limits,
+            cost_gate=executor.cost_gate,
+            result_cache=executor.result_cache,
         )
         try:
             return scoped.execute(

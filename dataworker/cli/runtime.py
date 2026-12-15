@@ -12,14 +12,19 @@ from pathlib import Path
 
 from sqlalchemy.engine import make_url
 
+from dataworker.agents import PostgresAgentRunRepository
 from dataworker.cli.app import Ask, drive, relay
 from dataworker.config import Settings, get_settings
 from dataworker.db.engine import make_engine, make_session_factory
 from dataworker.events import EventRecord, PostgresEventSink
 from dataworker.execution import LocalArtifactStore
+from dataworker.investigator.ledger import InMemoryFindingsLedger
 from dataworker.llm import InMemoryUsageRecorder, get_chat_model
+from dataworker.memory import MemoryManager, PostgresMemoryStore
 from dataworker.orchestrator import BudgetConfig
 from dataworker.pipeline import Pipeline, PipelineResult, build_pipeline
+from dataworker.pipeline.config import PipelineConfig
+from dataworker.pipeline.reflect import RunEvidenceChecker
 from dataworker.planning import PostgresPlanRepository
 from dataworker.runs import RunManager, config_snapshot, postgres_checkpointer
 from dataworker.sql import SchemaCatalog
@@ -35,12 +40,14 @@ class PostgresRuntime:
         settings: Settings | None = None,
         budgets: BudgetConfig | None = None,
         interactive: bool = True,
+        pipeline_config: PipelineConfig | None = None,
     ) -> None:
         # interactive: ambiguous questions pause for an answer; otherwise the default is assumed
         self.settings = settings or get_settings()
         self.artifacts_dir = artifacts_dir
         self.budgets = budgets or BudgetConfig()
         self.interactive = interactive
+        self.pipeline_config = pipeline_config or PipelineConfig.from_settings(self.settings)
         self._sf = make_session_factory(make_engine(self.settings.database_url))
 
     def describe(self) -> str:
@@ -67,6 +74,17 @@ class PostgresRuntime:
         sink = PostgresEventSink(self._sf)
         manager = RunManager(self._sf, sink)
         connector, _desc = build_olist_connector()
+        cfg = self.pipeline_config
+        ledger = InMemoryFindingsLedger()
+        memory = (  # workspace memory lives in Postgres; the evidence check reads this run's ledger
+            MemoryManager(
+                PostgresMemoryStore(self._sf),
+                evidence=RunEvidenceChecker(ledger, sink),
+                sink=sink,
+            )
+            if cfg.memory or cfg.reflect
+            else None
+        )
         try:
             with postgres_checkpointer() as saver:
                 yield (
@@ -90,6 +108,11 @@ class PostgresRuntime:
                         clarification=True,
                         interactive=self.interactive,
                         cancel_check=manager.is_cancel_requested,
+                        config=cfg,
+                        ledger=ledger,
+                        memory=memory,
+                        memory_workspace_id="olist",
+                        agent_repo=PostgresAgentRunRepository(self._sf),
                     ),
                     manager,
                 )
@@ -103,7 +126,10 @@ class PostgresRuntime:
                 objective,
                 ask,
                 manager=manager,
-                run_config=config_snapshot(self.settings, self.budgets.model_dump()),
+                run_config={
+                    **config_snapshot(self.settings, self.budgets.model_dump()),
+                    "pipeline": self.pipeline_config.describe(),
+                },
             )
 
     def answer(self, run_id: str, text: str, *, ask: Ask) -> PipelineResult:

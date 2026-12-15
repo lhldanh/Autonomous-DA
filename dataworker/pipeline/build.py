@@ -8,12 +8,17 @@ Every external dependency is an argument, so the whole run works offline with fa
   artifact_store       where capped result sets are stored
   plan_repo, sink, checkpointer, budgets   default to in-memory implementations
 
+`config` (`PipelineConfig`, docs/pipeline.md) switches the optional modules: fan-out, the toolset
+registry, scan and call budgets, the shared SQL cache, the LLM call queue, memory and reflect.
+
 The graph is built per run because the plan repository and the event sink are keyed by run id
 (the node contract `GraphState -> NodeResult` carries no run id).
 """
 
 from __future__ import annotations
 
+import contextlib
+import logging
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
@@ -22,13 +27,15 @@ from langchain_core.language_models import BaseChatModel
 from langchain_core.runnables import RunnableConfig
 from langgraph.checkpoint.base import BaseCheckpointSaver
 
+from dataworker.agents import AgentRunRepository, InMemoryAgentRunRepository
 from dataworker.clarify import AmbiguityDetector, ClarificationFlow
 from dataworker.connectors import Connector
-from dataworker.db.models import EventType
+from dataworker.db.models import AgentStatus, EventType
 from dataworker.events import EventCallbackHandler, EventSink, InMemoryEventSink
-from dataworker.execution import ArtifactStore, ExecutionLimits, SafeExecutor
+from dataworker.execution import ArtifactStore, ExecutionLimits, SafeExecutor, SqlResultCache
 from dataworker.investigator.ledger import FindingsLedger, InMemoryFindingsLedger
-from dataworker.memory import MemoryManager
+from dataworker.llm import LlmCallQueue
+from dataworker.memory import InMemoryMemoryStore, MemoryManager, Reflector
 from dataworker.orchestrator import (
     BudgetConfig,
     GraphState,
@@ -38,16 +45,22 @@ from dataworker.orchestrator import (
     get_graph_state,
     resume_input,
 )
+from dataworker.orchestrator.fanout import FanOut
+from dataworker.pipeline.config import PipelineConfig
 from dataworker.pipeline.events import (
+    EVENT_PIPELINE_CONFIGURED,
     EVENT_RUN_STARTED,
     PIPELINE_NODE,
     emit,
     unique_step,
 )
+from dataworker.pipeline.fanout_wiring import build_fanout, queue_for, with_queue
 from dataworker.pipeline.memory import MemoryPlanner
 from dataworker.pipeline.nodes import PipelineParts, make_nodes
+from dataworker.pipeline.reflect import RunEvidenceChecker, reflect_factory
 from dataworker.planning import InMemoryPlanRepository, Planner, PlanRepository
 from dataworker.runs import RunManager, memory_checkpointer
+from dataworker.sandbox.base import Sandbox
 from dataworker.sql import SchemaCatalog
 from dataworker.text2sql import FewShotStore, SchemaLinker, SemanticLayer
 from dataworker.verification import CheckConfig, LlmCritic
@@ -55,6 +68,8 @@ from dataworker.verification import CheckConfig, LlmCritic
 ChatModelFactory = Callable[[str], BaseChatModel]
 PLAN_CALLER = "plan"
 SQL_CALLER = "text2sql"
+REFLECT_CALLER = "reflect"
+log = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -78,12 +93,24 @@ class Pipeline:
         sink: EventSink,
         plan_repo: PlanRepository,
         artifact_store: ArtifactStore,
+        config: PipelineConfig | None = None,
+        fanout: FanOut | None = None,
+        agents: AgentRunRepository | None = None,
+        cache: SqlResultCache | None = None,
+        queue: LlmCallQueue | None = None,
+        ledger: FindingsLedger | None = None,
     ) -> None:
         self.run_id = run_id
         self.graph = graph
         self.sink = sink
         self.plan_repo = plan_repo
         self.artifact_store = artifact_store
+        self.pipeline_config = config  # None: built without an explicit config (defaults)
+        self.fanout = fanout
+        self.agents = agents
+        self.cache = cache
+        self.queue = queue
+        self.ledger = ledger
 
     @property
     def config(self) -> RunnableConfig:
@@ -111,6 +138,17 @@ class Pipeline:
             self.run_id, status, state.report, state.report_kind, errors=tuple(state.errors)
         )
 
+    def _finish(self, result: PipelineResult | None) -> None:
+        """Close what the run opened (the orchestrator's agent run, the queue's run state)."""
+        if result is not None and result.status == "paused":
+            return  # the run continues with `answer`
+        if self.fanout is not None:
+            status = AgentStatus.SUCCEEDED if result is not None else AgentStatus.FAILED
+            with contextlib.suppress(Exception):
+                self.fanout.finish_orchestrator(status)
+        if self.queue is not None:
+            self.queue.clear_run(self.run_id)
+
     def run(
         self,
         objective: str,
@@ -132,20 +170,39 @@ class Pipeline:
             {"kind": EVENT_RUN_STARTED, "objective": objective},
             key=f"{PIPELINE_NODE}:{EVENT_RUN_STARTED}",
         )
+        if self.pipeline_config is not None:
+            emit(
+                self.sink,
+                self.run_id,
+                EventType.TOOL_RESULT,
+                PIPELINE_NODE,
+                {"kind": EVENT_PIPELINE_CONFIGURED, **self.pipeline_config.describe()},
+                key=f"{PIPELINE_NODE}:{EVENT_PIPELINE_CONFIGURED}",
+            )
         graph_input = {"objective": objective}
-        if manager is not None:
-            manager.run_graph(self.run_id, self.graph, graph_input)
-        else:
-            self.graph.invoke(graph_input, self.config)
-        return self._result()
+        result: PipelineResult | None = None
+        try:
+            if manager is not None:
+                manager.run_graph(self.run_id, self.graph, graph_input)
+            else:
+                self.graph.invoke(graph_input, self.config)
+            result = self._result()
+            return result
+        finally:
+            self._finish(result)
 
     def answer(self, answer: str, *, manager: RunManager | None = None) -> PipelineResult:
         """Deliver the user's reply to a paused clarification and continue the run."""
-        if manager is not None:
-            manager.answer(self.run_id, self.graph, answer)
-        else:
-            self.graph.invoke(resume_input(answer), self.config)
-        return self._result()
+        result: PipelineResult | None = None
+        try:
+            if manager is not None:
+                manager.answer(self.run_id, self.graph, answer)
+            else:
+                self.graph.invoke(resume_input(answer), self.config)
+            result = self._result()
+            return result
+        finally:
+            self._finish(result)
 
 
 def _with_events(
@@ -187,6 +244,10 @@ def build_pipeline(
     memory_workspace_id: str = "default",
     memory_budget_tokens: int = 500,
     reflect: Callable[[PipelineParts], Node] | None = None,
+    config: PipelineConfig | None = None,
+    agent_repo: AgentRunRepository | None = None,
+    sandbox: Sandbox | None = None,
+    llm_queue: LlmCallQueue | None = None,
 ) -> Pipeline:
     """Wire understand -> (clarify) -> explore -> plan -> execute -> verify -> report.
 
@@ -207,13 +268,54 @@ def build_pipeline(
     Text-to-SQL prompts as quoted, untrusted data. `reflect` is a factory
     `PipelineParts -> Node` (`pipeline.reflect.reflect_factory`) that fills the Reflect phase,
     which proposes candidate memories through the manager.
+
+    Pipeline switches (`config`, `docs/pipeline.md`; `None` is `PipelineConfig()`, whose defaults
+    keep the single-agent path): objects passed explicitly (`memory`, `reflect`, ...) always win
+    over the flags, which only decide whether to build a default one.
+
+      fanout        Execute runs one investigator per ready plan step in a bounded thread pool
+                    (`dataworker.orchestrator.fanout`). The investigators use
+                    `chat_model_factory("investigator")`, which must support tool calls. Their
+                    agent runs go to `agent_repo` (in memory by default), `sandbox` backs
+                    `execute_python` (without one the tool answers "unavailable").
+      toolset       investigators get the 27-tool registry (`build_registry`), per-tool call
+                    budgets and, with `scan_budget_bytes`, the `ScanBudgetHook`
+      shared_cache  identical SQL of the run's investigators runs and is stored once
+      llm_max_concurrency  every `ManagedChatModel` shares one `LlmCallQueue` (`llm_queue`
+                    overrides the process-wide one)
+      memory/reflect  build a default in-memory `MemoryManager` / `Reflector` when none is given
     """
+    cfg = config if config is not None else PipelineConfig()
     sink = sink if sink is not None else InMemoryEventSink()
     repo = plan_repo if plan_repo is not None else InMemoryPlanRepository()
-    plan_model = _with_events(chat_model_factory, PLAN_CALLER, sink, run_id)
-    sql_model = _with_events(chat_model_factory, SQL_CALLER, sink, run_id)
+    queue = llm_queue if llm_queue is not None else queue_for(cfg)
+
+    def model_factory(caller: str) -> BaseChatModel:
+        return with_queue(chat_model_factory(caller), queue)  # a no-op without a queue
+
+    ledger = ledger if ledger is not None else InMemoryFindingsLedger()
+    if memory is None and (cfg.memory or (cfg.reflect and reflect is None)):
+        memory = MemoryManager(
+            InMemoryMemoryStore(), evidence=RunEvidenceChecker(ledger, sink), sink=sink
+        )
+    if reflect is None and cfg.reflect and memory is not None:
+        reflector = Reflector(memory, model=model_factory(REFLECT_CALLER), sink=sink)
+        reflect = reflect_factory(reflector, memory_workspace_id)
+    if cfg.verifier_agent:
+        log.warning("PIPELINE_VERIFIER_AGENT is set but the verifier agent is not available")
+    plan_model = _with_events(model_factory, PLAN_CALLER, sink, run_id)
+    sql_model = _with_events(model_factory, SQL_CALLER, sink, run_id)
+    cache: SqlResultCache | None = None
+    if cfg.fanout and cfg.shared_cache:
+        cache = SqlResultCache(
+            run_id=run_id, workspace_id=memory_workspace_id, max_entries=cfg.cache_max_entries
+        )
     executor = SafeExecutor(
-        connector, SchemaCatalog.from_connector(connector), artifact_store, limits
+        connector,
+        SchemaCatalog.from_connector(connector),
+        artifact_store,
+        limits,
+        result_cache=cache,
     )
     planner = (
         Planner(plan_model, max_steps=max_plan_steps)
@@ -239,7 +341,7 @@ def build_pipeline(
         semantic=semantic,
         fewshot=fewshot,
         repair_attempts=repair_attempts,
-        ledger=ledger if ledger is not None else InMemoryFindingsLedger(),
+        ledger=ledger,
         critic=critic,
         check_config=check_config,
         clarification=clarification,
@@ -253,6 +355,27 @@ def build_pipeline(
         clarify=clarify,
         reflect=reflect(parts) if reflect is not None else None,
     )
+
+    def cancelled(rid: str) -> bool:
+        hit = cancel_check is not None and cancel_check(rid)
+        if hit and queue is not None:
+            queue.cancel_run(rid)  # wake this run's calls waiting for a provider slot
+        return hit
+
+    fan: FanOut | None = None
+    agents = agent_repo if agent_repo is not None else InMemoryAgentRunRepository()
+    if cfg.fanout:
+        fan = build_fanout(
+            parts,
+            cfg,
+            chat_model_factory=model_factory,
+            agents=agents,
+            budgets=budgets,
+            cancel_check=cancelled if cancel_check is not None else None,
+            queue=queue,
+            sandbox=sandbox,
+        )
+        nodes = fan.nodes(nodes)
     flow: ClarificationFlow | None = None
     if clarification and understand is None and clarify is None:
         flow = ClarificationFlow(
@@ -267,9 +390,19 @@ def build_pipeline(
         budgets,
         checkpointer if checkpointer is not None else memory_checkpointer(),
         sink=sink,
-        cancel_check=cancel_check,
+        cancel_check=cancelled if cancel_check is not None else None,
         clarification_payload=flow.pause_payload if flow is not None else None,
     )
     return Pipeline(
-        run_id=run_id, graph=graph, sink=sink, plan_repo=repo, artifact_store=artifact_store
+        run_id=run_id,
+        graph=graph,
+        sink=sink,
+        plan_repo=repo,
+        artifact_store=artifact_store,
+        config=config,
+        fanout=fan,
+        agents=agents if fan is not None else None,
+        cache=cache,
+        queue=queue,
+        ledger=ledger,
     )

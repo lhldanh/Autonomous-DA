@@ -4,8 +4,12 @@
 
 One `LlmCallQueue` per process sits between every `ManagedChatModel` and the provider, so the
 planner, critic and parallel investigators share the provider's limits instead of each retrying
-alone. It is **off by default**: nothing changes unless you pass `queue=` to `get_chat_model` (or
-set `ManagedChatModel.queue`).
+alone. `get_chat_model` itself stays queue-free unless you pass `queue=` (or set
+`ManagedChatModel.queue`), but `build_pipeline` wires it: with `PipelineConfig.llm_max_concurrency`
+> 0 (default 4, from `LLM_MAX_CONCURRENCY`) every `ManagedChatModel` its model factory returns is
+routed through one process-wide queue per distinct limit set (`llm_queue=` overrides it), and a
+cancelled run's waiting calls are dropped. Set `PIPELINE_LLM_MAX_CONCURRENCY=0` for the old
+behaviour. See `docs/pipeline.md`.
 
 ```python
 from dataworker.llm import get_chat_model, shared_queue
@@ -112,4 +116,7 @@ into the outcome event.
 - Budgets and the per-run counters are in memory (lost on restart), like `ToolBudget`.
 - No real Spark or JDBC run was used to validate estimates against actual scans; estimates are
   tested against fake connectors and real files on disk only.
-- The queue is not yet wired into the orchestrator/API: callers opt in with `queue=`.
+- The queue and the scan budget are wired through `build_pipeline(config=...)`; the scan budget only
+  guards investigator SQL on the gateway path (fan-out), not the single-agent `run_sql` loop. A cache
+  hit (`docs/pipeline.md`, shared SQL cache) is charged like a miss.
+- Neither has been run against a real provider or Spark by the author.
