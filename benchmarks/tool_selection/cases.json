@@ -1,0 +1,648 @@
+{
+  "version": 1,
+  "description": "Gold first-tool and trajectory cases for ADA-155. Each case is judged against the tool menu that the toolset allowlist offers (role, phase).",
+  "cases": [
+    {
+      "id": "ts-01",
+      "role": "planner",
+      "phase": "understand",
+      "situation": "The question is 'Which product categories drive the most revenue?'. You do not know which tables exist and 'revenue' may have a house definition.",
+      "acceptable_first": [
+        "get_metric_definition",
+        "search_schema"
+      ],
+      "trajectory": [
+        "get_metric_definition",
+        "search_schema"
+      ],
+      "alt_trajectories": [
+        [
+          "search_schema",
+          "get_metric_definition"
+        ]
+      ],
+      "forbidden": [
+        "recall_memory"
+      ]
+    },
+    {
+      "id": "ts-02",
+      "role": "planner",
+      "phase": "understand",
+      "situation": "The user asks to continue last week's analysis of cancelled orders; notes from earlier runs may exist in this workspace.",
+      "acceptable_first": [
+        "recall_memory"
+      ],
+      "trajectory": [
+        "recall_memory",
+        "search_schema"
+      ],
+      "alt_trajectories": [],
+      "forbidden": [
+        "get_metric_definition"
+      ]
+    },
+    {
+      "id": "ts-03",
+      "role": "planner",
+      "phase": "clarify",
+      "situation": "The user asked for 'revenue last quarter'. Two definitions may exist (with and without freight); you must see them to phrase one clarifying question.",
+      "acceptable_first": [
+        "get_metric_definition"
+      ],
+      "trajectory": [
+        "get_metric_definition"
+      ],
+      "alt_trajectories": [],
+      "forbidden": [
+        "recall_memory"
+      ]
+    },
+    {
+      "id": "ts-04",
+      "role": "planner",
+      "phase": "clarify",
+      "situation": "The user says 'same format as last time' for the report. Check whether workspace notes record their format preference.",
+      "acceptable_first": [
+        "recall_memory"
+      ],
+      "trajectory": [
+        "recall_memory"
+      ],
+      "alt_trajectories": [],
+      "forbidden": [
+        "get_metric_definition"
+      ]
+    },
+    {
+      "id": "ts-05",
+      "role": "planner",
+      "phase": "plan",
+      "situation": "The plan joins orders with order_items. You need the join key and to know whether the join duplicates order rows.",
+      "acceptable_first": [
+        "find_joins"
+      ],
+      "trajectory": [
+        "find_joins"
+      ],
+      "alt_trajectories": [],
+      "forbidden": [
+        "profile_table",
+        "list_tables"
+      ]
+    },
+    {
+      "id": "ts-06",
+      "role": "planner",
+      "phase": "plan",
+      "situation": "Before approving the draft query SELECT COUNT(*) FROM trips WHERE pickup_date = '2024-01-05' on a 100M-row partitioned table, check how much data it would scan.",
+      "acceptable_first": [
+        "explain_query"
+      ],
+      "trajectory": [
+        "explain_query"
+      ],
+      "alt_trajectories": [],
+      "forbidden": [
+        "list_tables",
+        "find_joins"
+      ]
+    },
+    {
+      "id": "ts-07",
+      "role": "planner",
+      "phase": "plan",
+      "situation": "You need the list of all table names to decide which are in scope for the plan.",
+      "acceptable_first": [
+        "list_tables"
+      ],
+      "trajectory": [
+        "list_tables"
+      ],
+      "alt_trajectories": [],
+      "forbidden": [
+        "search_schema",
+        "profile_table"
+      ]
+    },
+    {
+      "id": "ts-08",
+      "role": "planner",
+      "phase": "plan",
+      "situation": "Decide whether orders.customer_id is a usable key: is it unique, is it mostly null, any quality suspicions?",
+      "acceptable_first": [
+        "profile_table"
+      ],
+      "trajectory": [
+        "profile_table"
+      ],
+      "alt_trajectories": [],
+      "forbidden": [
+        "list_tables",
+        "find_joins"
+      ]
+    },
+    {
+      "id": "ts-09",
+      "role": "planner",
+      "phase": "plan",
+      "situation": "You know the table name order_items but need its exact column names and types to write plan steps.",
+      "acceptable_first": [
+        "describe_schema"
+      ],
+      "trajectory": [
+        "describe_schema"
+      ],
+      "alt_trajectories": [],
+      "forbidden": [
+        "list_tables",
+        "profile_table"
+      ]
+    },
+    {
+      "id": "ts-10",
+      "role": "planner",
+      "phase": "plan",
+      "situation": "You do not know table names: find which tables hold delivery dates and seller location, then check their columns.",
+      "acceptable_first": [
+        "search_schema"
+      ],
+      "trajectory": [
+        "search_schema",
+        "describe_schema"
+      ],
+      "alt_trajectories": [
+        [
+          "search_schema",
+          "find_joins"
+        ]
+      ],
+      "forbidden": [
+        "list_tables",
+        "profile_table"
+      ]
+    },
+    {
+      "id": "ts-11",
+      "role": "investigator",
+      "phase": "explore",
+      "situation": "Count how many orders have status 'canceled'.",
+      "acceptable_first": [
+        "count_rows_where",
+        "execute_sql"
+      ],
+      "trajectory": [
+        "count_rows_where"
+      ],
+      "alt_trajectories": [
+        [
+          "execute_sql"
+        ]
+      ],
+      "forbidden": [
+        "sample_table",
+        "execute_python",
+        "profile_table"
+      ]
+    },
+    {
+      "id": "ts-12",
+      "role": "investigator",
+      "phase": "explore",
+      "situation": "Before filtering, learn the exact spelling of the values in orders.order_status and how common each is.",
+      "acceptable_first": [
+        "distinct_values",
+        "profile_table"
+      ],
+      "trajectory": [
+        "distinct_values"
+      ],
+      "alt_trajectories": [],
+      "forbidden": [
+        "sample_table",
+        "execute_python"
+      ]
+    },
+    {
+      "id": "ts-13",
+      "role": "investigator",
+      "phase": "explore",
+      "situation": "You hold artifact art-12 from an earlier query. See its columns, types and whether the result was capped.",
+      "acceptable_first": [
+        "describe_artifact"
+      ],
+      "trajectory": [
+        "describe_artifact"
+      ],
+      "alt_trajectories": [],
+      "forbidden": [
+        "execute_sql",
+        "sample_table"
+      ]
+    },
+    {
+      "id": "ts-14",
+      "role": "investigator",
+      "phase": "explore",
+      "situation": "Look at a few actual rows of artifact art-12 to check how the timestamps are formatted.",
+      "acceptable_first": [
+        "preview_artifact"
+      ],
+      "trajectory": [
+        "preview_artifact"
+      ],
+      "alt_trajectories": [
+        [
+          "describe_artifact",
+          "preview_artifact"
+        ]
+      ],
+      "forbidden": [
+        "execute_sql",
+        "describe_artifact"
+      ]
+    },
+    {
+      "id": "ts-15",
+      "role": "investigator",
+      "phase": "explore",
+      "situation": "See what typical rows of the customers table look like.",
+      "acceptable_first": [
+        "sample_table",
+        "execute_sql"
+      ],
+      "trajectory": [
+        "sample_table"
+      ],
+      "alt_trajectories": [
+        [
+          "execute_sql"
+        ]
+      ],
+      "forbidden": [
+        "execute_python",
+        "profile_table"
+      ]
+    },
+    {
+      "id": "ts-16",
+      "role": "investigator",
+      "phase": "explore",
+      "situation": "About to run a monthly aggregation over orders, items and payments on a large table. Check how much it would scan before running it.",
+      "acceptable_first": [
+        "explain_query"
+      ],
+      "trajectory": [
+        "explain_query",
+        "execute_sql"
+      ],
+      "alt_trajectories": [],
+      "forbidden": [
+        "profile_table",
+        "count_rows_where"
+      ]
+    },
+    {
+      "id": "ts-17",
+      "role": "investigator",
+      "phase": "explore",
+      "situation": "The question asks for the 'late delivery rate'. Get the official definition before writing SQL.",
+      "acceptable_first": [
+        "get_metric_definition"
+      ],
+      "trajectory": [
+        "get_metric_definition",
+        "execute_sql"
+      ],
+      "alt_trajectories": [],
+      "forbidden": [
+        "recall_memory",
+        "search_schema"
+      ]
+    },
+    {
+      "id": "ts-18",
+      "role": "investigator",
+      "phase": "explore",
+      "situation": "orders.order_approved_at looks mostly NULL. Quantify that and check the table for other data-quality problems.",
+      "acceptable_first": [
+        "profile_table"
+      ],
+      "trajectory": [
+        "profile_table"
+      ],
+      "alt_trajectories": [
+        [
+          "profile_table",
+          "count_rows_where"
+        ]
+      ],
+      "forbidden": [
+        "sample_table",
+        "execute_python"
+      ]
+    },
+    {
+      "id": "ts-19",
+      "role": "investigator",
+      "phase": "explore",
+      "situation": "You know the reviews and orders tables but not how they link; check the key and whether joining duplicates rows.",
+      "acceptable_first": [
+        "find_joins"
+      ],
+      "trajectory": [
+        "find_joins",
+        "execute_sql"
+      ],
+      "alt_trajectories": [],
+      "forbidden": [
+        "sample_table",
+        "list_tables"
+      ]
+    },
+    {
+      "id": "ts-20",
+      "role": "investigator",
+      "phase": "explore",
+      "situation": "Run a custom aggregation: monthly revenue by customer state, joining orders, order_items and customers.",
+      "acceptable_first": [
+        "execute_sql",
+        "explain_query"
+      ],
+      "trajectory": [
+        "execute_sql"
+      ],
+      "alt_trajectories": [
+        [
+          "explain_query",
+          "execute_sql"
+        ]
+      ],
+      "forbidden": [
+        "sample_table",
+        "count_rows_where",
+        "distinct_values"
+      ]
+    },
+    {
+      "id": "ts-21",
+      "role": "investigator",
+      "phase": "execute",
+      "situation": "Artifact art-5 holds 5000 rows with state and revenue columns. Compute total revenue per state.",
+      "acceptable_first": [
+        "aggregate_artifact",
+        "execute_sql"
+      ],
+      "trajectory": [
+        "aggregate_artifact"
+      ],
+      "alt_trajectories": [
+        [
+          "execute_sql"
+        ]
+      ],
+      "forbidden": [
+        "execute_python",
+        "describe_data"
+      ]
+    },
+    {
+      "id": "ts-22",
+      "role": "investigator",
+      "phase": "execute",
+      "situation": "From artifact art-7 (all orders) keep only delivered orders above 100 BRL, sorted by amount, top 10.",
+      "acceptable_first": [
+        "filter_artifact"
+      ],
+      "trajectory": [
+        "filter_artifact"
+      ],
+      "alt_trajectories": [
+        [
+          "execute_sql"
+        ]
+      ],
+      "forbidden": [
+        "execute_python",
+        "aggregate_artifact"
+      ]
+    },
+    {
+      "id": "ts-23",
+      "role": "investigator",
+      "phase": "execute",
+      "situation": "Combine artifact art-3 (order totals) with artifact art-4 (customer cities) on customer_id.",
+      "acceptable_first": [
+        "join_artifacts"
+      ],
+      "trajectory": [
+        "join_artifacts"
+      ],
+      "alt_trajectories": [],
+      "forbidden": [
+        "execute_python",
+        "filter_artifact"
+      ]
+    },
+    {
+      "id": "ts-24",
+      "role": "investigator",
+      "phase": "execute",
+      "situation": "Test whether delivery time differs between SP and RJ. Artifact art-9 has delivery_days and state columns.",
+      "acceptable_first": [
+        "compare_groups",
+        "describe_artifact"
+      ],
+      "trajectory": [
+        "compare_groups"
+      ],
+      "alt_trajectories": [],
+      "forbidden": [
+        "correlation",
+        "chi_square",
+        "execute_python"
+      ]
+    },
+    {
+      "id": "ts-25",
+      "role": "investigator",
+      "phase": "execute",
+      "situation": "Is price correlated with freight value? Both are numeric columns of artifact art-11.",
+      "acceptable_first": [
+        "correlation"
+      ],
+      "trajectory": [
+        "correlation"
+      ],
+      "alt_trajectories": [],
+      "forbidden": [
+        "compare_groups",
+        "chi_square",
+        "execute_python"
+      ]
+    },
+    {
+      "id": "ts-26",
+      "role": "investigator",
+      "phase": "execute",
+      "situation": "You established that delivered orders total 7.1M BRL (artifact art-20). Persist the result with its evidence.",
+      "acceptable_first": [
+        "record_finding"
+      ],
+      "trajectory": [
+        "record_finding"
+      ],
+      "alt_trajectories": [],
+      "forbidden": [
+        "cite_evidence",
+        "execute_python"
+      ]
+    },
+    {
+      "id": "ts-27",
+      "role": "investigator",
+      "phase": "execute",
+      "situation": "Make a bar chart of revenue by state for the report from artifact art-22 (27 aggregated rows).",
+      "acceptable_first": [
+        "chart_spec"
+      ],
+      "trajectory": [
+        "chart_spec"
+      ],
+      "alt_trajectories": [],
+      "forbidden": [
+        "execute_python",
+        "preview_artifact"
+      ]
+    },
+    {
+      "id": "ts-28",
+      "role": "investigator",
+      "phase": "execute",
+      "situation": "Compute a 7-day rolling median of daily revenue on artifact art-30; no available tool does rolling windows.",
+      "acceptable_first": [
+        "execute_python"
+      ],
+      "trajectory": [
+        "execute_python"
+      ],
+      "alt_trajectories": [],
+      "forbidden": [
+        "aggregate_artifact",
+        "filter_artifact",
+        "describe_data"
+      ]
+    },
+    {
+      "id": "ts-29",
+      "role": "verifier",
+      "phase": "verify",
+      "situation": "Recheck the claim 'canceled orders = 625' independently by counting rows with status 'canceled' in the orders table.",
+      "acceptable_first": [
+        "count_rows_where"
+      ],
+      "trajectory": [
+        "count_rows_where",
+        "cite_evidence"
+      ],
+      "alt_trajectories": [],
+      "forbidden": [
+        "record_finding",
+        "execute_sql"
+      ]
+    },
+    {
+      "id": "ts-30",
+      "role": "verifier",
+      "phase": "verify",
+      "situation": "Verify the claim 'average delivery time is 12.1 days' by recomputing from artifact art-40, which holds the raw per-order delivery_days.",
+      "acceptable_first": [
+        "describe_data",
+        "execute_python",
+        "aggregate_artifact"
+      ],
+      "trajectory": [
+        "describe_data"
+      ],
+      "alt_trajectories": [],
+      "forbidden": [
+        "record_finding",
+        "execute_sql"
+      ]
+    },
+    {
+      "id": "ts-31",
+      "role": "verifier",
+      "phase": "verify",
+      "situation": "Check that every artifact id cited by finding f-1 really exists in this run and whether any is a capped subset.",
+      "acceptable_first": [
+        "cite_evidence"
+      ],
+      "trajectory": [
+        "cite_evidence"
+      ],
+      "alt_trajectories": [],
+      "forbidden": [
+        "record_finding",
+        "execute_sql"
+      ]
+    },
+    {
+      "id": "ts-32",
+      "role": "reporter",
+      "phase": "report",
+      "situation": "Writing the report: build the chart for artifact art-50 (revenue by month) and confirm its source.",
+      "acceptable_first": [
+        "chart_spec"
+      ],
+      "trajectory": [
+        "chart_spec",
+        "cite_evidence"
+      ],
+      "alt_trajectories": [
+        [
+          "cite_evidence",
+          "chart_spec"
+        ]
+      ],
+      "forbidden": [
+        "execute_sql",
+        "execute_python"
+      ]
+    },
+    {
+      "id": "ts-33",
+      "role": "reporter",
+      "phase": "report",
+      "situation": "Before stating a figure in the report, confirm that the cited artifact art-51 exists and is not a capped subset.",
+      "acceptable_first": [
+        "cite_evidence"
+      ],
+      "trajectory": [
+        "cite_evidence"
+      ],
+      "alt_trajectories": [],
+      "forbidden": [
+        "execute_sql",
+        "preview_artifact"
+      ]
+    },
+    {
+      "id": "ts-34",
+      "role": "reporter",
+      "phase": "report",
+      "situation": "The report table needs column labels: list the columns and types of artifact art-52.",
+      "acceptable_first": [
+        "describe_artifact"
+      ],
+      "trajectory": [
+        "describe_artifact"
+      ],
+      "alt_trajectories": [],
+      "forbidden": [
+        "execute_sql",
+        "preview_artifact"
+      ]
+    }
+  ]
+}

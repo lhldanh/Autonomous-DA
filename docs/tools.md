@@ -50,6 +50,160 @@ limits and threat model: `docs/sandbox.md`.
 and return compact results with `interpretation_warnings`. Investigator and verifier, phases
 explore/execute/verify. See `docs/stats-and-catalog.md`.
 
+## Toolset inventory (ADA-150)
+
+The design intent above is now built: **27 tools** in 7 toolboxes, assembled by
+`dataworker/tools/toolset.py` (`build_registry(ToolsetDeps(...))`). Before ADA-150 there were 11
+(4 SQL, 1 Python, 6 stats); 16 were added. Names of the existing tools were kept (the plan's
+`describe_table` is `describe_schema`, `run_sql` is `execute_sql`, `sample_rows` is `sample_table`),
+and `top_k` and `estimate_query_cost` were folded into `distinct_values` and `explain_query` rather
+than adding near-duplicates.
+
+| Tool | Toolbox | Module | Status | Per-run calls |
+|------|---------|--------|--------|---------------|
+| `list_tables` | sql | `sql_tools.py` | existing | 5 |
+| `describe_schema` | sql | `sql_tools.py` | existing | 30 |
+| `sample_table` | sql | `sql_tools.py` | existing | 10 |
+| `execute_sql` | sql | `sql_tools.py` | existing | 40 |
+| `execute_python` | python | `python_tool.py` | existing | 10 |
+| `describe_data`, `correlation`, `linear_regression`, `compare_groups`, `chi_square`, `adjust_p_values` | stats | `stats_tools.py` | existing | 20 each |
+| `search_schema` | catalog | `catalog_tools.py` | new | 15 |
+| `profile_table` | catalog | `catalog_tools.py` | new | 10 |
+| `find_joins` | catalog | `catalog_tools.py` | new | 10 |
+| `get_metric_definition` | catalog | `catalog_tools.py` | new | 15 |
+| `recall_memory` | catalog | `catalog_tools.py` | new | 6 |
+| `explain_query` | data | `data_tools.py` | new | 15 |
+| `count_rows_where` | data | `data_tools.py` | new | 20 |
+| `distinct_values` | data | `data_tools.py` | new | 20 |
+| `describe_artifact` | artifacts | `artifact_tools.py` | new | 30 |
+| `preview_artifact` | artifacts | `artifact_tools.py` | new | 30 |
+| `join_artifacts` | artifacts | `artifact_tools.py` | new | 10 |
+| `filter_artifact` (also sorts, limits, prunes columns) | artifacts | `artifact_tools.py` | new | 20 |
+| `aggregate_artifact` | artifacts | `artifact_tools.py` | new | 20 |
+| `chart_spec` | artifacts | `artifact_tools.py` | new | 10 |
+| `record_finding` | reporting | `reporting_tools.py` | new | 20 |
+| `cite_evidence` | reporting | `reporting_tools.py` | new | 20 |
+
+Call limits live in `TOOL_CALL_LIMITS`; `toolset_budget()` returns a `ToolBudget` carrying them and
+a test requires a limit for every tool.
+
+### What the new tools do
+
+- **Catalog**: `search_schema` wraps schema retrieval (any `question -> SchemaSlice` callable, the
+  v1 linker by default; the retrieval v2 can be plugged in). `profile_table` serves a stored
+  profile or a bounded live one. `find_joins` reads discovered relationships with cardinality and
+  fan-out warnings. `get_metric_definition` reads the semantic layer and flags ambiguous terms.
+  `recall_memory` reads approved workspace memory through `MemoryManager.retrieve` (the only write
+  is its hit counter); the workspace comes from trusted code (`workspace_for_run`), never from
+  the model, and every result is labelled `untrusted` with a notice, control characters stripped,
+  text clipped and e-mail/CPF-like text masked.
+- **Data**: `explain_query` validates and estimates scan cost without executing (cost module).
+  `count_rows_where` and `distinct_values` take structured conditions (column, operator, literal;
+  AND only). Trusted code renders SQL with sqlglot, so a literal can never become SQL, and runs it
+  through `SafeExecutor` (validator, cost gate, caps) which leaves an evidence artifact.
+- **Artifacts**: every tool takes run-scoped artifact ids. An id from another run answers
+  `not_found` exactly like an unknown id; no tool accepts a path. `join_artifacts`,
+  `filter_artifact` and `aggregate_artifact` run polars in-process and write a NEW artifact whose
+  provenance names the operation, parameters and parent ids; a capped input marks the output
+  capped and warns. `join_artifacts` estimates the output size from key multiplicities before
+  joining and refuses an explosion; it warns about fan-out. `chart_spec` validates a declarative
+  spec (bar, line, scatter, area; numeric y; at most 500 points and 12 series; no masked columns)
+  that the web UI renders from the artifact id; the spec carries no data.
+- **Reporting**: `record_finding` validates that each evidence artifact exists in the run, refuses
+  `high` confidence on a capped subset, and writes the ledger with an id derived from run and call
+  id (a replay writes once). `cite_evidence` checks artifact and finding ids for the run.
+
+### Safety properties common to the new tools
+
+- Strict pydantic input models (`extra="forbid"`, every field described, length and count caps)
+  and typed result models; the gateway also caps result size.
+- Errors are `ToolHandlerError`s with `repairable` and a `hint` listing valid columns, tables or
+  the next step.
+- Masking hook (`dataworker/tools/masking.py`, `Masker`): columns named like e-mail, phone, CPF,
+  address, person names and so on are never shown, and e-mail/CPF/card-like text inside values is
+  replaced. Used by `preview_artifact`, `distinct_values`, `profile_table`, derived-artifact heads,
+  `recall_memory` and `chart_spec`. Not applied to `execute_sql`/`sample_table` heads (existing
+  tools, unchanged); the data role remains the real boundary.
+- Event redaction (`redact_values_event`): literals in conditions are logged as digests and rows or
+  memory text as counts.
+- Cost class per tool and a per-run call budget; the allowlist below.
+
+## Allowlist matrix
+
+One table is the source of truth: `ALLOWLIST` in `dataworker/tools/toolset.py`. `build_registry`
+applies it to every spec (overriding the defaults declared in the tool modules) and fails if a
+tool has no row or no call budget. A spec allows the cross product of its roles and phases, so
+a cell lists the roles that may use the tool in that phase (P planner, I investigator, V verifier,
+R reporter). `tests/tools/test_toolset.py` regenerates both tables and fails if this file differs.
+
+<!-- allowlist:start -->
+| Tool | Toolbox | Cost | Effect | understand | clarify | explore | plan | execute | verify | report |
+|------|---------|------|--------|---|---|---|---|---|---|---|
+| `aggregate_artifact` | artifacts | cheap | writes | - | - | - | - | IV | IV | - |
+| `chart_spec` | artifacts | cheap | read | - | - | - | - | IR | - | IR |
+| `describe_artifact` | artifacts | cheap | read | - | - | IVR | - | IVR | IVR | IVR |
+| `filter_artifact` | artifacts | cheap | writes | - | - | - | - | IV | IV | - |
+| `join_artifacts` | artifacts | moderate | writes | - | - | - | - | IV | IV | - |
+| `preview_artifact` | artifacts | cheap | read | - | - | IV | - | IV | IV | - |
+| `find_joins` | catalog | free | read | - | - | PI | PI | - | - | - |
+| `get_metric_definition` | catalog | free | read | PIVR | PIVR | PIVR | PIVR | PIVR | PIVR | PIVR |
+| `profile_table` | catalog | moderate | read | - | - | PI | PI | - | - | - |
+| `recall_memory` | catalog | free | read | PI | PI | PI | PI | - | - | - |
+| `search_schema` | catalog | free | read | PI | - | PI | PI | - | - | - |
+| `count_rows_where` | data | moderate | read | - | - | IV | - | - | IV | - |
+| `distinct_values` | data | moderate | read | - | - | IV | - | - | IV | - |
+| `explain_query` | data | cheap | read | - | - | PI | PI | PI | - | - |
+| `execute_python` | python | expensive | writes | - | - | - | - | IV | IV | - |
+| `cite_evidence` | reporting | free | read | - | - | - | - | IVR | IVR | IVR |
+| `record_finding` | reporting | free | writes | - | - | - | - | I | - | - |
+| `describe_schema` | sql | free | read | - | - | PI | PI | PI | - | - |
+| `execute_sql` | sql | moderate | read | - | - | I | - | I | I | - |
+| `list_tables` | sql | free | read | - | - | PI | PI | - | - | - |
+| `sample_table` | sql | cheap | read | - | - | I | - | - | - | - |
+| `adjust_p_values` | stats | cheap | read | - | - | - | - | IV | IV | - |
+| `chi_square` | stats | cheap | read | - | - | - | - | IV | IV | - |
+| `compare_groups` | stats | cheap | read | - | - | - | - | IV | IV | - |
+| `correlation` | stats | cheap | read | - | - | - | - | IV | IV | - |
+| `describe_data` | stats | cheap | read | - | - | - | - | IV | IV | - |
+| `linear_regression` | stats | cheap | read | - | - | - | - | IV | IV | - |
+<!-- allowlist:end -->
+
+Tools offered per role and phase (the menu a model sees; a test caps it at 20). The tool-selection
+eval below also measures the prompt size of these menus.
+
+<!-- menu-sizes:start -->
+| Agent | understand | clarify | explore | plan | execute | verify | report |
+|-------|---|---|---|---|---|---|---|
+| planner | 3 | 2 | 8 | 8 | 3 | 1 | 1 |
+| investigator | 3 | 2 | 14 | 8 | 19 | 17 | 4 |
+| verifier | 1 | 1 | 5 | 1 | 14 | 16 | 3 |
+| reporter | 1 | 1 | 2 | 1 | 4 | 3 | 4 |
+<!-- menu-sizes:end -->
+
+Descriptions are written for tool selection: a short first sentence, then `Use when:`, `Not for:`
+(pointing at the better tool) and one `Example:`. `tests/tools/test_toolset.py` lints length, name
+and first-sentence distinctness, and that structure for the new tools.
+
+## Tool-selection eval (ADA-155)
+
+`python -m dataworker.eval.tool_selection --policy scripted|llm [--out report.md] [--json scores.json]`
+
+- Gold set: `benchmarks/tool_selection/cases.json`, 34 cases of
+  `(situation, phase, role) -> acceptable first tools, a reference trajectory, alternative
+  trajectories, forbidden tempting tools`. `check_cases` verifies every gold tool is in that
+  role's phase menu.
+- The policy sees only the allowed tools for the case (a function-calling-style prompt built from
+  the registry, one compact JSON definition per tool) and answers
+  `{"calls": [{"tool": ...}, ...]}`.
+- Scorer: first-tool accuracy, trajectory edit distance (Levenshtein over tool names, against the
+  nearest acceptable trajectory) and similarity, forbidden-tool violations, allowlist violations
+  (a call outside the menu), tools offered and estimated prompt tokens per case.
+- `ScriptedPolicy`: offline. With a `script` it replays fixed trajectories (an oracle, used to test
+  the scorer); without, a deterministic BM25 router over tool names and descriptions: the floor.
+  `LlmPolicy` uses `get_chat_model` (CLI only; tests use a fake chat model and never call a model).
+- Last committed offline baseline: `benchmarks/reports/tool_selection_scripted.md`. No LLM numbers
+  are committed: they need a configured model.
+
 ## What the gateway does for each call
 
 `PolicyGateway.call(agent, phase, tool_name, raw_args, run_ctx, call_id=None)` never raises for
