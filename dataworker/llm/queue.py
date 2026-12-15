@@ -94,7 +94,8 @@ class QueueConfig:
     requests_per_minute: float | None = None  # None: not limited
     tokens_per_minute: float | None = None
     max_wait_s: float = 120.0  # bound on the time one admission may wait
-    retry: RetryPolicy = field(default_factory=RetryPolicy)  # attempts/backoff for 429/503 handled by the queue
+    # attempts/backoff for the 429/503 retries the queue owns
+    retry: RetryPolicy = field(default_factory=RetryPolicy)
 
     def __post_init__(self) -> None:
         if self.max_concurrent < 1:
