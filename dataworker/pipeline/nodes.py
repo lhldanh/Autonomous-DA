@@ -154,9 +154,11 @@ class PipelineParts:
             self._full_schema = render_connector_schema(self.connector)
         return self._full_schema
 
-    def schema_for(self, text: str) -> str:
+    def schema_for(self, text: str, objective: str | None = None) -> str:
+        """Schema text for a step (`text`) answering `objective`: linked on both, so a step
+        worded narrowly by the planner still sees the tables the whole question needs."""
         if self.linker is not None:
-            rendered = self.linker.link(text).render()
+            rendered = self.linker.link_for_prompt(text, objective or "").render()
             if rendered.strip():
                 return rendered
         return self.full_schema()
@@ -406,7 +408,7 @@ class PipelineNodes:
         p.repo.update_step(p.run_id, step.id, StepStatus.RUNNING, assigned_to=ASSIGNEE)
         gen_tokens = 0
         try:
-            schema = p.schema_for(step.description)
+            schema = p.schema_for(step.description, full_objective)
             metrics = self.metric_defs(f"{step.description} {objective}")
             examples = p.fewshot.select(step.description, FEWSHOT_N) if p.fewshot else []
             question = f"{step.description}\n(Overall objective: {full_objective})"

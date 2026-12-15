@@ -1,4 +1,4 @@
-# t2s-spark-v1
+# t2s-spark-v2
 Question: What was the average review score of late delivered orders by customer state?
 
 ## Schema (use only these tables and columns)

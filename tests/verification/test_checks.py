@@ -124,6 +124,23 @@ CASES: list[tuple[str, str, str, dict[str, Any], Severity]] = [
         P,
     ),
     ("negative-pct", CHECK_NUMERIC, "Pct was 5", {"data": {"pct": [5.0, -1.0]}}, F),
+    # pipeline-accuracy regressions: t21 (growth is signed and unbounded), t34 (a per-group rate
+    # has its own denominator, so its rows need not sum to 100)
+    (
+        "growth-pct-signed",
+        CHECK_NUMERIC,
+        "Monthly growth",
+        {"data": {"growth_pct": [None, 109.51, 53.36, -5.16, -26.5]}},
+        P,
+    ),
+    (
+        "per-group-rate-sums-past-100",
+        CHECK_NUMERIC,
+        "Same-state items",
+        {"data": {"same_state_pct": [76.27, 7.66, 12.92, 5.23, 14.25]}},
+        P,
+    ),
+    ("rate-over-100-still-fails", CHECK_NUMERIC, "Late", {"data": {"same_state_pct": [101.0]}}, F),
     # --- claim number in artifact
     ("number-present", CHECK_CLAIM_NUMBER, "There were 9,406 orders", {"data": {"n": [9406]}}, P),
     (
@@ -210,6 +227,36 @@ CASES: list[tuple[str, str, str, dict[str, Any], Severity]] = [
             "sql": "SELECT COUNT(*) AS n FROM orders WHERE d >= '2017-01-01' AND d < '2017-07-01'",
         },
         F,
+    ),
+    (
+        "window-exclusive-end-day-in-claim",  # t04: the end day is named, but excluded
+        CHECK_TIME_WINDOW,
+        "Orders from 2017-01-01 (inclusive) to 2018-01-01 (exclusive) were 5",
+        {
+            "data": {"n": [5]},
+            "sql": "SELECT COUNT(*) AS n FROM orders WHERE d >= '2017-01-01' AND d < '2018-01-01'",
+        },
+        P,
+    ),
+    (
+        "window-operator-bound-in-claim",  # t24: "... >= 2017-01-01 and < 2018-09-01"
+        CHECK_TIME_WINDOW,
+        "Filter purchase timestamp >= 2017-01-01 and < 2018-09-01; 20 rows",
+        {
+            "data": {"n": [5]},
+            "sql": "SELECT COUNT(*) AS n FROM orders WHERE d >= '2017-01-01' AND d < '2018-09-01'",
+        },
+        P,
+    ),
+    (
+        "window-exclusive-marker-clipped",  # the claim is clipped upstream: "(e..."
+        CHECK_TIME_WINDOW,
+        "Orders from 2017-01-01 (inclusive) to 2018-01-01 (e...: 12 rows",
+        {
+            "data": {"n": [5]},
+            "sql": "SELECT COUNT(*) AS n FROM orders WHERE d >= '2017-01-01' AND d < '2018-01-01'",
+        },
+        P,
     ),
     (
         "window-wrong-year",
