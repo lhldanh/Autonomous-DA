@@ -1,0 +1,158 @@
+[
+ {
+  "question": "Which installment count is most common among credit card payments?",
+  "expected_evidence": {
+   "tables": [
+    "order_payments"
+   ],
+   "columns": [
+    "order_payments.payment_installments",
+    "order_payments.payment_type"
+   ]
+  }
+ },
+ {
+  "question": "What is the average number of photos per product in each product category?",
+  "expected_evidence": {
+   "tables": [
+    "products"
+   ],
+   "columns": [
+    "products.product_photos_qty",
+    "products.product_category_name"
+   ]
+  }
+ },
+ {
+  "question": "How many reviews include a written comment, broken down by review score?",
+  "expected_evidence": {
+   "tables": [
+    "order_reviews"
+   ],
+   "columns": [
+    "order_reviews.review_comment_message",
+    "order_reviews.review_score"
+   ]
+  }
+ },
+ {
+  "question": "Which cities do our buyers live in most often?",
+  "expected_evidence": {
+   "tables": [
+    "customers"
+   ],
+   "columns": [
+    "customers.customer_city"
+   ]
+  }
+ },
+ {
+  "question": "What percentage of orders were approved within one day of being placed?",
+  "expected_evidence": {
+   "tables": [
+    "orders"
+   ],
+   "columns": [
+    "orders.order_approved_at",
+    "orders.order_purchase_timestamp"
+   ]
+  }
+ },
+ {
+  "question": "On average how many days pass between the carrier pickup and the customer receiving the parcel, for each seller state?",
+  "expected_evidence": {
+   "tables": [
+    "orders",
+    "order_items",
+    "sellers"
+   ],
+   "columns": [
+    "orders.order_delivered_carrier_date",
+    "orders.order_delivered_customer_date",
+    "sellers.seller_state"
+   ]
+  }
+ },
+ {
+  "question": "Which product categories got the lowest review scores in 2017?",
+  "expected_evidence": {
+   "tables": [
+    "order_reviews",
+    "orders",
+    "order_items",
+    "products"
+   ],
+   "columns": [
+    "order_reviews.review_score",
+    "products.product_category_name",
+    "order_reviews.review_creation_date"
+   ]
+  }
+ },
+ {
+  "question": "What is the total value paid with vouchers per month?",
+  "expected_evidence": {
+   "tables": [
+    "order_payments",
+    "orders"
+   ],
+   "columns": [
+    "order_payments.payment_type",
+    "order_payments.payment_value",
+    "orders.order_purchase_timestamp"
+   ]
+  }
+ },
+ {
+  "question": "How many distinct products has each seller sold?",
+  "expected_evidence": {
+   "tables": [
+    "order_items"
+   ],
+   "columns": [
+    "order_items.seller_id",
+    "order_items.product_id"
+   ]
+  }
+ },
+ {
+  "question": "Show the heaviest products that were ordered by people living in Sao Paulo state",
+  "expected_evidence": {
+   "tables": [
+    "products",
+    "order_items",
+    "orders",
+    "customers"
+   ],
+   "columns": [
+    "products.product_weight_g",
+    "customers.customer_state"
+   ]
+  }
+ },
+ {
+  "question": "How many shoppers placed more than one order?",
+  "expected_evidence": {
+   "tables": [
+    "customers",
+    "orders"
+   ],
+   "columns": [
+    "customers.customer_unique_id",
+    "orders.order_id"
+   ]
+  }
+ },
+ {
+  "question": "Which orders arrived more than 30 days after the estimated delivery date?",
+  "expected_evidence": {
+   "tables": [
+    "orders"
+   ],
+   "columns": [
+    "orders.order_delivered_customer_date",
+    "orders.order_estimated_delivery_date"
+   ]
+  }
+ }
+]
