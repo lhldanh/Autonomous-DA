@@ -1,0 +1,262 @@
+{
+  "name": "baseline_v0",
+  "solver": "naive",
+  "model": "gpt-6-luna",
+  "model_versions_seen": [
+    "gpt-6-luna"
+  ],
+  "llm_settings": {
+    "temperature": "provider default",
+    "timeout_s": 60.0,
+    "max_attempts": 5,
+    "custom_base_url": false
+  },
+  "connector": "SparkJdbcConnector (Spark SQL over JDBC, role analyst_ro, schema olist)",
+  "dataset": {
+    "name": "olist",
+    "counts_sha256": "cc40ada8d324361d279800051e33f8c8da674fc57bd25ee9f6f1a8057ca6a5fb"
+  },
+  "task_set_sha256": "45f4675764ad310b5c36a7f960d41e39c864b525acbadae51d59d77868779f4e",
+  "git_commit": "379cfa3",
+  "date": "2026-12-15",
+  "n_tasks": 15,
+  "runs_per_task": 3,
+  "n_runs_total": 45,
+  "execution_accuracy": 0.9333,
+  "per_run_accuracy": [
+    0.9333,
+    0.9333,
+    0.9333
+  ],
+  "tasks_always_passed": 14,
+  "tasks_never_passed": 1,
+  "error_kinds": {},
+  "tokens": {
+    "input": 21291,
+    "output": 6460,
+    "llm_calls": 45,
+    "cost_usd": null
+  },
+  "latency_s": {
+    "mean_total": 7.166,
+    "mean_solve": 6.889,
+    "mean_exec": 0.276
+  },
+  "per_task": [
+    {
+      "task_id": "t01_delivered_order_count",
+      "categories": [
+        "aggregate"
+      ],
+      "difficulty": "easy",
+      "ambiguous_metric": false,
+      "trap": false,
+      "runs": 3,
+      "passes": 3,
+      "pass_rate": 1.0,
+      "error_kinds": {}
+    },
+    {
+      "task_id": "t02_average_review_score",
+      "categories": [
+        "aggregate",
+        "reviews"
+      ],
+      "difficulty": "easy",
+      "ambiguous_metric": false,
+      "trap": false,
+      "runs": 3,
+      "passes": 3,
+      "pass_rate": 1.0,
+      "error_kinds": {}
+    },
+    {
+      "task_id": "t03_top_states_by_customers",
+      "categories": [
+        "top_n",
+        "geography"
+      ],
+      "difficulty": "easy",
+      "ambiguous_metric": false,
+      "trap": false,
+      "runs": 3,
+      "passes": 3,
+      "pass_rate": 1.0,
+      "error_kinds": {}
+    },
+    {
+      "task_id": "t04_monthly_orders_2017",
+      "categories": [
+        "time_window",
+        "aggregate"
+      ],
+      "difficulty": "medium",
+      "ambiguous_metric": false,
+      "trap": false,
+      "runs": 3,
+      "passes": 3,
+      "pass_rate": 1.0,
+      "error_kinds": {}
+    },
+    {
+      "task_id": "t05_quarterly_item_revenue_2017",
+      "categories": [
+        "time_window",
+        "join",
+        "aggregate"
+      ],
+      "difficulty": "medium",
+      "ambiguous_metric": false,
+      "trap": false,
+      "runs": 3,
+      "passes": 3,
+      "pass_rate": 1.0,
+      "error_kinds": {}
+    },
+    {
+      "task_id": "t06_late_delivery_rate",
+      "categories": [
+        "ratio",
+        "aggregate"
+      ],
+      "difficulty": "medium",
+      "ambiguous_metric": false,
+      "trap": false,
+      "runs": 3,
+      "passes": 3,
+      "pass_rate": 1.0,
+      "error_kinds": {}
+    },
+    {
+      "task_id": "t07_top_categories_by_items",
+      "categories": [
+        "top_n",
+        "join"
+      ],
+      "difficulty": "medium",
+      "ambiguous_metric": false,
+      "trap": false,
+      "runs": 3,
+      "passes": 3,
+      "pass_rate": 1.0,
+      "error_kinds": {}
+    },
+    {
+      "task_id": "t08_avg_credit_card_installments",
+      "categories": [
+        "payments",
+        "aggregate"
+      ],
+      "difficulty": "easy",
+      "ambiguous_metric": false,
+      "trap": false,
+      "runs": 3,
+      "passes": 3,
+      "pass_rate": 1.0,
+      "error_kinds": {}
+    },
+    {
+      "task_id": "t09_orders_by_payment_type",
+      "categories": [
+        "payments",
+        "aggregate"
+      ],
+      "difficulty": "medium",
+      "ambiguous_metric": false,
+      "trap": false,
+      "runs": 3,
+      "passes": 3,
+      "pass_rate": 1.0,
+      "error_kinds": {}
+    },
+    {
+      "task_id": "t10_review_score_late_deliveries",
+      "categories": [
+        "reviews",
+        "join",
+        "ratio"
+      ],
+      "difficulty": "medium",
+      "ambiguous_metric": false,
+      "trap": false,
+      "runs": 3,
+      "passes": 3,
+      "pass_rate": 1.0,
+      "error_kinds": {}
+    },
+    {
+      "task_id": "t11_state_highest_avg_freight",
+      "categories": [
+        "geography",
+        "join",
+        "top_n"
+      ],
+      "difficulty": "medium",
+      "ambiguous_metric": false,
+      "trap": false,
+      "runs": 3,
+      "passes": 3,
+      "pass_rate": 1.0,
+      "error_kinds": {}
+    },
+    {
+      "task_id": "t12_total_revenue_2017",
+      "categories": [
+        "ambiguous_metric",
+        "aggregate",
+        "join"
+      ],
+      "difficulty": "hard",
+      "ambiguous_metric": true,
+      "trap": false,
+      "runs": 3,
+      "passes": 0,
+      "pass_rate": 0.0,
+      "error_kinds": {}
+    },
+    {
+      "task_id": "t13_voucher_orders_item_revenue",
+      "categories": [
+        "join",
+        "payments",
+        "duplicate_join_trap"
+      ],
+      "difficulty": "hard",
+      "ambiguous_metric": false,
+      "trap": true,
+      "runs": 3,
+      "passes": 3,
+      "pass_rate": 1.0,
+      "error_kinds": {}
+    },
+    {
+      "task_id": "t14_delivered_orders_with_one_star_review",
+      "categories": [
+        "reviews",
+        "join",
+        "duplicate_join_trap"
+      ],
+      "difficulty": "hard",
+      "ambiguous_metric": false,
+      "trap": true,
+      "runs": 3,
+      "passes": 3,
+      "pass_rate": 1.0,
+      "error_kinds": {}
+    },
+    {
+      "task_id": "t15_top_sellers_by_sales",
+      "categories": [
+        "top_n",
+        "aggregate"
+      ],
+      "difficulty": "easy",
+      "ambiguous_metric": false,
+      "trap": false,
+      "runs": 3,
+      "passes": 3,
+      "pass_rate": 1.0,
+      "error_kinds": {}
+    }
+  ]
+}

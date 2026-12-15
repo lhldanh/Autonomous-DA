@@ -14,7 +14,7 @@ from typing import Any
 import psycopg
 import pytest
 
-from dataworker.eval.compare import compare_to_task
+from dataworker.eval.compare import comparable_rows, compare_to_task
 from dataworker.eval.gold import connect, run_reference
 from dataworker.eval.tasks import EXPECTED_COUNTS_PATH, GoldTask, load_tasks
 from tests.eval.crosschecks import ALT_CROSSCHECKS, CROSSCHECKS, Csv, data_dir
@@ -123,9 +123,13 @@ def test_reference_sql_through_spark_connector(spark_connector: Any, task: GoldT
     """Reference SQL runs as Spark SQL over JDBC and still matches the stored answer."""
     res = spark_connector.execute_query(task.reference_sql, max_rows=100)
     verdict = compare_to_task(
-        task, [c.name for c in res.columns], res.rows, truncated=res.truncated
+        task,
+        [c.name for c in res.columns],
+        comparable_rows(res.columns, res.rows),
+        truncated=res.truncated,
     )
     assert verdict.correct and verdict.matched == "primary", verdict
     for alt in task.alternatives:
         r = spark_connector.execute_query(alt.reference_sql, max_rows=100)
-        assert compare_to_task(task, [c.name for c in r.columns], r.rows).matched == alt.label
+        got = compare_to_task(task, [c.name for c in r.columns], comparable_rows(r.columns, r.rows))
+        assert got.matched == alt.label

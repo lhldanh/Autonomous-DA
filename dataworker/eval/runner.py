@@ -15,7 +15,7 @@ from typing import Any
 from pydantic import BaseModel
 
 from dataworker.connectors import Connector, ConnectorError
-from dataworker.eval.compare import compare_to_task
+from dataworker.eval.compare import comparable_rows, compare_to_task
 from dataworker.eval.solvers import Solver, SolverOutput
 from dataworker.eval.tasks import GoldTask
 
@@ -96,7 +96,7 @@ def run_one(
         try:
             res = connector.execute_query(out.sql, max_rows=max_rows, timeout_s=timeout_s)
             columns = [c.name for c in res.columns]
-            rows, truncated = res.rows, res.truncated
+            rows, truncated = comparable_rows(res.columns, res.rows), res.truncated
         except ConnectorError as exc:
             error_kind, error_message = exc.kind.value, exc.info.message[:500]
         exec_s = clock() - t1
