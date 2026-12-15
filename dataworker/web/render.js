@@ -1,0 +1,511 @@
+// Pure view-model helpers: run events -> timeline rows, phase stepper, markdown -> AST/DOM.
+// No network and no globals, so `node --test` can load it. Everything that ends up on screen is
+// set with textContent / setAttribute, never innerHTML: all text here is untrusted.
+
+export const PHASES = [
+  { id: "understand", label: "Understand" },
+  { id: "clarify", label: "Clarify" },
+  { id: "explore", label: "Explore" },
+  { id: "plan", label: "Plan" },
+  { id: "execute", label: "Execute" },
+  { id: "verify", label: "Verify" },
+  { id: "report", label: "Report" },
+  { id: "reflect", label: "Reflect" },
+];
+
+// Event types the backend may emit (docs/run-events.md).
+export const EVENT_TYPES = [
+  "node_start", "node_end", "llm_call", "tool_call", "tool_result",
+  "checkpoint", "cancel_requested", "cancelled", "error",
+];
+
+// `payload.kind` values carried by tool_result events (docs/pipeline.md and friends).
+export const RESULT_KINDS = [
+  "run_started", "ambiguity_assumed", "schema_explored", "plan_saved", "replan_triggered",
+  "replan_blocked", "repair_attempt", "verification", "verified", "final_report",
+  "clarification_requested", "clarification_answered",
+];
+
+export const TERMINAL = ["succeeded", "failed", "partial", "cancelled"];
+export const PAUSED = ["paused", "awaiting_clarification", "awaiting_answer"];
+
+const NODE_PHASE = {
+  understand: "understand", clarify: "clarify", explore: "explore", plan: "plan", planner: "plan",
+  execute: "execute", text2sql: "execute", repair: "execute", verify: "verify", report: "report",
+  partial: "report", reflect: "reflect",
+};
+
+export function phaseOf(ev, current) {
+  if (ev.phase && PHASES.some((p) => p.id === ev.phase)) return ev.phase;
+  if (ev.phase === "partial") return "report";
+  return NODE_PHASE[ev.node] || current || null;
+}
+
+// ---------- formatting ----------
+
+export function fmtDuration(ms) {
+  if (ms == null || Number.isNaN(Number(ms))) return "";
+  const n = Number(ms);
+  if (n < 1000) return `${Math.round(n)} ms`;
+  if (n < 60000) return `${(n / 1000).toFixed(n < 10000 ? 1 : 0)} s`;
+  return `${Math.floor(n / 60000)} m ${Math.round((n % 60000) / 1000)} s`;
+}
+
+export function fmtNumber(n) {
+  if (typeof n !== "number" || !Number.isFinite(n)) return String(n ?? "");
+  return n.toLocaleString("en-US", { maximumFractionDigits: 2 });
+}
+
+export function fmtTokens(t) {
+  if (!t || (t.in == null && t.out == null)) return "";
+  return `${fmtNumber(t.in ?? 0)} in / ${fmtNumber(t.out ?? 0)} out`;
+}
+
+// Defence in depth: the server redacts, the client masks again before showing a payload.
+const SECRET_KEY = /(api[_-]?key|passw(or)?d|passwd|secret|authorization|bearer|credential|private[_-]?key|(access|auth|refresh|session)[_-]?token|^token$)/i;
+const SECRET_VALUE = /(sk-[A-Za-z0-9_-]{16,}|Bearer\s+[A-Za-z0-9._~+/=-]{16,})/g;
+export function redact(value) {
+  if (Array.isArray(value)) return value.map(redact);
+  if (value && typeof value === "object") {
+    const out = {};
+    for (const [k, v] of Object.entries(value)) out[k] = SECRET_KEY.test(k) ? "[REDACTED]" : redact(v);
+    return out;
+  }
+  if (typeof value === "string") return value.replace(SECRET_VALUE, "[REDACTED]");
+  return value;
+}
+
+export function clip(s, n = 160) {
+  const t = String(s ?? "").replace(/\s+/g, " ").trim();
+  return t.length > n ? `${t.slice(0, n - 1)}…` : t;
+}
+
+// ---------- event reducer ----------
+
+export function newState() {
+  return {
+    rows: [], index: {}, phase: null, seen: [], lastSeq: 0,
+    tokens: { in: 0, out: 0 }, llmCalls: 0, sqlCount: 0, errors: 0,
+    report: null, clarification: null, cancelled: false, finished: false, startedTs: null, lastTs: null,
+  };
+}
+
+function addRow(st, ev, row) {
+  const r = {
+    id: `r${st.rows.length}`, seq: ev.seq, ts: ev.ts, node: ev.node, phase: st.phase,
+    kind: "unknown", title: "", detail: "", status: "", durationMs: null, tokens: null,
+    sql: null, columns: null, head: null, payload: ev.payload ?? {}, ...row,
+  };
+  st.rows.push(r);
+  return r;
+}
+
+function tokensOf(ev) {
+  const i = ev.input_tokens ?? ev.payload?.input_tokens;
+  const o = ev.output_tokens ?? ev.payload?.output_tokens;
+  return i == null && o == null ? null : { in: i ?? 0, out: o ?? 0 };
+}
+
+function sqlKey(p) {
+  return `sql:${p.step_id ?? "-"}:${p.attempt ?? 0}`;
+}
+
+function toolSummary(input) {
+  if (input == null) return "";
+  if (typeof input === "string") return clip(input, 140);
+  if (input.sql) return clip(input.sql, 140);
+  return clip(JSON.stringify(input), 140);
+}
+
+// Mutates and returns `st`. Replays are idempotent: an event with a seq already seen is ignored.
+export function applyEvent(st, ev) {
+  if (ev.seq != null && ev.seq <= st.lastSeq) return st;
+  if (ev.seq != null) st.lastSeq = ev.seq;
+  if (ev.ts && !st.startedTs) st.startedTs = ev.ts;
+  if (ev.ts) st.lastTs = ev.ts;
+  const p = ev.payload && typeof ev.payload === "object" ? ev.payload : {};
+  const ph = phaseOf(ev, st.phase);
+  if (ph) {
+    st.phase = ph;
+    if (!st.seen.includes(ph)) st.seen.push(ph);
+  }
+  const tok = tokensOf(ev);
+  const dur = ev.duration_ms ?? null;
+
+  switch (ev.type) {
+    case "node_start": {
+      const row = addRow(st, ev, { kind: "node", title: `${label(ev.node)} started`, status: "running" });
+      st.index[`node:${ev.node}`] = row;
+      break;
+    }
+    case "node_end": {
+      const row = st.index[`node:${ev.node}`];
+      if (row && row.status === "running") {
+        row.status = "ok"; row.durationMs = dur; row.title = `${label(ev.node)} finished`;
+      } else addRow(st, ev, { kind: "node", title: `${label(ev.node)} finished`, status: "ok", durationMs: dur });
+      if (ev.node === "reflect") st.finished = true;
+      break;
+    }
+    case "llm_call": {
+      st.llmCalls += 1;
+      if (tok) { st.tokens.in += tok.in; st.tokens.out += tok.out; }
+      addRow(st, ev, {
+        kind: "llm", title: "Model call", detail: p.model ? String(p.model) : "", status: "ok",
+        durationMs: dur, tokens: tok,
+      });
+      break;
+    }
+    case "tool_call": {
+      if (p.tool === "run_sql" || p.sql) {
+        st.sqlCount += 1;
+        const row = addRow(st, ev, {
+          kind: "sql", title: `SQL · step ${p.step_id ?? "?"} · try ${p.attempt ?? 1}`, status: "running",
+          sql: String(p.sql ?? p.input?.sql ?? ""),
+        });
+        st.index[sqlKey(p)] = row;
+      } else {
+        const row = addRow(st, ev, {
+          kind: "tool", title: `Tool · ${p.tool ?? "call"}`, detail: toolSummary(p.input), status: "running",
+        });
+        st.index[`tool:${p.tool}`] = row;
+      }
+      break;
+    }
+    case "tool_result":
+      toolResult(st, ev, p, dur, tok);
+      break;
+    case "checkpoint":
+      addRow(st, ev, { kind: "info", title: "Checkpoint saved", status: "ok" });
+      break;
+    case "cancel_requested":
+      addRow(st, ev, { kind: "cancel", title: "Cancel requested", detail: "Stops at the next node boundary.", status: "retry" });
+      break;
+    case "cancelled":
+      st.cancelled = true; st.finished = true;
+      addRow(st, ev, { kind: "cancel", title: "Run cancelled", status: "error" });
+      break;
+    case "error": {
+      st.errors += 1;
+      for (const r of st.rows) if (r.status === "running" && (r.node === ev.node)) r.status = "error";
+      addRow(st, ev, {
+        kind: "error", title: `Error${p.source ? ` · ${p.source}` : ""}${p.error_type ? ` · ${p.error_type}` : ""}`,
+        detail: clip(p.message ?? "", 300), status: "error", durationMs: dur,
+      });
+      break;
+    }
+    default:
+      addRow(st, ev, { kind: "unknown", title: String(ev.type ?? "event"), status: "" });
+  }
+  return st;
+}
+
+function toolResult(st, ev, p, dur, tok) {
+  switch (p.kind) {
+    case "run_started":
+      addRow(st, ev, { kind: "info", title: "Run started", detail: clip(p.objective, 200), status: "ok" });
+      return;
+    case "ambiguity_assumed":
+      addRow(st, ev, {
+        kind: "info", title: "Ambiguity noted", status: "retry",
+        detail: Array.isArray(p.notes) ? clip(p.notes.join(" "), 240) : "",
+      });
+      return;
+    case "schema_explored": {
+      const t = Array.isArray(p.tables) ? p.tables : [];
+      addRow(st, ev, {
+        kind: "info", title: `Schema explored · ${t.length} table${t.length === 1 ? "" : "s"}`,
+        detail: clip(t.join(", "), 200), status: "ok",
+      });
+      return;
+    }
+    case "plan_saved":
+      addRow(st, ev, {
+        kind: "plan", title: `Plan saved · revision ${p.rev ?? "?"}`, status: "ok",
+        detail: `${p.steps ?? "?"} step${p.steps === 1 ? "" : "s"}${p.replan ? ` · replan: ${clip(p.replan.reason ?? "", 120)}` : ""}`,
+      });
+      return;
+    case "replan_triggered":
+    case "replan_blocked":
+      addRow(st, ev, {
+        kind: "plan", title: p.kind === "replan_blocked" ? "Replan blocked" : "Replan triggered",
+        detail: clip(p.reason ?? "", 240), status: p.kind === "replan_blocked" ? "error" : "retry",
+      });
+      return;
+    case "repair_attempt":
+      addRow(st, ev, {
+        kind: "repair", title: `Repair attempt ${p.attempt ?? ""}`.trim(),
+        detail: clip(p.failure_class ?? p.reason ?? p.message ?? "", 200), status: "retry", durationMs: dur,
+      });
+      return;
+    case "verification": {
+      const crit = p.critic?.verdict;
+      addRow(st, ev, {
+        kind: "verify", title: `Finding ${p.finding_id ?? ""} checked`.trim(),
+        detail: `severity ${p.severity ?? "?"}${crit ? ` · critic: ${crit}` : ""}`,
+        status: p.severity === "error" || crit === "unsupported" ? "error" : p.severity === "warning" ? "retry" : "ok",
+      });
+      return;
+    }
+    case "verified":
+      addRow(st, ev, {
+        kind: "verify", title: `Verification ${p.verdict ?? ""}`.trim(), status: p.verdict === "pass" ? "ok" : "retry",
+        detail: p.steps ? Object.entries(p.steps).map(([k, v]) => `${v} ${k}`).join(", ") : "",
+      });
+      return;
+    case "final_report":
+      st.report = { kind: p.report_kind ?? "full", markdown: String(p.markdown ?? ""), truncated: !!p.markdown_truncated };
+      addRow(st, ev, {
+        kind: "report", title: p.report_kind === "partial" ? "Partial report ready" : "Report ready", status: "ok",
+        detail: p.markdown_truncated ? "Preview in event is truncated; full text from the run." : "",
+      });
+      return;
+    case "clarification_requested": {
+      const qs = Array.isArray(p.questions) ? p.questions : [];
+      st.clarification = { questions: qs };
+      addRow(st, ev, {
+        kind: "clarify", title: "Waiting for your answer", status: "retry",
+        detail: qs.map((q) => clip(q.text, 100)).join(" · "),
+      });
+      return;
+    }
+    case "clarification_answered":
+      st.clarification = null;
+      addRow(st, ev, { kind: "clarify", title: "Answer received", detail: clip(p.answer ?? "", 200), status: "ok" });
+      return;
+    default:
+  }
+  if (p.tool === "run_sql") {
+    const row = st.index[sqlKey(p)] ?? addRow(st, ev, { kind: "sql", title: `SQL · step ${p.step_id ?? "?"}`, sql: "" });
+    row.durationMs = dur;
+    row.columns = p.columns ?? null;
+    row.head = p.head ?? null;
+    row.artifactId = p.artifact_id ?? null;
+    if (p.status === "ok") {
+      row.status = "ok";
+      row.detail = `${fmtNumber(p.rows ?? 0)} row${p.rows === 1 ? "" : "s"}${p.truncated ? " (truncated)" : ""}`;
+    } else {
+      row.status = "error";
+      row.detail = clip(`${p.error_code ?? "error"}: ${p.message ?? ""}`, 300);
+    }
+    row.resultPayload = ev.payload;
+    return;
+  }
+  const open = st.index[`tool:${p.tool}`];
+  if (open && open.status === "running") {
+    open.status = "ok"; open.durationMs = dur; open.resultPayload = ev.payload;
+    open.detail = clip(open.detail + (p.output != null ? ` → ${toolSummary(p.output)}` : ""), 240);
+    return;
+  }
+  addRow(st, ev, {
+    kind: "tool", title: `Tool result${p.tool ? ` · ${p.tool}` : ""}`, detail: toolSummary(p.output ?? p),
+    status: "ok", durationMs: dur, tokens: tok,
+  });
+}
+
+function label(node) {
+  const s = String(node ?? "node").replace(/[_-]+/g, " ");
+  return s.charAt(0).toUpperCase() + s.slice(1);
+}
+
+// True when the event is rendered as something other than the generic fallback row.
+export function isHandled(ev) {
+  const st = newState();
+  applyEvent(st, { ...ev, seq: 1 });
+  return st.rows.length > 0 && st.rows.every((r) => r.kind !== "unknown");
+}
+
+// ---------- stepper ----------
+
+export function phaseStates(st, status) {
+  const cur = st.phase;
+  const curIdx = PHASES.findIndex((p) => p.id === cur);
+  const ended = TERMINAL.includes(status) || st.finished;
+  return PHASES.map((p, i) => {
+    let state = "todo";
+    if (ended) state = st.seen.includes(p.id) ? "done" : p.id === "clarify" ? "skipped" : status === "succeeded" ? "skipped" : "todo";
+    else if (p.id === cur) state = PAUSED.includes(status) ? "paused" : "active";
+    else if (curIdx > i) state = st.seen.includes(p.id) ? "done" : "skipped";
+    if (ended && status !== "succeeded" && status !== "partial" && p.id === cur) state = status === "cancelled" || status === "failed" ? "failed" : "done";
+    return { ...p, state };
+  });
+}
+
+// ---------- markdown ----------
+
+const SAFE_URL = /^(https?:\/\/|mailto:|artifact:|#)/i;
+export function safeUrl(u) {
+  return SAFE_URL.test(String(u).trim()) ? String(u).trim() : null;
+}
+
+const INLINE = /(`[^`\n]+`)|(\*\*[^*\n]+\*\*)|(__[^_\n]+__)|(\*[^*\s][^*\n]*\*)|(\[[^\]\n]+\]\([^)\s]+\))/g;
+
+export function parseInline(text) {
+  const out = [];
+  let last = 0;
+  for (const m of String(text).matchAll(INLINE)) {
+    if (m.index > last) out.push({ t: "text", v: text.slice(last, m.index) });
+    const s = m[0];
+    if (m[1]) out.push({ t: "code", v: s.slice(1, -1) });
+    else if (m[2] || m[3]) out.push({ t: "strong", c: parseInline(s.slice(2, -2)) });
+    else if (m[4]) out.push({ t: "em", c: parseInline(s.slice(1, -1)) });
+    else {
+      const k = s.indexOf("](");
+      const href = safeUrl(s.slice(k + 2, -1));
+      const kids = parseInline(s.slice(1, k));
+      out.push(href ? { t: "link", href, c: kids } : { t: "em", c: kids });
+    }
+    last = m.index + s.length;
+  }
+  if (last < text.length) out.push({ t: "text", v: text.slice(last) });
+  return out;
+}
+
+const splitRow = (l) => l.trim().replace(/^\||\|$/g, "").split("|").map((c) => c.trim());
+const isDivider = (l) => /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/.test(l);
+
+export function parseMarkdown(md) {
+  const lines = String(md ?? "").replace(/\r\n?/g, "\n").split("\n");
+  const blocks = [];
+  let i = 0;
+  while (i < lines.length) {
+    const line = lines[i];
+    if (!line.trim()) { i++; continue; }
+    const fence = line.match(/^```\s*([\w-]*)/);
+    if (fence) {
+      const buf = [];
+      i++;
+      while (i < lines.length && !/^```/.test(lines[i])) buf.push(lines[i++]);
+      i++;
+      blocks.push({ t: "code", lang: fence[1], v: buf.join("\n") });
+      continue;
+    }
+    const h = line.match(/^(#{1,4})\s+(.*)$/);
+    if (h) { blocks.push({ t: "h", n: h[1].length, c: parseInline(h[2]) }); i++; continue; }
+    if (/^\s*([-*_])\s*\1\s*\1[\s\-*_]*$/.test(line)) { blocks.push({ t: "hr" }); i++; continue; }
+    if (line.includes("|") && i + 1 < lines.length && isDivider(lines[i + 1])) {
+      const head = splitRow(line);
+      const align = splitRow(lines[i + 1]).map((c) => (/^:-+:$/.test(c) ? "center" : /-:$/.test(c) ? "right" : "left"));
+      const rows = [];
+      i += 2;
+      while (i < lines.length && lines[i].includes("|") && lines[i].trim()) rows.push(splitRow(lines[i++]));
+      blocks.push({ t: "table", head: head.map(parseInline), align, rows: rows.map((r) => r.map(parseInline)) });
+      continue;
+    }
+    if (/^\s*>/.test(line)) {
+      const buf = [];
+      while (i < lines.length && /^\s*>/.test(lines[i])) buf.push(lines[i++].replace(/^\s*>\s?/, ""));
+      blocks.push({ t: "quote", c: parseInline(buf.join(" ")) });
+      continue;
+    }
+    const li = line.match(/^\s*([-*+]|\d+[.)])\s+(.*)$/);
+    if (li) {
+      const ordered = /\d/.test(li[1]);
+      const items = [];
+      while (i < lines.length) {
+        const m = lines[i].match(/^\s*([-*+]|\d+[.)])\s+(.*)$/);
+        if (!m) break;
+        items.push(parseInline(m[2]));
+        i++;
+      }
+      blocks.push({ t: "list", ordered, items });
+      continue;
+    }
+    const buf = [];
+    while (i < lines.length && lines[i].trim() && !/^(#{1,4}\s|```|\s*>|\s*([-*+]|\d+[.)])\s)/.test(lines[i])
+      && !(lines[i].includes("|") && i + 1 < lines.length && isDivider(lines[i + 1]))) buf.push(lines[i++]);
+    blocks.push({ t: "p", c: parseInline(buf.join(" ")) });
+  }
+  return blocks;
+}
+
+// AST -> DOM. `doc` is a Document (injected so this stays testable).
+export function inlineToDOM(doc, nodes, parent) {
+  for (const n of nodes) {
+    if (n.t === "text") parent.append(doc.createTextNode(n.v));
+    else if (n.t === "code") { const e = doc.createElement("code"); e.textContent = n.v; parent.append(e); }
+    else if (n.t === "strong" || n.t === "em") { const e = doc.createElement(n.t); inlineToDOM(doc, n.c, e); parent.append(e); }
+    else if (n.t === "link") {
+      const e = doc.createElement("a");
+      if (n.href.startsWith("artifact:")) { e.href = "#"; e.dataset.artifact = n.href.slice(9); }
+      else { e.href = n.href; e.rel = "noopener noreferrer"; if (/^https?:/i.test(n.href)) e.target = "_blank"; }
+      inlineToDOM(doc, n.c, e);
+      parent.append(e);
+    }
+  }
+}
+
+export function markdownToDOM(doc, md, { onCode } = {}) {
+  const root = doc.createElement("div");
+  root.className = "md";
+  for (const b of parseMarkdown(md)) {
+    if (b.t === "h") { const e = doc.createElement(`h${Math.min(b.n + 1, 5)}`); inlineToDOM(doc, b.c, e); root.append(e); }
+    else if (b.t === "p") { const e = doc.createElement("p"); inlineToDOM(doc, b.c, e); root.append(e); }
+    else if (b.t === "hr") root.append(doc.createElement("hr"));
+    else if (b.t === "quote") { const e = doc.createElement("blockquote"); inlineToDOM(doc, b.c, e); root.append(e); }
+    else if (b.t === "list") {
+      const e = doc.createElement(b.ordered ? "ol" : "ul");
+      for (const it of b.items) { const l = doc.createElement("li"); inlineToDOM(doc, it, l); e.append(l); }
+      root.append(e);
+    } else if (b.t === "code") {
+      root.append(onCode ? onCode(b.v, b.lang) : plainCode(doc, b.v));
+    } else if (b.t === "table") {
+      const wrap = doc.createElement("div");
+      wrap.className = "table-wrap";
+      const t = doc.createElement("table");
+      const thead = doc.createElement("thead");
+      const hr = doc.createElement("tr");
+      b.head.forEach((c, k) => { const th = doc.createElement("th"); th.scope = "col"; th.dataset.align = b.align[k] || "left"; inlineToDOM(doc, c, th); hr.append(th); });
+      thead.append(hr);
+      const tbody = doc.createElement("tbody");
+      for (const r of b.rows) {
+        const tr = doc.createElement("tr");
+        r.forEach((c, k) => { const td = doc.createElement("td"); td.dataset.align = b.align[k] || "left"; inlineToDOM(doc, c, td); tr.append(td); });
+        tbody.append(tr);
+      }
+      t.append(thead, tbody);
+      wrap.append(t);
+      root.append(wrap);
+    }
+  }
+  return root;
+}
+
+function plainCode(doc, text) {
+  const pre = doc.createElement("pre");
+  const code = doc.createElement("code");
+  code.textContent = text;
+  pre.append(code);
+  return pre;
+}
+
+// ---------- SQL highlighting (token list; the DOM layer wraps spans with textContent) ----------
+
+const SQL_KW = new Set(("select from where group by order having limit join left right inner outer full cross on as and or not in is null " +
+  "case when then else end distinct union all with over partition between like ilike asc desc count sum avg min max round cast date_trunc extract interval").split(" "));
+
+export function tokenizeSql(sql) {
+  const out = [];
+  const re = /(--[^\n]*)|('(?:[^']|'')*')|(\b\d+(?:\.\d+)?\b)|([A-Za-z_][A-Za-z0-9_]*)|(\s+)|(.)/gs;
+  for (const m of String(sql).matchAll(re)) {
+    if (m[1]) out.push(["c", m[1]]);
+    else if (m[2]) out.push(["s", m[2]]);
+    else if (m[3]) out.push(["n", m[3]]);
+    else if (m[4]) out.push([SQL_KW.has(m[4].toLowerCase()) ? "k" : "", m[4]]);
+    else out.push(["", m[0]]);
+  }
+  return out;
+}
+
+// ---------- run options / answers ----------
+
+// POST /runs/{id}/answer takes one string. One question: the chosen option label (or free text).
+// Several: one "<question id>: <answer>" line each.
+export function composeAnswer(questions, picks) {
+  const parts = questions.map((q) => {
+    const pick = picks[q.id] ?? {};
+    const opt = (q.options ?? []).find((o) => o.id === pick.option);
+    const text = (pick.text ?? "").trim();
+    return { id: q.id, text: text || opt?.label || (q.options ?? []).find((o) => o.id === q.default)?.label || "" };
+  });
+  return parts.length === 1 ? parts[0].text : parts.map((p) => `${p.id}: ${p.text}`).join("\n");
+}
