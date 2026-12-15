@@ -86,7 +86,7 @@ function chip(status, text) {
 const RUN_STATUS = {
   pending: ["running", "Queued"], running: ["running", "Running"], cancelling: ["retry", "Cancelling"], cancelled: ["error", "Cancelled"],
   succeeded: ["ok", "Succeeded"], failed: ["error", "Failed"], partial: ["retry", "Partial"],
-  paused: ["retry", "Needs your answer"], awaiting_clarification: ["retry", "Needs your answer"], awaiting_answer: ["retry", "Needs your answer"],
+  paused: ["retry", "Needs your answer"],
 };
 const runChip = (status) => { const [s, t] = RUN_STATUS[status] ?? ["plain", String(status ?? "Unknown")]; return chip(s, t); };
 
@@ -177,8 +177,8 @@ function viewComposer() {
     if (!objective) { err.hidden = false; err.textContent = "Write a question first."; ta.focus(); return; }
     err.hidden = true; go.disabled = true; go.setAttribute("aria-busy", "true");
     try {
-      const { run_id: id } = await client.createRun(objective, { non_interactive: auto.checked });
-      store.upsert({ id, objective, ts: Date.now(), status: "running" });
+      const { run_id: id } = await client.createRun(objective);
+      store.upsert({ id, objective, ts: Date.now(), status: "running", auto: auto.checked });
       location.hash = `#/run/${encodeURIComponent(id)}`;
     } catch (ex) {
       err.hidden = false; err.textContent = ex.message; go.disabled = false; go.removeAttribute("aria-busy");
@@ -199,7 +199,7 @@ function viewComposer() {
         EXAMPLES.map((t) => h("button", { type: "button", class: "chip-btn", text: t, onclick: () => { ta.value = t; ta.focus(); } }))),
       h("div", { class: "composer__foot" },
         h("label", { class: "switch", for: "opt-auto" }, auto, h("i", { class: "switch__ui", "aria-hidden": "true" }),
-          h("span", {}, h("b", { text: "Auto-answer clarifications" }), h("small", { text: "Non-interactive: the run assumes the default meaning and notes it as a caveat." }))),
+          h("span", {}, h("b", { text: "Auto-answer clarifications" }), h("small", { text: "When the run asks, this page replies with the suggested option for you." }))),
         go),
       err),
     recent.length ? h("section", { "aria-labelledby": "rc-h", class: "section" },
@@ -247,7 +247,8 @@ function viewRun(id) {
   const S = {
     id, st: newState(), run: null, status: "running", sub: null, pollTimer: null, tick: null, tab: "activity", userTab: false,
     conn: "reconnecting", cache: new Map(), artifacts: null, artifactOpen: new Set(), loadedArtifacts: {}, objective: store.all().find((r) => r.id === id)?.objective ?? "",
-    answering: false, answerError: "", cancelBusy: false,
+    answering: false, answerError: "", cancelBusy: false, ended: false, autoSent: false,
+    auto: !!store.all().find((r) => r.id === id)?.auto,
   };
   const ui = {};
   let alive = true;
@@ -261,20 +262,29 @@ function viewRun(id) {
       S.run = await client.getRun(id);
     } catch (ex) {
       if (!alive) return;
-      main.replaceChildren(h("div", { class: "page" }, errorState(ex.code === "not_found" ? "Run not found" : "Could not load this run", ex.message, ex.code === "not_found" ? null : () => viewRun(id))));
+      main.replaceChildren(h("div", { class: "page" }, errorState(ex.code === "run_not_found" ? "Run not found" : "Could not load this run", ex.message, ex.code === "run_not_found" ? null : () => viewRun(id))));
       return;
     }
     if (!alive) return;
     S.status = S.run.status;
     S.objective = S.run.objective || S.objective;
     build();
-    S.sub = client.subscribe(id, {
-      after: 0,
-      onEvent: (ev) => { applyEvent(S.st, ev); onEvent(ev); },
-      onState: (c) => { S.conn = c; setConn(c); renderBanner(); },
-    });
+    connect();
     schedulePoll(400);
     S.tick = setInterval(renderMeta, 1000);
+  }
+
+  // (Re)open the event stream after the events already shown. The server ends it when the run
+  // finishes or pauses for an answer, so this is called again once the answer is accepted.
+  function connect() {
+    S.sub?.close();
+    S.ended = false;
+    S.sub = client.subscribe(id, {
+      after: S.st.lastSeq,
+      onEvent: (ev) => { applyEvent(S.st, ev); onEvent(ev); },
+      onState: (c) => { S.conn = c; setConn(c); renderBanner(); },
+      onEnd: () => { S.ended = true; schedulePoll(100); },
+    });
   }
 
   function schedulePoll(ms = 2500) {
@@ -293,9 +303,7 @@ function viewRun(id) {
     const was = S.status;
     S.status = run.status;
     store.upsert({ id, status: S.status, objective: S.objective || undefined });
-    if (TERMINAL.includes(S.status) && !TERMINAL.includes(was)) {
-      setTimeout(() => S.sub?.close(), 2500);
-    }
+    if (S.ended && !TERMINAL.includes(S.status) && !PAUSED.includes(S.status)) connect(); // answered elsewhere, or resumed
     renderAll();
   }
 
@@ -303,7 +311,7 @@ function viewRun(id) {
   function onEvent(ev) {
     const k = ev.payload?.kind;
     if (!rafPending) { rafPending = true; requestAnimationFrame(() => { rafPending = false; renderAll(); }); }
-    if (ev.type === "cancelled" || ev.type === "error" || k === "final_report" || k === "clarification_requested" || k === "clarification_answered" || (ev.type === "node_end" && ev.node === "reflect")) schedulePoll(250);
+    if (ev.event_type === "cancelled" || ev.event_type === "error" || k === "final_report" || k === "clarification_asked" || k === "clarification_resolved" || k === "clarification_assumed" || (ev.event_type === "node_end" && ev.node === "reflect")) schedulePoll(250);
   }
 
   // --- layout ---
@@ -409,18 +417,24 @@ function viewRun(id) {
   // --- clarification ---
   function clarification() {
     if (S.st.clarification?.questions?.length) return S.st.clarification.questions;
-    const c = S.run?.clarification;
-    if (c && PAUSED.includes(S.status)) {
-      if (Array.isArray(c.questions) && c.questions.length) return c.questions;
-      const text = c.question || c.text;
-      if (text) return [{ id: "q1", text, options: [], default: null }];
-    }
+    // No structured questions seen (events missing): fall back to the plain text of GET /runs/{id}.
+    if (S.run?.question && PAUSED.includes(S.status)) return [{ id: "q1", text: S.run.question, options: [], default: null }];
     return null;
+  }
+
+  async function sendAnswer(answer) {
+    S.answering = true; S.answerError = ""; renderClarification();
+    try {
+      await client.answer(id, answer);
+      S.st.clarification = null; S.run = { ...S.run, status: "running", question: null }; S.status = "running"; S.answering = false;
+      connect(); renderAll(); schedulePoll(300);
+    } catch (ex) { S.answering = false; S.answerError = ex.message; renderClarification(); }
   }
 
   function renderClarification() {
     const qs = paused() ? clarification() : null;
     if (!qs) { ui.clar.replaceChildren(); ui.clar.dataset.sig = ""; return; }
+    if (S.auto && !S.autoSent && !S.answering && qs.every((qn) => qn.default)) { S.autoSent = true; sendAnswer(composeAnswer(qs, {})); return; }
     const sig = JSON.stringify(qs) + S.answering + S.answerError;
     if (ui.clar.dataset.sig === sig) return;
     ui.clar.dataset.sig = sig;
@@ -431,8 +445,7 @@ function viewRun(id) {
         const answer = composeAnswer(qs, picks);
         if (!answer.trim()) { S.answerError = "Choose an option or write an answer."; renderClarification(); return; }
         S.answering = true; S.answerError = ""; renderClarification();
-        try { await client.answer(id, answer); S.st.clarification = null; S.run = { ...S.run, status: "running", clarification: null }; S.status = "running"; S.answering = false; renderAll(); schedulePoll(300); }
-        catch (ex) { S.answering = false; S.answerError = ex.message; renderClarification(); }
+        sendAnswer(answer);
       } },
       h("div", { class: "clar__head" }, h("span", { class: "clar__ic" }, ic("help", 18)),
         h("div", {}, h("h2", { id: "clar-h", text: "The run needs one answer" }), h("p", { class: "muted", text: "It is paused until you reply. Pick the closest option or write your own." }))),
@@ -507,25 +520,25 @@ function viewRun(id) {
 
   // --- report ---
   function reportView() {
-    return S.run?.report ? (typeof S.run.report === "string" ? { kind: "full", markdown: S.run.report } : S.run.report) : S.st.report;
+    return S.run?.report ? { kind: S.run.report_kind ?? "full", markdown: S.run.report } : S.st.report;
   }
 
   function renderReport() {
     if (S.tab !== "report") return;
     const rep = reportView();
-    const sig = JSON.stringify([rep?.markdown?.length, rep?.kind, S.status, S.artifacts?.length, [...S.artifactOpen], Object.keys(S.loadedArtifacts).length, S.run?.budgets]);
+    const sig = JSON.stringify([rep?.markdown?.length, rep?.kind, S.status, S.artifacts?.length, [...S.artifactOpen], Object.keys(S.loadedArtifacts).length, S.run?.budgets_used, S.run?.error, S.st.sqlCount, S.st.llmCalls, S.st.tokens.in + S.st.tokens.out]);
     if (ui.report.dataset.sig === sig) return;
     ui.report.dataset.sig = sig;
     if (!rep) {
       const fin = TERMINAL.includes(S.status);
       const lastErr = [...S.st.rows].reverse().find((r) => r.kind === "error");
       ui.report.replaceChildren(fin
-        ? emptyState(S.status === "cancelled" ? "Run cancelled" : "No report was produced", lastErr ? lastErr.detail || lastErr.title : "The run ended before it wrote a report. The activity tab shows what happened.")
+        ? emptyState(S.status === "cancelled" ? "Run cancelled" : "No report was produced", S.run?.error || (lastErr ? lastErr.detail || lastErr.title : "The run ended before it wrote a report. The activity tab shows what happened."))
         : h("div", { class: "empty" }, h("span", { class: "spinner", "aria-hidden": "true" }), h("h2", { text: "The report is not ready yet" }), h("p", { class: "muted", text: "It appears here when the run finishes. The activity tab shows progress." })));
       return;
     }
     if (S.artifacts == null && !S.artifactsLoading) loadArtifacts();
-    const budgets = S.run?.budgets && typeof S.run.budgets === "object" ? Object.entries(S.run.budgets).filter(([, v]) => ["number", "string"].includes(typeof v)) : [];
+    const budgets = S.run?.budgets_used ? Object.entries(S.run.budgets_used).filter(([, v]) => ["number", "string"].includes(typeof v)) : [];
     const stat = (k, v) => h("div", { class: "stat" }, h("dt", { text: k }), h("dd", { text: v }));
     const md = markdownToDOM(document, rep.markdown, { onCode: (code, lang) => sqlBlock(code, { label: (lang || "code").toUpperCase() }) });
     md.addEventListener("click", (e) => {
@@ -559,15 +572,17 @@ function viewRun(id) {
     if (S.artifacts == null) return h("p", { class: "muted", text: "Loading artifacts…" });
     if (!S.artifacts.length) return h("p", { class: "muted", text: S.artifactsError ? `Could not load artifacts: ${S.artifactsError}` : "This run stored no artifacts." });
     return h("ul", { class: "artifacts" }, S.artifacts.map((a) => {
-      const aid = a.artifact_id ?? a.id;
+      const aid = a.artifact_id;
       const open = S.artifactOpen.has(aid);
       const data = S.loadedArtifacts[aid];
       return h("li", { class: "card artifact", id: `art-${aid}` },
         h("div", { class: "artifact__top" },
           h("span", { class: "artifact__ic" }, ic("file-text", 16)),
-          h("div", { class: "artifact__name" }, h("b", { text: a.name || aid }), h("small", { class: "muted", text: [a.step_id ? `step ${a.step_id}` : null, a.row_count != null ? `${fmtNumber(a.row_count)} rows` : null, (a.columns ?? []).length ? `${a.columns.length} columns` : null].filter(Boolean).join(" · ") })),
+          h("div", { class: "artifact__name" }, h("b", { text: aid }), h("small", { class: "muted", text: [(a.tables ?? []).length ? `tables ${a.tables.join(", ")}` : null, a.row_count != null ? `${fmtNumber(a.row_count)} rows${a.truncated ? " (capped)" : ""}` : null].filter(Boolean).join(" · ") })),
           h("button", { type: "button", class: "btn btn--secondary btn--sm", "aria-expanded": String(open), onclick: () => openArtifact(aid, !open) }, h("span", { text: open ? "Hide preview" : "Preview" }))),
-        open ? (data?.error ? h("p", { class: "form-error", role: "alert", text: data.error }) : data ? dataTable(data.columns ?? a.columns, data.rows ?? [], { limit: 50 }) : h("p", { class: "muted", text: "Loading preview…" })) : null);
+        open ? (data?.error ? h("p", { class: "form-error", role: "alert", text: data.error }) : data ? h("div", {}, dataTable(data.preview.columns, data.preview.rows, { limit: 100 }),
+          data.preview.preview_truncated ? h("p", { class: "muted small", text: `Showing the first ${data.preview.preview_rows} of ${fmtNumber(data.row_count)} rows.` }) : null,
+          data.sql ? sqlBlock(data.sql, { label: `SQL · ${data.elapsed_ms} ms` }) : null) : h("p", { class: "muted", text: "Loading preview…" })) : null);
     }));
   }
 
@@ -604,8 +619,8 @@ hydrateIcons();
 const seed = MOCK ? q.get("seed") : null;
 if (seed && !location.hash) {
   const objective = seed === "revenue" ? EXAMPLES[0] : EXAMPLES[1];
-  client.createRun(objective, { non_interactive: q.get("auto") === "1" }).then(({ run_id: id }) => {
-    store.upsert({ id, objective, ts: Date.now(), status: "running" });
+  client.createRun(objective).then(({ run_id: id }) => {
+    store.upsert({ id, objective, ts: Date.now(), status: "running", auto: q.get("auto") === "1" });
     location.hash = `#/run/${encodeURIComponent(id)}`;
   });
 } else route();

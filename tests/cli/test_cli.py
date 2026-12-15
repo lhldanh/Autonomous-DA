@@ -149,6 +149,21 @@ def test_clarification_is_asked_on_a_terminal(tmp_runtime, capsys):
     assert code == 0 and "Which period?" in out and "# Report" in out
 
 
+def test_answer_command_resumes_a_paused_run(tmp_runtime, capsys):
+    def understand(state: GraphState, /) -> NodeResult:
+        asked = state.clarification_answer is not None
+        return NodeResult(needs_clarification=not asked, clarification_question="Which period?")
+
+    rt = tmp_runtime(good_model(), understand=understand)
+    assert cli(rt, "run", OBJECTIVE, "--yes", "--run-id", "run_a") == NEEDS_INPUT
+    capsys.readouterr()
+
+    code = cli(rt, "answer", "run_a", "2017")
+
+    assert code == 0 and "# Report" in capsys.readouterr().out
+    assert cli(rt, "answer", "run_a", "  ") == USAGE
+
+
 def test_run_with_trace_flag(tmp_runtime, capsys):
     rt = tmp_runtime(good_model())
 
@@ -242,3 +257,18 @@ def test_export_unknown_run_and_bad_fixture(tmp_runtime, tmp_path: Path, capsys)
     assert cli(rt, "trace", "--fixture", str(bad)) == USAGE
     assert "unsupported fixture version" in capsys.readouterr().err
     assert cli(rt, "trace", "--fixture", str(tmp_path / "missing.json")) == USAGE
+
+
+@pytest.mark.parametrize(
+    ("argv", "interactive"), [(["run", "x"], True), (["run", "x", "-y"], False)]
+)
+def test_default_runtime_is_interactive_unless_yes(monkeypatch, argv, interactive):
+    import dataworker.cli.runtime as runtime_mod
+    from dataworker.cli.app import build_parser, default_runtime_factory
+
+    seen: dict[str, object] = {}
+    monkeypatch.setattr(runtime_mod, "PostgresRuntime", lambda **kw: seen.update(kw))
+
+    default_runtime_factory(build_parser().parse_args(argv))
+
+    assert seen["interactive"] is interactive

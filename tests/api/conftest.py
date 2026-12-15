@@ -8,7 +8,6 @@ import pytest
 from fastapi.testclient import TestClient
 
 from dataworker.api import ApiDeps, ApiSettings, InMemoryRunManager, RunOptions, create_app
-from dataworker.clarify import AmbiguityDetector, ClarificationFlow
 from dataworker.events import InMemoryEventSink
 from dataworker.execution import LocalArtifactStore
 from dataworker.orchestrator import BudgetConfig
@@ -55,10 +54,6 @@ class Env:
 
     def factory(self, run_id: str, options: RunOptions) -> Pipeline:
         self.options_seen.append(options)
-        extra = {}
-        if self.clarify:
-            flow = ClarificationFlow(self.sink, AmbiguityDetector(), interactive=True)
-            extra = {"understand": flow.understand(), "clarify": flow.clarify}
         return build_pipeline(
             run_id=run_id,
             connector=self.connector,
@@ -68,7 +63,8 @@ class Env:
             checkpointer=self.checkpointer,
             budgets=BudgetConfig(**options.model_dump(exclude_none=True)),
             cancel_check=self.runs.is_cancel_requested,
-            **extra,
+            clarification=self.clarify,
+            interactive=True,
         )
 
     def runner(self, job: Callable[[], None]) -> None:

@@ -1,10 +1,17 @@
-// The only module that talks to the backend. Adapt the paths or shapes here if the API moves.
-//   POST /runs {objective, options}        -> 202 {run_id}
-//   GET  /runs/{id}                        -> {run_id, status, phase, report?, budgets?, clarification?}
-//   GET  /runs/{id}/events  (SSE)          -> data: JSON run_event, `id:` = seq; ?after=<seq> JSON polling fallback
-//   POST /runs/{id}/cancel | /answer {answer}
-//   GET  /runs/{id}/artifacts, /artifacts/{artifact_id}
-//   errors                                 -> {error:{code,message}}
+// The only module that talks to the backend. Shapes: docs/api.md, checked in contract.json.
+//   POST /runs {objective, options?}   -> 202 {run_id, status, created, links}
+//   GET  /runs/{id}                    -> {run_id, objective, status, phase, budgets_used, last_seq,
+//                                          question, report, report_kind, error, artifact_count, ...}
+//   GET  /runs/{id}/events (SSE)       -> `event: run_event` frames (id = seq, data = event), then
+//                                          `event: end` {status, reason, last_seq} when the run is
+//                                          finished or paused for an answer. EventSource resumes with
+//                                          Last-Event-ID by itself.
+//   GET  /runs/{id}/events?after=N     -> JSON {run_id, status, events, next_after, done}
+//   POST /runs/{id}/cancel | /answer {answer} | /resume
+//   GET  /runs/{id}/artifacts          -> {run_id, artifacts: [{artifact_id, row_count, truncated, tables}]}
+//   GET  /runs/{id}/artifacts/{aid}    -> {artifact_id, run_id, row_count, truncated, sql, tables, elapsed_ms,
+//                                          preview: {columns, rows, preview_rows, preview_truncated}}
+//   errors                             -> {error: {code, message}}
 import { createMock } from "./mock.js";
 import { ApiError } from "./errors.js";
 
@@ -43,15 +50,16 @@ export function createClient({ base = "", mock = false, speed = 1 } = {}) {
     getRun: (id) => http("GET", `/runs/${encodeURIComponent(id)}`),
     cancel: (id) => http("POST", `/runs/${encodeURIComponent(id)}/cancel`),
     answer: (id, answer) => http("POST", `/runs/${encodeURIComponent(id)}/answer`, { answer }),
-    artifacts: async (id) => {
-      const d = await http("GET", `/runs/${encodeURIComponent(id)}/artifacts`);
-      return Array.isArray(d) ? d : d?.artifacts ?? [];
-    },
+    resume: (id) => http("POST", `/runs/${encodeURIComponent(id)}/resume`),
+    artifacts: async (id) => (await http("GET", `/runs/${encodeURIComponent(id)}/artifacts`)).artifacts,
     artifact: (id, aid) => http("GET", `/runs/${encodeURIComponent(id)}/artifacts/${encodeURIComponent(aid)}`),
 
-    // Streams events after `after`. EventSource resumes by itself with Last-Event-ID; if the
-    // browser gives up (CLOSED) we fall back to polling `?after=<seq>`. Returns {close()}.
-    subscribe(id, { after = 0, onEvent, onState }) {
+    // Streams run events. Calls onEvent(event) once per seq (replays are dropped), onState(
+    // "live" | "reconnecting" | "polling" | "disconnected") and, when the server sends its `end`
+    // frame (finished, or paused for an answer), onEnd({status, reason, last_seq}) and stops: call
+    // subscribe again after answering. Without EventSource (or if the browser gives up) it polls
+    // `?after=<seq>`. Returns {close()}.
+    subscribe(id, { after = 0, onEvent, onState, onEnd = () => {} }) {
       let last = after;
       let es = null;
       let timer = null;
@@ -59,32 +67,38 @@ export function createClient({ base = "", mock = false, speed = 1 } = {}) {
       const emit = (ev) => {
         if (ev && typeof ev.seq === "number" && ev.seq > last) { last = ev.seq; onEvent(ev); }
       };
-      const url = () => `${root}/runs/${encodeURIComponent(id)}/events`;
+      const finish = (end) => { if (closed) return; closed = true; es?.close(); clearTimeout(timer); onEnd(end); };
+      const url = `${root}/runs/${encodeURIComponent(id)}/events`;
       const poll = async () => {
         if (closed) return;
+        let done = null;
         try {
-          const res = await fetch(`${url()}?after=${last}`, { headers: { Accept: "application/json" } });
+          const res = await fetch(`${url}?after=${last}`, { headers: { Accept: "application/json" } });
           if (!res.ok) throw new Error(String(res.status));
-          const d = await res.json();
-          (Array.isArray(d) ? d : d.events ?? []).forEach(emit);
+          const page = await res.json();
+          (page.events ?? []).forEach(emit);
+          if (page.done) done = { status: page.status, reason: page.status, last_seq: page.next_after };
           onState("polling");
         } catch { onState("disconnected"); }
-        if (!closed) timer = setTimeout(poll, POLL_MS);
+        if (done) finish(done);
+        else if (!closed) timer = setTimeout(poll, POLL_MS);
       };
-      const open = () => {
-        if (typeof EventSource === "undefined") { poll(); return; }
-        es = new EventSource(`${url()}?after=${last}`);
+      if (typeof EventSource === "undefined") poll();
+      else {
+        // No `?after=`: with it the API answers JSON. Events already shown are dropped by seq.
+        es = new EventSource(url);
         es.onopen = () => onState("live");
-        const handle = (m) => { try { emit(JSON.parse(m.data)); } catch { /* keep-alive or garbage */ } };
-        es.onmessage = handle;
-        // Servers may name events by type: listen to those too (seq de-duplicates).
-        for (const t of ["node_start", "node_end", "llm_call", "tool_call", "tool_result", "checkpoint", "cancel_requested", "cancelled", "error"]) es.addEventListener(t, handle);
+        es.addEventListener("run_event", (m) => { try { emit(JSON.parse(m.data)); } catch { /* ignore a bad frame */ } });
+        es.addEventListener("end", (m) => {
+          let end = {};
+          try { end = JSON.parse(m.data); } catch { /* keep the empty end */ }
+          finish(end);
+        });
         es.onerror = () => {
           if (closed) return;
           if (es.readyState === 2) { es.close(); onState("polling"); poll(); } else onState("reconnecting");
         };
-      };
-      open();
+      }
       return { close() { closed = true; es?.close(); clearTimeout(timer); } };
     },
   };

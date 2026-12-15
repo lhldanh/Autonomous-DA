@@ -28,6 +28,7 @@ from dataworker.api.ratelimit import InMemoryRateLimiter
 from dataworker.api.replay import CreateReplayRequest, ReplayAccepted, ReplayHub
 from dataworker.api.service import ApiDeps, ConflictError, RunService, ThreadRunner
 from dataworker.api.settings import ApiSettings
+from dataworker.api.static import mount_web
 from dataworker.db.models import AnalysisRun
 from dataworker.replay import BodyLimitMiddleware, SecurityHeadersMiddleware
 
@@ -274,4 +275,5 @@ def create_app(deps: ApiDeps, settings: ApiSettings | None = None) -> FastAPI:
         except (OSError, ValueError, KeyError) as exc:
             raise ApiError(404, "artifact_not_found", "artifact data is not available") from exc
 
+    mount_web(app)  # last: the static console at `/` must not shadow any API route
     return app
