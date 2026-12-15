@@ -1,0 +1,56 @@
+# Documentation map
+
+Start with [architecture.md](architecture.md) (how the parts fit) and [status.md](status.md) (what
+is really wired and measured). The project overview is the [README](../README.md).
+
+## Overview
+
+- [architecture.md](architecture.md): end-to-end data flow and component roles
+- [status.md](status.md): capability table: implemented, wired by default, tested offline, run on a real model
+
+## Run path: orchestrator, pipeline, planning
+
+- [orchestrator.md](orchestrator.md): LangGraph state machine, phases, budgets
+- [pipeline.md](pipeline.md): `build_pipeline`, the CLI, first real run, demo fixtures
+- [orchestrator-fanout.md](orchestrator-fanout.md): opt-in parallel investigators
+- [planning.md](planning.md): plan tree, hypotheses, steps, replanning
+- [clarification.md](clarification.md): asking before guessing an ambiguous metric
+- [run-events.md](run-events.md): event tables, checkpoints, cancel and resume
+
+## Agents and tools
+
+- [investigator.md](investigator.md): ReAct investigator subgraph
+- [agent-runs.md](agent-runs.md): agent_run tree and investigator briefs
+- [tools.md](tools.md): tool registry and policy gateway
+- [sandbox.md](sandbox.md): Python execution sandbox and its threat model
+- [stats-and-catalog.md](stats-and-catalog.md): statistics tools and the data catalog
+
+## Text-to-SQL, data and safety
+
+- [text2sql-context.md](text2sql-context.md): schema linking, semantic layer, few-shot, prompts
+- [schema-retrieval-v2.md](schema-retrieval-v2.md): profile-aware schema retrieval and its numbers
+- [repair-loop.md](repair-loop.md): SQL repair and escalation
+- [sql-safety.md](sql-safety.md): SQL guard, SafeExecutor and the four defence layers
+- [olist.md](olist.md): the Olist dataset, licence, loading into PostgreSQL
+
+## Context, verification and memory
+
+- [context.md](context.md): context builder and compaction
+- [verification.md](verification.md): L1 deterministic checks, L2 critic, L3 report audit
+- [memory.md](memory.md): gated workspace memory, access rules, staleness, threat model
+- [reflect.md](reflect.md): Reflect phase and memory retrieval in prompts
+
+## LLM runtime and cost
+
+- [llm-queue-and-cost.md](llm-queue-and-cost.md): LLM call queue and scan budget
+
+## Interfaces and demo
+
+- [api.md](api.md): HTTP API, SSE, memory review API, configuration
+- [web-ui.md](web-ui.md): static run console, trace tab, charts, mock mode
+- [replay.md](replay.md): replay-only public demo and its guardrails
+
+## Evaluation
+
+- [eval.md](eval.md): gold task format, runner, statistics, optional LLM judge
+- [gold-suite.md](gold-suite.md): the 43-task suite v1 and its coverage
