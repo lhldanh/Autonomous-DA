@@ -1,0 +1,125 @@
+# Verification
+
+`dataworker/verification/` implements the three verification levels of the plan (ADA-116, ADA-120,
+ADA-124) and the adapter that plugs them into the orchestrator's Verify phase. Everything except
+the critic's model call is pure Python/Polars/sqlglot and unit-tested without an LLM.
+
+| Level | Module | Input | Output |
+|---|---|---|---|
+| L1 deterministic | `checks.py`, `deterministic.py` | finding + its evidence artifacts | `VerificationReport` of typed `CheckResult(name, severity, message, evidence_refs)` |
+| L2 LLM critic | `critic.py`, `prompts.py` | `CriticInput` (question, claim, SQL, preview) | `CriticResult` (supported / unsupported / uncertain + reasons) |
+| L3 report audit | `report_audit.py` | markdown draft + findings (+ artifacts) | `ReportAudit` (claim-to-evidence mapping, coverage) |
+| Adapter | `node.py` | `GraphState` | `NodeResult(verdict=...)` + events |
+
+Severities: `info` (looked, fine), `warn` (a heuristic fired or something could not be established),
+`fail` (the evidence cannot support the claim as written).
+
+## L1: deterministic checks
+
+`verify_deterministic(finding, artifacts) -> VerificationReport`. `artifacts` are
+`EvidenceArtifact`s (table + SQL + truncation flag); `EvidenceArtifact.from_store(store, id)` and
+`load_artifacts(store, ids)` build them from the artifact store. Evidence ids that cannot be read
+are a `fail` (`evidence_available`). A check that raises is reported as a `warn` (`check_error`),
+never skipped silently. Every check returns an `info` result when clean, so reports show what was
+looked at.
+
+| Check | Fail | Warn |
+|---|---|---|
+| `row_count` | empty artifact; truncated at the row cap while the claim states a total/average/count/share | truncated otherwise; one row where the claim reads multi-row ("per", "each", "top N>1", "monthly"...) |
+| `null_rate` | numeric (or untyped) column entirely NULL | non-numeric column entirely NULL; any column above 50% NULL |
+| `fan_out` | artifact carries both a row count and a distinct count (`n_rows` vs `n_distinct_orders`) and rows > distinct; or a joined row-level result repeats an id column while the claim counts its rows | SUM/AVG/COUNT(*) computed in a SELECT that has a JOIN (or selects from a joined subquery) without COUNT(DISTINCT); duplicate keys after a join otherwise |
+| `numeric_sanity` | NaN/inf; negative count/revenue/price/amount-like column (delta/change/net/profit columns exempt); pct/share column outside 0..100% or shares summing above 100% (1% slack, fraction and percent scales) | |
+| `claim_number` | none of the claim's numbers appear in any numeric cell (or the row count) | some do not (a derived figure, e.g. a growth rate) |
+| `units` | claim says "0.08%" but the matching column holds fractions (0.08 means 8%) | |
+| `time_window` | SQL filter does not overlap, or does not cover, the period the claim states | SQL filter is wider than the claimed period; claim states a period but the SQL has no parseable time filter |
+
+Number matching (`numbers.py`) is rounding-aware ("1.2 million" matches 1,234,567; "9,406" must
+match exactly), reads `k/M/B`, `%`, thousands separators and currency, ignores dates, ids, `Q2`
+and bare years, accepts a percentage against either `12.3` or `0.123`, and is sign-insensitive
+("fell 12%" is backed by -12). Time windows (`timewindow.py`) understand `>=/>/</<=/=/BETWEEN`
+against date literals, `YEAR(col) = n` and `EXTRACT(YEAR FROM col) = n`, combined conjunctively
+per column; OR conditions and date arithmetic are not understood and produce no window (the check
+stays silent rather than guess). Claim periods: years, quarters (`Q2 2017`, `second quarter of
+2017`), month + year, ISO months and days.
+
+The duplicate-join trap (benchmarks/olist t13/t14) is covered both ways: the static shape
+(`SUM(price)` over a join, `COUNT(*)` over a join) warns and points at `COUNT(DISTINCT key)`; an
+artifact that reports both counts proves it (fail). The EXISTS/IN and COUNT(DISTINCT) forms stay
+clean. A static warn is deliberately not a fail: a join to a unique key is fine, and L1 cannot
+know; the critic and the reference comparison decide those.
+
+## L2: LLM critic
+
+`CriticInput` has exactly four fields (`question`, `claim`, `sql`, `artifact_preview`), forbids
+extras, and is the only argument of `LlmCritic.review`; planner reasoning, other findings, the
+ledger and chat history have no path into the prompt (tested). `build_critic_input` builds it
+from a claim and artifacts (`build_preview`: shape, dtypes, first rows, truncation flag, capped).
+The prompt is versioned (`CRITIC_PROMPT_VERSION = "critic-v1"`) and asks for one JSON object:
+`{"verdict": "supported|unsupported|uncertain", "reasons": [...], "alternative_explanations": [...]}`.
+Parsing is strict Pydantic (unknown keys or values are errors) with ONE repair turn that shows the
+errors; if that fails too the result is `uncertain` with `valid=False` (a broken critic neither
+passes nor fails a finding). Tests use a scripted fake chat model.
+
+**The critic cannot upgrade an L1 fail.** `combine(l1, critic)` returns a `FindingVerification`
+whose severity is the worse of L1's and the critic's (`supported` = info, `uncertain` = warn,
+`unsupported` = fail). Tested over the full L1 x critic matrix.
+
+## L3: report audit
+
+`audit_report(markdown, evidence) -> ReportAudit`, built from two pure functions:
+`split_claims(markdown)` (sentences and table rows containing a number; headings, code fences,
+list markers, footnotes, dates, ids and bare years are not claims) and
+`map_claims(claims, evidence, rejected_finding_ids=())`. `FindingEvidence` pairs a `Finding` with
+its (optional) artifacts. A claim is `supported` when every number in it is found in a finding's
+claim text or in that finding's artifacts, `unsupported` when some number is found nowhere, and
+`labeled_unverified` when the sentence says "unverified" (reported separately, not counted as
+covered). A sentence that cites finding or artifact ids (`[f-ab12]`) is checked against those
+only. Findings in `rejected_finding_ids` back nothing. `coverage` = supported / all quantitative
+claims (1.0 when there are none); `ok` = nothing unsupported. Strict by design: a derived number
+(a percentage change computed in the report) is flagged unless some finding states it.
+
+## Orchestrator adapter
+
+```python
+verify = make_verify_node(
+    run_id=run_id,
+    ledger=ledger,
+    store=artifact_store,
+    critic=LlmCritic(get_chat_model(...)),  # None = L1 only (the ablation)
+    sink=event_sink,
+    on_result=keep_for_report,
+)
+nodes = OrchestratorNodes(..., verify=verify)
+```
+
+For each finding in state that has not been judged yet, the node loads the ledger entry and its
+artifacts, runs L1, runs L2 only if L1 did not fail, and maps the result:
+
+| Outcome | Verdict |
+|---|---|
+| all pass (warnings allowed) | `PASS` |
+| any fixable fail (empty/truncated result, wrong period, NaN, claimed number missing, units, missing evidence) | `RETRY_EXECUTE` |
+| any `fan_out` fail, or the critic refuted a claim (`unsupported`) | `REPLAN` (wins over retry) |
+| no findings, or no new findings since a rejection | `RETRY_EXECUTE` |
+
+Retry limits belong to the orchestrator budget (exhausting them goes to `partial`). `GraphState`
+never drops findings, so a finding is judged once: passed ones are not re-verified, rejected ones
+are treated as superseded once a later round brings new findings. Failure messages go to
+`NodeResult.errors` (so the planner can see why); critic tokens go to `tokens_used`; an
+unavailable critic is recorded as an error and leaves L1's verdict standing.
+
+Events: one `tool_result` per verified finding (`node="verify"`, payload `kind="verification"`
+with severity, non-info L1 results and the critic verdict), idempotency key
+`verification:<finding>:<step>`; the same convention as `plan_saved`. No new `EventType` was added
+(that would need a migration).
+
+## Not done / follow-ups
+
+- Wiring `make_verify_node` into the real run pipeline and feeding `audit_report` into the Report
+  phase (and its caveats) is left to the pipeline work; `on_result` exposes the per-finding results
+  for that.
+- Static fan-out detection is syntactic; it cannot tell a join on a unique key from a one-to-many
+  one. A catalog-aware version (known keys per table) would remove those warnings.
+- Ablation hooks: `critic=None` gives L1-only; passing `checks=[...]` to `verify_deterministic`
+  runs a subset. A whole-node "no verification" baseline is the orchestrator's default
+  `pass_verify`.
