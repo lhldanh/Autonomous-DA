@@ -9,13 +9,13 @@ fixture. Everything external is injected, so the whole path runs offline with fa
 
 | Phase | Implementation |
 |---|---|
-| understand | records the objective (`run_started` event) and notes ambiguous metric terms (semantic layer) as report caveats. Never pauses by itself. |
-| clarify | passthrough unless injected (see below) |
+| understand | records the objective (`run_started` event) and notes ambiguous metric terms (semantic layer) as report caveats. With `clarification=True` it is wrapped by `ClarificationFlow` (see below). |
+| clarify | passthrough unless `clarification=True` or injected (see below) |
 | explore | records the tables the connector exposes |
-| plan | `Planner` through `make_plan_node` (`docs/planning.md`): first plan and replans, revisions in the `PlanRepository`, schema slice and metric definitions in the prompt |
-| execute | for every ready plan step, until none is ready: schema link (`SchemaLinker`, else the whole connector schema as DDL) -> Text-to-SQL prompt with metric definitions and few-shot examples -> `RepairLoop` (`docs/repair-loop.md`) -> `SafeExecutor` -> artifact. Each step ends `done` (artifact id, caveat) or `failed` (reason). |
-| verify | evidence check: at least one step has a stored, readable result -> `pass` (missing steps become caveats); none -> `replan` (bounded by the orchestrator's retry budget, then a partial report) |
-| report | deterministic markdown from the plan tree and the stored artifacts: findings with result heads, hypotheses and step status, the SQL that ran (as normalized and executed by `SafeExecutor`), caveats |
+| plan | `Planner` through `make_plan_node` (`docs/planning.md`): first plan and replans, revisions in the `PlanRepository`, schema slice and metric definitions in the prompt; with clarification it gets the clarified objective and the pinned definitions |
+| execute | for every ready plan step, until none is ready: schema link (`SchemaLinker`, else the whole connector schema as DDL) -> Text-to-SQL prompt with metric definitions and few-shot examples -> `RepairLoop` (`docs/repair-loop.md`) -> `SafeExecutor` -> artifact. Each step ends `done` (artifact id, caveat) or `failed` (reason). Each `done` step records a finding (`FindingRef` in state, `Finding` in the ledger) whose claim is `<description>: <compact result>`: row count, column names and up to 5 rows with formatted numbers (see "Findings and numbers"). |
+| verify | `make_verify_node` (`docs/verification.md`): L1 deterministic checks on every new finding, L2 critic only if one is injected. Verdict `pass` (warnings become step caveats); a fixable failure (empty or truncated result, wrong period, claimed number missing, ...) -> `retry_execute`: the rejected step goes back to `pending` and the next Execute re-runs it with the reason in the SQL prompt; a refuted/fan-out finding -> `replan` (step `rejected`, the planner is told why). No finding at all, or nothing left to re-run -> `replan`. All bounded by the orchestrator's retry budget, then a partial report. |
+| report | deterministic markdown from the plan tree and the stored artifacts: findings with a "Key results" table per step (head of the artifact), hypotheses and step status, the SQL that ran (as normalized and executed by `SafeExecutor`), caveats, run info. Then `audit_report` (L3) over the findings: unsupported figures are appended as caveats and a `claim coverage` line goes in the Run section. |
 | partial | the orchestrator's partial report plus the SQL section |
 
 A failed query is data, not an exception: repair gets `repair_attempts` tries, then the step is
@@ -45,6 +45,13 @@ pipe = build_pipeline(
     cancel_check=...,
     max_plan_steps=8,
     repair_attempts=3,
+    clarification=False,  # True: wire ClarificationFlow (below)
+    interactive=True,  # with clarification: False never pauses, applies defaults
+    clarify_defaults=None,  # {"revenue": "payment_value"} overrides the layer's default
+    clarify_model=None,  # optional LLM ambiguity check
+    critic=None,  # LlmCritic: L2 verification (off by default)
+    check_config=None,  # verification thresholds
+    ledger=None,  # FindingsLedger (in memory by default)
 )
 result = pipe.run("Which order statuses are most common?")  # PipelineResult
 ```
@@ -54,16 +61,38 @@ contract carries none. `pipe.run(objective, manager=RunManager(...))` additional
 in `analysis_run` (status, cancel, resume). `pipe.answer(text)` continues a run paused for a
 clarification. `PipelineResult.status` is `succeeded`, `partial` or `paused`.
 
-**Clarification.** Pass BOTH `understand` (sets `needs_clarification` / the question, and reads
-`state.clarification_answer` on the next pass) and `clarify`. The graph then pauses via
-`interrupt()`; the CLI asks on a terminal and exits with code 3 otherwise. Left out, nothing is
-asked.
+**Clarification.** Off by default (ambiguous terms are only report caveats). `clarification=True`
+wires `dataworker.clarify.ClarificationFlow` (`docs/clarification.md`) over the pipeline's
+understand node and the graph's pause node. Interactive (`interactive=True`): an ambiguous term
+(for example "revenue") pauses the run with structured options, `pipe.answer(text)` resumes it
+(the CLI asks on a terminal and exits with code 3 otherwise). Non-interactive
+(`interactive=False`, what `--yes` should map to): it never pauses; each term's default is applied
+and reported as a caveat ("Assumed revenue = revenue_incl_freight because the question was not
+answered."). The default of a term is, in order: `clarify_defaults[term]`, the `default` field of
+the term in `dataworker/text2sql/data/metrics.json` (revenue -> `revenue_incl_freight`, which is
+what gold task t12 counts), the first candidate. The resolved `ClarifiedObjective` (objective plus
+a "Clarifications" block, and the pinned metric definitions) replaces the raw objective in the
+planner prompt and in every Text-to-SQL prompt. The lower-level `understand` / `clarify`
+injection points still work and take precedence over the flow. The CLI runtime does not enable the
+flow yet.
+
+**Verification.** L1 always runs. Pass `critic=LlmCritic(model)` to add the L2 critic. Findings
+are written to the `ledger` by Execute with the artifact id as finding id and evidence, which is
+what `make_verify_node` reads. Verification warnings (for example an aggregate over a join) are
+attached to the step and show up in the report's caveats. The simple "any step has a result" check
+is gone: a step whose result is empty or contradicts its own claim is now retried.
+
+**Findings and numbers.** The finding claim (at most 300 characters, so it is bounded in state
+and ledger) reads `Count orders: 3 rows [status, n]: (delivered, 3); (shipped, 1); (canceled, 1)`:
+numbers use thousands separators and 2 decimals (4 below 1), rows are dropped whole when the cap
+is reached. The report prints the same values in a "Key results" table from the artifact head, so
+the findings quote real figures and the audit can trace each one.
 
 **Events.** Besides `node_start`/`node_end`/`error` from the graph, the run records `llm_call`
 (callback on both models, with tokens), `tool_call`/`tool_result` for every `run_sql` attempt
 (`step_id`, `attempt`, SQL, status, rows, columns, a 5-row head, artifact id, duration) and
 `tool_result` events with a `kind` (`run_started`, `schema_explored`, `plan_saved`,
-`repair_attempt`, `verified`, `final_report`). All go through the sink's redaction.
+`repair_attempt`, `verified`, `final_report`, and with clarification `clarification_*` checkpoints). All go through the sink's redaction.
 
 ## CLI
 
@@ -127,7 +156,8 @@ unknown versions. SQL result heads are real dataset rows: review a fixture befor
 ## Limits of this first version
 
 - The report is assembled, not written by a model: findings are result summaries, not narrative.
-- Verify checks that evidence exists, not that it is right (no claim verifier yet).
+- Verification is L1 (deterministic) plus an optional L2 critic that nothing enables by default; the L3 audit checks that quoted figures exist in the stored results, not that the interpretation is right. A claim built from a step description with a number and a text-only result can fail L1 ("no claimed number appears").
+- The Run section lists the latency of every LLM call. In the first real run the planner call took ~129 s: the factory's `LLM_TIMEOUT_S` is 60 s and a timeout is retried by `ManagedChatModel`, so a slow model costs one timeout plus a backoff before the successful attempt; raise `LLM_TIMEOUT_S` (or lower the model's reasoning effort) rather than the prompt, which is already capped (schema 6,000 chars, metrics 3,000).
 - Steps run one at a time (no parallel investigators); the ReAct investigator subgraph
   (`docs/investigator.md`) is not used yet.
 - Explore only lists tables; profiling and value probes are not wired.

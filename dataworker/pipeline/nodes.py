@@ -9,12 +9,15 @@ live in the repository and the artifact store; state only gets ids and one-line 
   explore     record which tables the connector exposes
   plan        `Planner` through `make_plan_node` (first plan and replans)
   execute     every ready step: schema link -> Text-to-SQL prompt -> repair loop -> SafeExecutor
-  verify      evidence check: did any step produce a stored result? (else replan)
-  report      markdown from the plan tree + stored artifacts (findings, SQL, caveats)
+  verify      `make_verify_node` (L1 deterministic checks, optional L2 critic) over the findings
+              each executed step recorded; a rejected step is re-run or the plan is revised
+  report      markdown from the plan tree + stored artifacts (findings with key results, SQL,
+              caveats), then an L3 audit of the figures it quotes
 """
 
 from __future__ import annotations
 
+import contextlib
 import time
 from collections.abc import Sequence
 from dataclasses import dataclass, field
@@ -23,10 +26,12 @@ from typing import Any
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import BaseMessage
 
+from dataworker.clarify import ClarifiedObjective, load_clarified_objective
 from dataworker.connectors import Connector
 from dataworker.db.models import EventType
 from dataworker.events.sink import EventSink
 from dataworker.execution import ExecutionError, ExecutionResult, SafeExecutor
+from dataworker.investigator.ledger import Finding, FindingsLedger, InMemoryFindingsLedger
 from dataworker.orchestrator import (
     FindingRef,
     GraphState,
@@ -35,6 +40,7 @@ from dataworker.orchestrator import (
     Verdict,
     build_partial_report,
 )
+from dataworker.orchestrator.state import MAX_CLAIM
 from dataworker.pipeline.events import (
     EVENT_ASSUMPTION,
     EVENT_FINAL_REPORT,
@@ -47,8 +53,10 @@ from dataworker.pipeline.events import (
     emit,
 )
 from dataworker.pipeline.report import (
+    audit_claims,
     build_markdown_report,
     build_sql_section,
+    llm_latency_lines,
     safe_evidence,
     summarize_result,
 )
@@ -64,6 +72,7 @@ from dataworker.planning import (
     next_ready_steps,
 )
 from dataworker.planning.models import MAX_CAVEAT, PlanStep
+from dataworker.planning.replan import check_finding_rejected
 from dataworker.repair import RepairLoop, TaskContext, extract_sql
 from dataworker.text2sql import (
     FewShotStore,
@@ -72,11 +81,22 @@ from dataworker.text2sql import (
     build_messages,
     parse_response,
 )
+from dataworker.text2sql.semantic import MetricDef
+from dataworker.verification import (
+    CheckConfig,
+    FindingEvidence,
+    FindingVerification,
+    LlmCritic,
+    Severity,
+    load_artifacts,
+    make_verify_node,
+)
 
 EXECUTE_NODE = "execute"
 ASSIGNEE = "pipeline"
 HEAD_IN_EVENT = 5
 FEWSHOT_N = 3
+MAX_FINDING_DESCRIPTION = 90
 
 
 def _text(message: BaseMessage) -> str:
@@ -114,6 +134,10 @@ class PipelineParts:
     semantic: SemanticLayer | None = None
     fewshot: FewShotStore | None = None
     repair_attempts: int = 3
+    ledger: FindingsLedger = field(default_factory=InMemoryFindingsLedger)
+    critic: LlmCritic | None = None  # L2 verification; None = deterministic checks only
+    check_config: CheckConfig | None = None
+    clarification: bool = False  # a ClarificationFlow owns the questions and the assumptions
     _full_schema: str | None = field(default=None, repr=False)
 
     @property
@@ -201,10 +225,52 @@ class StepOutcome:
 class PipelineNodes:
     def __init__(self, parts: PipelineParts) -> None:
         self.p = parts
+        self._clarified: ClarifiedObjective | None = None
+        # step id -> why verification rejected its last result (fed to the next attempt)
+        self._feedback: dict[str, list[str]] = {}
+        self._verifications: list[FindingVerification] = []
+        self._rejected_now: dict[str, str] = {}  # step id -> reason, for this verify round
+        self._verify_node = make_verify_node(
+            run_id=parts.run_id,
+            ledger=parts.ledger,
+            store=parts.store,
+            critic=parts.critic,
+            sink=parts.sink,
+            config=parts.check_config,
+            on_result=self._verifications.append,
+        )
+
+    # -- clarification result ------------------------------------------------------------
+    def clarified(self) -> ClarifiedObjective | None:
+        """The run's resolved clarification (answered or assumed); None if none was needed."""
+        if self._clarified is None and self.p.clarification:
+            self._clarified = load_clarified_objective(self.p.sink, self.p.run_id)
+        return self._clarified
+
+    def objective_text(self, state: GraphState) -> str:
+        """What the planner and the SQL prompts get: the objective with its Clarifications."""
+        c = self.clarified()
+        return c.objective if c is not None else state.objective
+
+    def metric_defs(self, text: str) -> list[MetricDef]:
+        """Definitions named in `text`, plus those the clarification pinned."""
+        layer = self.p.semantic
+        if layer is None:
+            return []
+        found = {m.name: m for m in layer.resolve_metrics(text)}
+        c = self.clarified()
+        for name in c.metrics if c is not None else ():
+            if name in layer.metrics:
+                found.setdefault(name, layer.get(name))
+        return list(found.values())
 
     # -- understand / explore ------------------------------------------------------------
     def assumptions(self, objective: str) -> list[str]:
-        if self.p.semantic is None:
+        c = self.clarified()
+        if c is not None:
+            kept = [f"Clarified with the user: {a.summary}." for a in c.answers if not a.assumed]
+            return [*c.assumptions, *kept]
+        if self.p.semantic is None or self.p.clarification:
             return []
         return [
             f"'{a.term}' is ambiguous (candidates: {', '.join(c.name for c in a.candidates)}); "
@@ -248,14 +314,17 @@ class PipelineNodes:
 
     # -- plan ----------------------------------------------------------------------------
     def metrics_text(self, state: GraphState) -> str:
-        if self.p.semantic is None:
-            return ""
-        return "\n".join(m.render() for m in self.p.semantic.resolve_metrics(state.objective))
+        return "\n".join(m.render() for m in self.metric_defs(state.objective))
 
     def schema_text(self, state: GraphState) -> str:
         return self.p.schema_for(state.objective)
 
     def replan_decision(self, state: GraphState) -> ReplanDecision | None:
+        if self._rejected_now:
+            why = "; ".join(f"{sid}: {r}" for sid, r in list(self._rejected_now.items())[:3])
+            return check_finding_rejected(
+                Verdict.REPLAN, list(self._rejected_now), f"verification rejected ({why})"
+            )
         tree = self.p.repo.get_current(self.p.run_id)
         failed = [s for s in tree.steps if s.status is StepStatus.FAILED] if tree else []
         if not failed:
@@ -269,7 +338,7 @@ class PipelineNodes:
 
     def plan_node(self):
         p = self.p
-        return make_plan_node(
+        inner = make_plan_node(
             p.planner,
             p.repo,
             run_id=p.run_id,
@@ -278,6 +347,13 @@ class PipelineNodes:
             replan_provider=self.replan_decision,
             sink=p.sink,
         )
+
+        def plan(state: GraphState, /) -> NodeResult:
+            # The planner sees the clarified objective. (model_copy: the text may be longer than
+            # the state's own cap; the planner clips it to its prompt budget.)
+            return inner(state.model_copy(update={"objective": self.objective_text(state)}))
+
+        return plan
 
     # -- execute -------------------------------------------------------------------------
     def execute(self, state: GraphState, /) -> NodeResult:
@@ -297,7 +373,7 @@ class PipelineNodes:
                 break
             step = ready[0]
             attempted.add(step.id)
-            out = self._run_step(step, state.objective)
+            out = self._run_step(step, state.objective, self.objective_text(state))
             tokens += out.tokens
             if out.ok and out.finding is not None:
                 findings.append(out.finding)
@@ -320,17 +396,21 @@ class PipelineNodes:
             p.repo.update_step(p.run_id, s.id, StepStatus.PENDING)
         return p.repo.get_current(p.run_id) or tree if stuck else tree
 
-    def _run_step(self, step: PlanStep, objective: str) -> StepOutcome:
+    def _run_step(self, step: PlanStep, objective: str, full_objective: str) -> StepOutcome:
         p = self.p
         p.repo.update_step(p.run_id, step.id, StepStatus.RUNNING, assigned_to=ASSIGNEE)
         gen_tokens = 0
         try:
             schema = p.schema_for(step.description)
-            metrics = (
-                p.semantic.resolve_metrics(f"{step.description} {objective}") if p.semantic else []
-            )
+            metrics = self.metric_defs(f"{step.description} {objective}")
             examples = p.fewshot.select(step.description, FEWSHOT_N) if p.fewshot else []
-            question = f"{step.description}\n(Overall objective: {objective})"
+            question = f"{step.description}\n(Overall objective: {full_objective})"
+            if self._feedback.get(step.id):
+                question += (
+                    "\nThe previous query for this step was rejected by verification: "
+                    + "; ".join(self._feedback[step.id])
+                    + ". Write the query so that this problem does not occur."
+                )
 
             def generate() -> str:
                 nonlocal gen_tokens
@@ -376,24 +456,81 @@ class PipelineNodes:
             artifact_ids=[result.artifact_id],
             caveat=warning,
         )
-        summary = summarize_result(result.columns, result.head, result.summary.row_count)
-        claim = _clip(f"{step.description}: {summary}", 300)
+        claim = self._claim(step, result)
+        p.ledger.add(
+            Finding(
+                id=result.artifact_id,
+                run_id=p.run_id,
+                claim=claim,
+                evidence_artifact_ids=[result.artifact_id],
+                caveat=_clip(warning, 300) if warning else None,
+                confidence="medium",
+                agent=ASSIGNEE,
+                phase=EXECUTE_NODE,
+            )
+        )
         return StepOutcome(True, tokens, FindingRef(id=result.artifact_id, claim=claim))
+
+    @staticmethod
+    def _claim(step: PlanStep, result: ExecutionResult) -> str:
+        """Step description plus a compact summary of the result that carries its key values
+        (column names and up to 5 formatted rows), so findings quote real figures."""
+        desc = _clip(step.description, MAX_FINDING_DESCRIPTION)
+        summary = summarize_result(
+            result.columns,
+            result.head,
+            result.summary.row_count,
+            max_chars=MAX_CLAIM - len(desc) - 2,
+        )
+        return f"{desc}: {summary}"
 
     # -- verify --------------------------------------------------------------------------
     def verify(self, state: GraphState, /) -> NodeResult:
-        """Simple evidence check: at least one step must have a stored, readable result.
+        """L1 deterministic checks (and the optional L2 critic) over each new finding.
 
-        Partial coverage passes (the report lists what is missing). With nothing to report the
-        run goes back to Plan, bounded by the orchestrator's retry budget.
+        The verdict maps as in `make_verify_node`. On top of it the pipeline makes the retry real:
+        a rejected step is put back to `pending` with the reason, so the next Execute re-runs it
+        (RETRY_EXECUTE), or marked `rejected` for the planner to work around (REPLAN). With
+        nothing to re-run (no findings at all, every step failed) the run replans instead.
         """
         p = self.p
+        self._verifications.clear()
+        self._rejected_now = {}
+        result = self._verify_node(state)
+        verdict = result.verdict or Verdict.PASS
         tree = p.repo.get_current(p.run_id)
-        evidence, missing = safe_evidence(tree, p.store)
+        by_artifact = {a: s for s in (tree.steps if tree else []) for a in s.artifact_ids}
+
+        reasons: dict[str, str] = {}
+        for v in self._verifications:
+            step = by_artifact.get(v.finding_id)
+            if step is None:
+                continue
+            msgs = [f"{r.name}: {r.message}" for r in v.l1.failures]
+            if v.refuted and v.critic is not None:
+                msgs.append("critic: " + "; ".join(v.critic.verdict.reasons))
+            if v.severity is Severity.FAIL:
+                reasons[step.id] = _clip("; ".join(msgs) or "rejected", 240)
+            elif v.l1.warnings:
+                self._note_warnings(step, [f"{r.name}: {r.message}" for r in v.l1.warnings])
+
+        if verdict is Verdict.RETRY_EXECUTE:
+            for sid, why in reasons.items():
+                self._feedback[sid] = [why]
+                self._reject(sid, why, retry=True)
+            tree = p.repo.get_current(p.run_id)
+            if tree is None or not next_ready_steps(tree):
+                verdict = Verdict.REPLAN  # nothing left to re-run: the approach needs revising
+        elif verdict is Verdict.REPLAN:
+            for sid, why in reasons.items():
+                self._reject(sid, why, retry=False)
+            self._rejected_now = dict(reasons)
+
         counts = {s: 0 for s in StepStatus}
+        tree = p.repo.get_current(p.run_id)
         for step in tree.steps if tree else []:
             counts[step.status] += 1
-        verdict = Verdict.PASS if evidence else Verdict.REPLAN
+        evidence, missing = safe_evidence(tree, p.store)
         emit(
             p.sink,
             p.run_id,
@@ -403,13 +540,37 @@ class PipelineNodes:
                 "kind": EVENT_VERIFIED,
                 "verdict": verdict.value,
                 "steps": {k.value: v for k, v in counts.items() if v},
+                "rejected": reasons,
                 "empty_results": [e.step.id for e in evidence if e.empty],
                 "unreadable": missing,
+                "critic": p.critic is not None,
             },
         )
-        if verdict is Verdict.REPLAN:
-            return NodeResult(verdict=verdict, errors=["verify: no step produced a stored result"])
-        return NodeResult(verdict=verdict)
+        if verdict is not result.verdict:
+            return result.model_copy(update={"verdict": verdict})
+        return result
+
+    def _reject(self, step_id: str, why: str, *, retry: bool) -> None:
+        p = self.p
+        note = _clip(
+            f"the first result was rejected by verification ({why}); the step was re-run"
+            if retry
+            else f"verification rejected the result: {why}",
+            MAX_CAVEAT,
+        )
+        with contextlib.suppress(Exception):  # bookkeeping must not break the verdict
+            p.repo.update_step(p.run_id, step_id, StepStatus.REJECTED, caveat=note)
+            if retry:
+                p.repo.update_step(p.run_id, step_id, StepStatus.PENDING)
+
+    def _note_warnings(self, step: PlanStep, warnings: Sequence[str]) -> None:
+        """Verification warnings travel with the step as a caveat (shown in the report)."""
+        text = _clip("; ".join(warnings), MAX_CAVEAT)
+        merged = f"{step.caveat}; {text}" if step.caveat else text
+        with contextlib.suppress(Exception):
+            self.p.repo.update_step(
+                self.p.run_id, step.id, StepStatus.DONE, caveat=_clip(merged, MAX_CAVEAT)
+            )
 
     # -- report --------------------------------------------------------------------------
     def _publish(self, kind: str, markdown: str) -> None:
@@ -429,22 +590,55 @@ class PipelineNodes:
             key=f"{PIPELINE_NODE}:{EVENT_FINAL_REPORT}",
         )
 
+    def _audit(self, markdown: str, evidence: Sequence[Any]) -> tuple[list[str], str | None]:
+        """L3: every figure in the findings must trace to a stored result. Returns caveats for
+        the unsupported ones and a one-line coverage summary (None when nothing is quantified)."""
+        p = self.p
+        items: list[FindingEvidence] = []
+        for e in evidence:
+            finding = p.ledger.get(p.run_id, e.artifact_id)
+            if finding is None:
+                continue
+            arts, _missing = load_artifacts(p.store, [e.artifact_id])
+            items.append(FindingEvidence(finding, arts))
+        try:
+            return audit_claims(markdown, items)
+        except Exception:  # an audit failure must not lose the report
+            return ["The report could not be audited against its evidence."], None
+
+    def _llm_calls(self) -> list[tuple[str, int]]:
+        with contextlib.suppress(Exception):
+            return [
+                (e.node or "llm", e.duration_ms)
+                for e in self.p.sink.list_events(self.p.run_id)
+                if e.event_type is EventType.LLM_CALL and e.duration_ms is not None
+            ]
+        return []
+
     def report(self, state: GraphState, /) -> NodeResult:
         p = self.p
         tree = p.repo.get_current(p.run_id)
         evidence, missing = safe_evidence(tree, p.store)
-        footer: Sequence[str] = [
+        assumptions = self.assumptions(state.objective)
+        footer: list[str] = [
             f"plan revision {tree.rev}" if tree else "no plan",
             f"tokens: {state.budget.tokens}, orchestrator steps: {state.budget.steps}",
+            *llm_latency_lines(self._llm_calls()),
         ]
         text = build_markdown_report(
-            state.objective,
-            tree,
-            evidence,
-            missing=missing,
-            assumptions=self.assumptions(state.objective),
-            footer=footer,
+            state.objective, tree, evidence, missing=missing, assumptions=assumptions, footer=footer
         )
+        claim_caveats, coverage = self._audit(text, evidence)
+        if claim_caveats or coverage:
+            text = build_markdown_report(
+                state.objective,
+                tree,
+                evidence,
+                missing=missing,
+                assumptions=assumptions,
+                extra_caveats=claim_caveats,
+                footer=[*footer, *([coverage] if coverage else [])],
+            )
         self._publish("full", text)
         return NodeResult(report=text)
 

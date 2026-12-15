@@ -49,6 +49,7 @@ class AmbiguousTerm(BaseModel):
     triggers: list[str]
     candidates: list[str]
     clarification: str
+    default: str | None = None  # candidate used when nobody answers (None: the first candidate)
 
 
 class Ambiguity(BaseModel):
@@ -57,6 +58,7 @@ class Ambiguity(BaseModel):
     term: str
     candidates: list[MetricDef]
     clarification: str
+    default: str | None = None  # metric name from `candidates`, if the layer prefers one
 
 
 class SemanticLayer:
@@ -67,6 +69,10 @@ class SemanticLayer:
             missing = [c for c in a.candidates if c not in self.metrics]
             if missing:
                 raise ValueError(f"ambiguous term {a.term!r} names unknown metrics {missing}")
+            if a.default is not None and a.default not in a.candidates:
+                raise ValueError(
+                    f"ambiguous term {a.term!r}: default {a.default!r} is not a candidate"
+                )
         # alias phrase (tokenised, stopwords kept) -> metric name; the name itself is an alias
         self._aliases: list[tuple[tuple[str, ...], str]] = []
         for m in self.metrics.values():
@@ -117,6 +123,7 @@ class SemanticLayer:
                     term=a.term,
                     candidates=[self.metrics[c] for c in a.candidates],
                     clarification=a.clarification,
+                    default=a.default,
                 )
             )
         return out

@@ -11,7 +11,9 @@ prices, plus freight, or money paid?), the agent asks instead of guessing. Code:
 
 1. **Semantic layer** (always, deterministic): `SemanticLayer.ambiguity()` terms such as revenue,
    sales or delivery time become one question each; options are the candidate metrics. The default
-   is the first candidate unless `defaults={"revenue": "revenue_incl_freight"}` says otherwise.
+   is, in order: `defaults={"revenue": ...}` given to the detector, the term's `default` field in
+   `dataworker/text2sql/data/metrics.json` (revenue -> `revenue_incl_freight`, as gold task t12
+   counts), the first candidate.
    A question that already pins a definition ("revenue including freight") yields nothing.
 2. **LLM check** (optional, only if a chat model is given and slots remain): the model returns
    JSON with at most the remaining number of questions. Malformed output, invalid questions,
@@ -63,7 +65,7 @@ run events of type `checkpoint` (no schema change), with `payload.kind` one of
 and idempotency keys `clarify:<kind>`, so a node re-run after resume reuses the stored questions
 instead of calling the LLM again. `load_clarified_objective(sink, run_id)` returns the
 `ClarifiedObjective`: `objective` (original plus a "Clarifications" block), `metric_definitions`
-(`MetricDef.render()` text for the planner and SQL prompts), `answers`, `assumptions`.
+(`MetricDef.render()` text for the planner and SQL prompts), `metrics` (their names), `answers`, `assumptions`.
 
 ## Tests
 

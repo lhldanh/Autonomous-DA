@@ -14,7 +14,7 @@ The graph is built per run because the plan repository and the event sink are ke
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -22,10 +22,12 @@ from langchain_core.language_models import BaseChatModel
 from langchain_core.runnables import RunnableConfig
 from langgraph.checkpoint.base import BaseCheckpointSaver
 
+from dataworker.clarify import AmbiguityDetector, ClarificationFlow
 from dataworker.connectors import Connector
 from dataworker.db.models import EventType
 from dataworker.events import EventCallbackHandler, EventSink, InMemoryEventSink
 from dataworker.execution import ArtifactStore, ExecutionLimits, SafeExecutor
+from dataworker.investigator.ledger import FindingsLedger, InMemoryFindingsLedger
 from dataworker.orchestrator import (
     BudgetConfig,
     GraphState,
@@ -46,6 +48,7 @@ from dataworker.planning import InMemoryPlanRepository, Planner, PlanRepository
 from dataworker.runs import RunManager, memory_checkpointer
 from dataworker.sql import SchemaCatalog
 from dataworker.text2sql import FewShotStore, SchemaLinker, SemanticLayer
+from dataworker.verification import CheckConfig, LlmCritic
 
 ChatModelFactory = Callable[[str], BaseChatModel]
 PLAN_CALLER = "plan"
@@ -171,12 +174,27 @@ def build_pipeline(
     cancel_check: Callable[[str], bool] | None = None,
     max_plan_steps: int = 8,
     repair_attempts: int = 3,
+    clarification: bool = False,
+    interactive: bool = True,
+    clarify_defaults: Mapping[str, str] | None = None,
+    clarify_model: BaseChatModel | None = None,
+    critic: LlmCritic | None = None,
+    check_config: CheckConfig | None = None,
+    ledger: FindingsLedger | None = None,
 ) -> Pipeline:
     """Wire understand -> (clarify) -> explore -> plan -> execute -> verify -> report.
 
-    `understand` / `clarify` are the injection point for the clarification feature: pass both
-    (understand sets `needs_clarification`, clarify prepares the question) and the graph pauses
-    for the user's answer. Left out, nothing is asked and ambiguous terms become report caveats.
+    Clarification (off by default; ambiguous terms are then only report caveats):
+      `clarification=True` wires `ClarificationFlow`. With `interactive=True` the graph pauses
+      for the user's answer (`Pipeline.answer`); with `interactive=False` it never pauses and
+      applies each term's default, recorded as an assumption. The default of a term is
+      `clarify_defaults[term]`, else the `default` of the term in the semantic layer
+      (`metrics.json`), else its first candidate. `clarify_model` adds the optional LLM check.
+      The resolved objective text and metric definitions go to the planner and the SQL prompts.
+      `understand` / `clarify` remain the lower-level injection points (they win over the flow).
+
+    Verification: always L1 deterministic checks over each finding; `critic` adds the L2 LLM
+    critic (off by default). `ledger` holds the findings (in memory by default).
     """
     sink = sink if sink is not None else InMemoryEventSink()
     repo = plan_repo if plan_repo is not None else InMemoryPlanRepository()
@@ -198,14 +216,28 @@ def build_pipeline(
         semantic=semantic,
         fewshot=fewshot,
         repair_attempts=repair_attempts,
+        ledger=ledger if ledger is not None else InMemoryFindingsLedger(),
+        critic=critic,
+        check_config=check_config,
+        clarification=clarification,
     )
     nodes: OrchestratorNodes = make_nodes(parts, understand=understand, clarify=clarify)
+    flow: ClarificationFlow | None = None
+    if clarification and understand is None and clarify is None:
+        flow = ClarificationFlow(
+            sink,
+            AmbiguityDetector(semantic, clarify_model, defaults=clarify_defaults),
+            interactive=interactive,
+            layer=semantic,
+        )
+        nodes = flow.nodes(nodes)
     graph = build_graph(
         nodes,
         budgets,
         checkpointer if checkpointer is not None else memory_checkpointer(),
         sink=sink,
         cancel_check=cancel_check,
+        clarification_payload=flow.pause_payload if flow is not None else None,
     )
     return Pipeline(
         run_id=run_id, graph=graph, sink=sink, plan_repo=repo, artifact_store=artifact_store

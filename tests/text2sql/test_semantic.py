@@ -98,3 +98,22 @@ def test_metric_render_mentions_pitfalls_and_filters() -> None:
     text = default_layer().get("gross_merchandise_value").render()
     assert "SUM(oi.price)" in text and "filters:" in text and "pitfall:" in text
     assert "fan" in text.lower() or "double" in text.lower()
+
+
+def test_ambiguity_carries_the_layer_default() -> None:
+    layer = default_layer()
+    (amb,) = layer.ambiguity("What was the total revenue in 2017?")
+    assert amb.default == "revenue_incl_freight"  # gold task t12 counts price + freight
+    assert amb.default in {m.name for m in amb.candidates}
+    assert all(a.default is None for a in layer.ambiguity("average delivery time"))
+
+
+def test_default_must_be_a_candidate() -> None:
+    import pytest
+
+    from dataworker.text2sql.semantic import AmbiguousTerm, MetricDef, SemanticLayer
+
+    m = MetricDef(name="a", description="d", expression="x", tables=["t"])
+    bad = AmbiguousTerm(term="t", triggers=["t"], candidates=["a"], clarification="?", default="b")
+    with pytest.raises(ValueError, match="not a candidate"):
+        SemanticLayer([m], [bad])

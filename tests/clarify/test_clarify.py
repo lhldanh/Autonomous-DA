@@ -50,13 +50,20 @@ def test_t12_question_is_detected_with_options_and_default() -> None:
         "revenue_incl_freight",
         "payment_value",
     ]
-    assert q.default == "a" and q.text.endswith("?")
+    # the semantic layer's own default for revenue matches gold task t12 (price + freight)
+    assert q.default == "b" and q.default_option.metric == "revenue_incl_freight"
+    assert q.text.endswith("?")
     assert det.tokens_used == 0
 
 
 def test_default_override_per_term() -> None:
-    det = AmbiguityDetector(defaults={"revenue": "revenue_incl_freight"}).detect(T12)
-    assert det.questions[0].default_option.metric == "revenue_incl_freight"
+    det = AmbiguityDetector(defaults={"revenue": "payment_value"}).detect(T12)
+    assert det.questions[0].default_option.metric == "payment_value"  # beats the layer's default
+
+
+def test_term_without_layer_default_uses_first_candidate() -> None:
+    q = AmbiguityDetector().detect("What is the average delivery time?").questions[0]
+    assert q.term == "delivery time" and q.default == "a"
 
 
 def test_clear_question_yields_nothing() -> None:
@@ -213,9 +220,10 @@ def test_non_interactive_picks_default_and_records_assumption() -> None:
     assert clarified is not None
     assert clarified.answers[0].assumed
     assert clarified.assumptions == [
-        "Assumed revenue = gross_merchandise_value because the question was not answered."
+        "Assumed revenue = revenue_incl_freight because the question was not answered."
     ]
-    assert "gross_merchandise_value" in clarified.metric_definitions[0]
+    assert "revenue_incl_freight" in clarified.metric_definitions[0]
+    assert clarified.metrics == ["revenue_incl_freight"]
 
 
 def test_llm_questions_are_cached_across_node_reruns() -> None:
