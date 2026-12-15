@@ -153,7 +153,10 @@ class FakeProbe:
 
 
 def test_empty_uses_injected_probe(execute: Any):
-    sql = "SELECT order_id FROM orders o JOIN customers c ON 1=1 WHERE c.city = 'Atlantis'"
+    sql = (
+        "SELECT order_id FROM orders o JOIN customers c ON o.customer_id = c.customer_id "
+        "WHERE c.city = 'Atlantis'"
+    )
     probe = FakeProbe({"Atlantis": False})
     c = classify(sql, execute(sql, []), TaskContext(probe=probe))
     assert c.repairable and "does not occur in city" in c.evidence
@@ -224,7 +227,10 @@ def test_join_fan_out_by_duplicate_key_column(execute: Any):
 def test_fan_out_ignored_for_aggregates_small_results_and_no_join(execute: Any):
     ctx = TaskContext(left_key_distinct=1)
     rows = [[i, "x"] for i in range(100)]
-    agg = "SELECT o.order_id, COUNT(*) FROM orders o JOIN customers c ON 1=1 GROUP BY o.order_id"
+    agg = (
+        "SELECT o.order_id, COUNT(*) FROM orders o JOIN customers c "
+        "ON o.customer_id = c.customer_id GROUP BY o.order_id"
+    )
     assert classify(agg, execute(agg, rows, FAN_COLS), ctx).ok
     assert classify(FAN_SQL, execute(FAN_SQL, rows[:5], FAN_COLS), ctx).ok
     nojoin = "SELECT order_id, status FROM orders"

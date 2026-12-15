@@ -18,18 +18,22 @@ each with a code and an actionable hint, instead of one exception message.
 from __future__ import annotations
 
 import difflib
+import sys
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from pydantic import BaseModel, Field
 from sqlglot import exp
 from sqlglot.optimizer.scope import Scope, traverse_scope
 
+from dataworker.connectors.sql_cost import DEFAULT_POLICY
 from dataworker.connectors.sql_guard import (
     GuardError,
     IssueCode,
     find_denied_functions,
+    find_unknown_functions,
     parse_select_only,
+    unknown_function_message,
 )
 from dataworker.sql.catalog import SchemaCatalog
 
@@ -76,7 +80,11 @@ def validate_sql(
     if enforce_limit is not None and enforce_limit < 1:
         raise ValueError("enforce_limit must be >= 1")
     try:
-        root = parse_select_only(sql, check_functions=False)
+        # a LIMIT the preview replaces anyway must not fail the cost check
+        policy = DEFAULT_POLICY
+        if enforce_limit is not None:
+            policy = replace(policy, max_limit=sys.maxsize)
+        root = parse_select_only(sql, check_functions=False, cost_policy=policy)
     except GuardError as exc:
         return _failed(
             [ValidationIssue(code=exc.code, message=exc.info.message, hint=_hint(exc.code))]
@@ -90,6 +98,16 @@ def validate_sql(
                 code=IssueCode.DENIED_FUNCTION,
                 message=f"function(s) not allowed: {', '.join(denied)}",
                 hint=_hint(IssueCode.DENIED_FUNCTION),
+            )
+        )
+
+    unknown = find_unknown_functions(root)
+    if unknown:
+        errors.append(
+            ValidationIssue(
+                code=IssueCode.UNKNOWN_FUNCTION,
+                message=unknown_function_message(unknown),
+                hint=_hint(IssueCode.UNKNOWN_FUNCTION),
             )
         )
 
@@ -125,6 +143,14 @@ _HINTS = {
     IssueCode.PATH_READ: "Query registered tables by name; reading files by path is not allowed.",
     IssueCode.TABLE_FUNCTION: "Only range/explode/posexplode/inline/stack/VALUES work in FROM.",
     IssueCode.DENIED_FUNCTION: "Use plain SQL functions (aggregates, string/date/math functions).",
+    IssueCode.UNKNOWN_FUNCTION: (
+        "Use a built-in Spark SQL function (see the suggestions); user-defined functions are not "
+        "available. A deployment can allow one with register_allowed_functions."
+    ),
+    IssueCode.RESOURCE_LIMIT: (
+        "Make the query smaller: literal generator sizes within the limit, join tables on a key "
+        "(cross join only a one-row aggregate), and a modest LIMIT/OFFSET."
+    ),
 }
 
 

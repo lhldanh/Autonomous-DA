@@ -18,6 +18,8 @@ from sqlglot import exp
 from sqlglot.errors import SqlglotError
 
 from dataworker.connectors.base import ConnectorError, ErrorKind
+from dataworker.connectors.sql_cost import DEFAULT_POLICY, CostPolicy, check_cost
+from dataworker.connectors.sql_functions import is_allowed_function, suggest
 
 # Datasource prefixes usable as ``<fmt>.`path```.
 _DATASOURCES = (
@@ -40,6 +42,8 @@ class IssueCode(StrEnum):
     UNKNOWN_TABLE = "unknown_table"
     QUALIFIED_TABLE = "qualified_table"
     UNKNOWN_COLUMN = "unknown_column"
+    UNKNOWN_FUNCTION = "unknown_function"
+    RESOURCE_LIMIT = "resource_limit"
 
 
 class GuardError(ConnectorError):
@@ -63,6 +67,11 @@ DENIED_FUNCTIONS = frozenset(
         "call_function",
         "python_udf",
         "scala_udf",
+        # Spark: raise on purpose / report the caller (no data, no place in an analysis)
+        "assert_true",
+        "raise_error",
+        "current_user",
+        "session_user",
         # Spark: leak physical file paths / read arbitrary files
         "input_file_name",
         "input_file_block_start",
@@ -191,6 +200,34 @@ def find_denied_functions(root: exp.Expr) -> list[str]:
     return sorted(found)
 
 
+def find_unknown_functions(root: exp.Expr) -> list[str]:
+    """Names (sorted, unique) of calls outside the allowlist (see ``sql_functions``).
+
+    Functions sqlglot has a typed node for are Spark/ANSI built-ins by construction; the calls
+    that stay ``Anonymous`` (UDFs, other dialects, typos, built-ins without a node) are checked
+    against the allowlist. A qualified call (``db.fn(x)``) is always unknown.
+    """
+    found: set[str] = set()
+    for node in root.walk():
+        if not isinstance(node, exp.Anonymous) or node.find_ancestor(exp.Hint) is not None:
+            continue
+        name = str(node.name).lower()
+        if name in DENIED_FUNCTIONS:
+            continue  # reported as denied, not as unknown
+        qualified = isinstance(node.parent, exp.Dot) and node.parent.expression is node
+        if qualified or not is_allowed_function(name):
+            found.add(f"{'<qualified>.' if qualified else ''}{name}")
+    return sorted(found)
+
+
+def unknown_function_message(names: list[str]) -> str:
+    parts = []
+    for n in names:
+        close = suggest(n.rsplit(".", 1)[-1])
+        parts.append(n + (f" (did you mean {', '.join(close)}?)" if close else ""))
+    return "unknown function(s): " + ", ".join(parts)
+
+
 def validate_select_only(sql: str, *, allowed_tables: Collection[str] | None = None) -> str:
     """Return the normalized single SELECT statement or raise ``ConnectorError``.
 
@@ -205,12 +242,14 @@ def parse_select_only(
     *,
     allowed_tables: Collection[str] | None = None,
     check_functions: bool = True,
+    cost_policy: CostPolicy | None = DEFAULT_POLICY,
 ) -> exp.Expr:
     """Parse ``sql`` and return its root if it is a single read-only SELECT, else raise.
 
     Raises :class:`GuardError` (a ``ConnectorError``) carrying an :class:`IssueCode`.
     ``check_functions=False`` leaves the deny list to the caller (the validator reports every
-    denied function at once with the other problems).
+    denied or unknown function at once with the other problems). ``cost_policy=None`` turns the
+    static cost/shape check (``sql_cost``) off.
     """
     if not sql or not sql.strip():
         raise GuardError(ErrorKind.INVALID_QUERY, "empty query", IssueCode.EMPTY)
@@ -264,6 +303,12 @@ def parse_select_only(
         if isinstance(node, exp.Table) and node.find_ancestor(exp.Hint) is None:
             _check_table(node, allowed, ctes)
 
+    if check_functions and (unknown := find_unknown_functions(root)):
+        raise GuardError(
+            ErrorKind.INVALID_QUERY, unknown_function_message(unknown), IssueCode.UNKNOWN_FUNCTION
+        )
+    if cost_policy is not None and (problem := check_cost(root, cost_policy)) is not None:
+        raise _violation(problem, IssueCode.RESOURCE_LIMIT)
     return root
 
 
