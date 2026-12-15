@@ -22,10 +22,12 @@ from dataworker.connectors import Connector
 from dataworker.db.engine import make_engine, make_session_factory
 from dataworker.events import PostgresEventSink
 from dataworker.execution import LocalArtifactStore
+from dataworker.investigator.ledger import InMemoryFindingsLedger
 from dataworker.llm import InMemoryUsageRecorder, get_chat_model
 from dataworker.memory import MemoryManager, PostgresMemoryStore
 from dataworker.orchestrator import BudgetConfig
-from dataworker.pipeline import Pipeline, build_pipeline
+from dataworker.pipeline import Pipeline, RunEvidenceChecker, build_pipeline
+from dataworker.pipeline.config import PipelineConfig
 from dataworker.planning import PostgresPlanRepository
 from dataworker.runs import RunManager, postgres_checkpointer
 from dataworker.sql import SchemaCatalog
@@ -69,10 +71,20 @@ def build_default_deps(api: ApiSettings, core: Settings | None = None) -> ApiDep
     artifacts = LocalArtifactStore(api.artifacts_dir)
     shared = _Shared()
     recorder = InMemoryUsageRecorder()
+    agents = PostgresAgentRunRepository(sf)
+    pipeline_config = PipelineConfig.from_settings(core)  # PIPELINE_* env, LLM_* queue limits
 
     def factory(run_id: str, options: RunOptions) -> Pipeline:
         shared.ensure()
         assert shared.connector is not None
+        ledger = InMemoryFindingsLedger()
+        memory = (  # workspace memory in Postgres; evidence is checked against this run's ledger
+            MemoryManager(
+                PostgresMemoryStore(sf), evidence=RunEvidenceChecker(ledger, sink), sink=sink
+            )
+            if pipeline_config.memory or pipeline_config.reflect
+            else None
+        )
 
         def model_factory(caller: str):
             return get_chat_model(core, recorder=recorder, run_id=run_id, caller=caller)
@@ -93,6 +105,11 @@ def build_default_deps(api: ApiSettings, core: Settings | None = None) -> ApiDep
             clarification=True,
             interactive=True,
             cancel_check=runs.is_cancel_requested,
+            config=pipeline_config,
+            ledger=ledger,
+            memory=memory,
+            memory_workspace_id="olist",
+            agent_repo=agents,
         )
 
     return ApiDeps(
@@ -100,7 +117,7 @@ def build_default_deps(api: ApiSettings, core: Settings | None = None) -> ApiDep
         runs=runs,
         sink=sink,
         artifacts=artifacts,
-        agents=PostgresAgentRunRepository(sf),
+        agents=agents,
         on_shutdown=shared.close,
     )
 

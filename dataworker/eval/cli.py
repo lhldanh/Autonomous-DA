@@ -38,6 +38,7 @@ from dataworker.eval.tasks import (
     task_set_sha256,
 )
 from dataworker.llm import InMemoryUsageRecorder, get_chat_model
+from dataworker.pipeline.config import PipelineConfig
 
 RESULTS_DIR = REPO_ROOT / "benchmarks" / "results"
 OLIST_TABLES = [
@@ -128,6 +129,7 @@ def build_solver(
     tasks: list[GoldTask] | None = None,
     answer_source: str = "artifact",
     clarification: str = "assume",
+    pipeline_config: PipelineConfig | None = None,
 ) -> tuple[Solver, Any]:
     if name not in ("naive", "pipeline"):
         raise SystemExit(f"unknown solver {name!r}; available: naive, pipeline")
@@ -162,6 +164,7 @@ def build_solver(
             ),
             "semantic": default_layer(),
             "fewshot": _held_out_fewshot(tasks or []),
+            **({"config": pipeline_config} if pipeline_config is not None else {}),
         },
     )
     return solver, recorder

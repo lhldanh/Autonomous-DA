@@ -6,6 +6,7 @@ from dataworker.execution.artifacts import (
     LocalArtifactStore,
     Provenance,
 )
+from dataworker.execution.cache import CacheStats, SqlResultCache, connector_fingerprint
 from dataworker.execution.cost import CostGate, PlanStatsCostGate
 from dataworker.execution.errors import (
     ExecutionError,
@@ -25,6 +26,7 @@ __all__ = [
     "EXECUTOR_VERSION",
     "ArtifactRef",
     "ArtifactStore",
+    "CacheStats",
     "ColumnSummary",
     "CostGate",
     "ExecutionError",
@@ -37,4 +39,6 @@ __all__ = [
     "Provenance",
     "ResultSummary",
     "SafeExecutor",
+    "SqlResultCache",
+    "connector_fingerprint",
 ]

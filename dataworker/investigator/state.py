@@ -36,6 +36,9 @@ class InvestigatorConfig(BaseModel):
     compaction_budget_tokens: int = Field(default=6_000, gt=0)
     keep_last_messages: int = Field(default=6, ge=1)
     max_task_chars: int = Field(default=4_000, gt=0)
+    # Data-reading tool calls (execute_sql, sample_table, count_rows_where, distinct_values) per
+    # investigation; the gateway refuses the next one (`sql_call_limit`). None: no cap.
+    max_sql_calls: int | None = Field(default=None, gt=0)
 
 
 class InvestigatorResult(BaseModel):
@@ -48,6 +51,7 @@ class InvestigatorResult(BaseModel):
     steps: int
     tokens_used: int
     tool_errors: int = 0
+    sql_calls: int = 0  # data-reading tool calls the gateway let through
     final_answer: str | None = None
     prompt_version: str
 

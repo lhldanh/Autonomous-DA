@@ -8,6 +8,7 @@ what to do next. See ``docs/tools.md`` for the guarantees and what is not covere
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import logging
@@ -93,6 +94,13 @@ class PolicyGateway:
         self.max_args_bytes = max_args_bytes
         self.hooks = tuple(hooks)
         self.observers = tuple(observers)
+
+    def with_hooks(self, *hooks: CallHook, first: bool = True) -> PolicyGateway:
+        """A copy of this gateway (same registry, sink, observers and subclass) with extra hooks,
+        run before the existing ones when `first`. For per-agent limits on a shared gateway."""
+        clone = copy.copy(self)
+        clone.hooks = (*hooks, *self.hooks) if first else (*self.hooks, *hooks)
+        return clone
 
     # -- what the model is shown -------------------------------------------------------------
 

@@ -44,6 +44,7 @@ from dataworker.events import (
     run_id_from_config,
 )
 from dataworker.investigator.compaction import TokenCounter, compact_messages, estimate_tokens
+from dataworker.investigator.limits import SqlCallLimit
 from dataworker.investigator.prompts import PROMPT_VERSION, render_system_prompt
 from dataworker.investigator.state import (
     InvestigatorConfig,
@@ -99,10 +100,17 @@ def _reply_tokens(reply: AIMessage, sent: list[Any], count: TokenCounter) -> int
 class Investigator:
     """A compiled investigator graph plus the way to run it."""
 
-    def __init__(self, graph: Any, config: InvestigatorConfig, phase: Phase) -> None:
+    def __init__(
+        self,
+        graph: Any,
+        config: InvestigatorConfig,
+        phase: Phase,
+        sql_limit: SqlCallLimit | None = None,
+    ) -> None:
         self.graph = graph
         self.config = config
         self.phase = phase
+        self._sql = sql_limit or SqlCallLimit(config.max_sql_calls)
 
     def run(
         self,
@@ -119,6 +127,7 @@ class Investigator:
         ``agent_run_id`` tags every event of this investigation (see ``events.agent_scope``).
         ``initial_messages`` (off by default) replaces the single task message, e.g. with a
         context built from a brief (``dataworker.agents.brief``); ``task`` is then ignored."""
+        self._sql.reset()  # one instance serves one investigation at a time
         cfg: RunnableConfig = {
             "configurable": {"thread_id": run_id, INVOCATION_KEY: invocation},
             "recursion_limit": 2 * self.config.max_steps + 6,
@@ -136,6 +145,7 @@ class Investigator:
             steps=out.get("steps", 0),
             tokens_used=out.get("tokens_used", 0),
             tool_errors=out.get("tool_errors", 0),
+            sql_calls=self._sql.used,
             final_answer=out.get("final_answer"),
             prompt_version=PROMPT_VERSION,
         )
@@ -157,6 +167,9 @@ def build_investigator(
     needs ``bind_tools``. The model is bound to the tools visible to (agent, phase) and nothing
     else; the gateway re-checks every call regardless."""
     cfg = config or InvestigatorConfig()
+    # The SQL-call cap is per investigator: a private copy of the (possibly shared) gateway.
+    sql_limit = SqlCallLimit(cfg.max_sql_calls)
+    gateway = gateway.with_hooks(sql_limit)
     system = SystemMessage(render_system_prompt(phase=phase.value, max_steps=cfg.max_steps))
     bound = model.bind_tools(to_structured_tools(gateway, agent, phase, ctx_for))
     run_tools = make_tool_node(gateway, agent, phase, ctx_for)
@@ -262,12 +275,15 @@ def build_investigator(
     # checkpointer=False: never inherit the orchestrator's checkpointer when invoked from a node.
     # An investigation is short and is re-run from its start after a crash; its durable outputs
     # are the ledger and the event log.
-    return Investigator(g.compile(checkpointer=False), cfg, phase)
+    return Investigator(g.compile(checkpointer=False), cfg, phase, sql_limit)
 
 
 def _finding_ref(msg: ToolMessage) -> FindingRef | None:
     try:
         data = json.loads(str(msg.content))["data"]
-        return FindingRef(id=data["finding_id"], claim=data["claim"])
-    except (ValueError, KeyError, TypeError):
+        claim = data.get("claim")
+        if not isinstance(claim, str) or not claim:
+            return None
+        return FindingRef(id=data["finding_id"], claim=claim)
+    except (ValueError, KeyError, TypeError, AttributeError):
         return None

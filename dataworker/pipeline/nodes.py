@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import contextlib
 import time
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -518,7 +518,7 @@ class PipelineNodes:
 
         reasons: dict[str, str] = {}
         for v in self._verifications:
-            step = by_artifact.get(v.finding_id)
+            step = by_artifact.get(v.finding_id) or self._step_of_finding(v.finding_id, by_artifact)
             if step is None:
                 continue
             msgs = [f"{r.name}: {r.message}" for r in v.l1.failures]
@@ -565,6 +565,18 @@ class PipelineNodes:
             return result.model_copy(update={"verdict": verdict})
         return result
 
+    def _step_of_finding(
+        self, finding_id: str, by_artifact: Mapping[str, PlanStep]
+    ) -> PlanStep | None:
+        """The step a finding belongs to when its id is not an artifact id (an investigator's
+        `record_finding`): the step that holds one of the finding's evidence artifacts."""
+        finding = self.p.ledger.get(self.p.run_id, finding_id)
+        if finding is None:
+            return None
+        return next(
+            (by_artifact[a] for a in finding.evidence_artifact_ids if a in by_artifact), None
+        )
+
     def _reject(self, step_id: str, why: str, *, retry: bool) -> None:
         p = self.p
         note = _clip(
@@ -610,11 +622,13 @@ class PipelineNodes:
         the unsupported ones and a one-line coverage summary (None when nothing is quantified)."""
         p = self.p
         items: list[FindingEvidence] = []
-        for e in evidence:
-            finding = p.ledger.get(p.run_id, e.artifact_id)
-            if finding is None:
+        shown = {e.artifact_id for e in evidence}
+        for finding in p.ledger.list(p.run_id):
+            # single-agent findings carry one artifact (their own id); an investigator's finding
+            # may cite several, so any finding whose evidence is in the report is audited
+            if not shown.intersection(finding.evidence_artifact_ids):
                 continue
-            arts, _missing = load_artifacts(p.store, [e.artifact_id])
+            arts, _missing = load_artifacts(p.store, finding.evidence_artifact_ids)
             items.append(FindingEvidence(finding, arts))
         try:
             return audit_claims(markdown, items)

@@ -75,6 +75,8 @@ build + run. `brief.investigator_config()` lowers `max_steps`/`max_tokens` to th
 
 - The default pipeline does not create agent runs or briefs; the opt-in fan-out
   (`docs/orchestrator-fanout.md`) does.
-- `max_sql_calls` is stored and shown in the brief but the investigator does not enforce it, and
-  `sql_calls_used` is only what a caller records.
+- `max_sql_calls` is enforced by the investigator at its gateway (`InvestigatorConfig.max_sql_calls`
+  from `brief.investigator_config()`; `execute_sql`, `sample_table`, `count_rows_where` and
+  `distinct_values` count), and the fan-out records `InvestigatorResult.sql_calls` in the agent run's
+  usage. Only the pipeline's fan-out sets a cap by default (`PipelineConfig.max_sql_calls`, 12).
 - The tree is exposed by `GET /runs/{id}/agents` and `agent_run_id` on event JSON (docs/api.md); the console's Trace tab renders it (docs/web-ui.md).
