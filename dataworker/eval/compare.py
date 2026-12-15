@@ -27,6 +27,20 @@ class Verdict:
     matched: str | None = None  # "primary" or the alternative label that matched
 
 
+def comparable_rows(columns: Sequence[Any], rows: Sequence[Sequence[Any]]) -> list[list[Any]]:
+    """Rows from a connector result with DECIMAL cells turned into numbers.
+
+    Connectors return DECIMAL as a string (their boundary is JSON-safe), so the type has to come
+    from the column's ``data_type`` rather than from guessing at strings: a string column that
+    happens to look like a number must stay a string (see ``test_numeric_string_is_not_a_number``).
+    """
+    dec = [str(getattr(c, "data_type", "")).lower().startswith("decimal") for c in columns]
+    return [
+        [float(v) if is_dec and isinstance(v, str) else v for v, is_dec in zip(r, dec, strict=True)]
+        for r in rows
+    ]
+
+
 def _is_number(v: Any) -> bool:
     return isinstance(v, int | float | Decimal) and not isinstance(v, bool)
 

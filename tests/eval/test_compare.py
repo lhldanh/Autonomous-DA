@@ -82,3 +82,17 @@ def test_null_and_nan_handling() -> None:
 
 def test_numeric_string_is_not_a_number() -> None:
     assert not compare_answer(["v"], [["3"]], ScalarAnswer(value=3), ComparisonRules())[0]
+
+
+def test_comparable_rows_converts_only_decimal_columns() -> None:
+    from dataworker.connectors import ColumnInfo
+    from dataworker.eval.compare import comparable_rows
+
+    cols = [
+        ColumnInfo(name="rev", data_type="decimal(38,2)", nullable=True),
+        ColumnInfo(name="zip", data_type="string", nullable=True),
+    ]
+    out = comparable_rows(cols, [["10.50", "01310"], [None, "99"]])
+    assert out == [[10.5, "01310"], [None, "99"]]
+    exp = table(["rev", "zip"], [[10.5, "01310"]])
+    assert compare_table(out[:1], exp, ComparisonRules())[0]
