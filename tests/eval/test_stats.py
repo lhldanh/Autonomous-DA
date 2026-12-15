@@ -22,10 +22,10 @@ def test_wilson_known_values() -> None:
     lo, hi = wilson_interval(8, 10)
     assert lo == pytest.approx(0.4902, abs=1e-3) and hi == pytest.approx(0.9433, abs=1e-3)
     lo, hi = wilson_interval(0, 10)
-    assert lo == 0.0 and hi == pytest.approx(0.2775, abs=1e-3)
+    assert lo == pytest.approx(0.0, abs=1e-9) and hi == pytest.approx(0.2775, abs=1e-3)
     lo, hi = wilson_interval(10, 10)
-    assert hi == 1.0 and lo == pytest.approx(0.7225, abs=1e-3)
-    assert wilson_interval(0, 0) == (0.0, 1.0)
+    assert hi == pytest.approx(1.0, abs=1e-9) and lo == pytest.approx(0.7225, abs=1e-3)
+    assert wilson_interval(0, 0) == pytest.approx((0.0, 1.0), abs=1e-9)
     with pytest.raises(ValueError):
         wilson_interval(3, 2)
 
@@ -42,11 +42,11 @@ def test_majority_and_flaky() -> None:
 
 
 def test_mcnemar_exact_known_values() -> None:
-    assert mcnemar_exact(0, 0) == 1.0
+    assert mcnemar_exact(0, 0) == pytest.approx(1.0, abs=1e-9)
     assert mcnemar_exact(1, 5) == pytest.approx(0.21875)
     assert mcnemar_exact(5, 1) == pytest.approx(0.21875)
     assert mcnemar_exact(0, 10) == pytest.approx(2 / 1024)
-    assert mcnemar_exact(3, 3) == 1.0
+    assert mcnemar_exact(3, 3) == pytest.approx(1.0, abs=1e-9)
 
 
 def test_paired_bootstrap_is_deterministic_and_brackets_the_difference() -> None:
@@ -58,7 +58,7 @@ def test_paired_bootstrap_is_deterministic_and_brackets_the_difference() -> None
     assert r1.low <= r1.diff <= r1.high and r1.low > 0  # b is better on every task
     assert paired_bootstrap_diff(a, b, n_boot=2000, seed=8) != r1
     same = paired_bootstrap_diff(a, a, n_boot=200, seed=0)
-    assert same.diff == same.low == same.high == 0
+    assert (same.diff, same.low, same.high) == pytest.approx((0.0, 0.0, 0.0), abs=1e-9)
 
 
 def test_paired_bootstrap_validates_input() -> None:
@@ -70,6 +70,6 @@ def test_paired_bootstrap_validates_input() -> None:
 
 def test_cohens_kappa() -> None:
     assert cohens_kappa(0, 0, 0, 0) is None
-    assert cohens_kappa(5, 0, 0, 5) == 1.0
-    assert cohens_kappa(5, 5, 5, 5) == 0.0
+    assert cohens_kappa(5, 0, 0, 5) == pytest.approx(1.0, abs=1e-9)
+    assert cohens_kappa(5, 5, 5, 5) == pytest.approx(0.0, abs=1e-9)
     assert cohens_kappa(10, 0, 0, 0) is None  # no variation: undefined

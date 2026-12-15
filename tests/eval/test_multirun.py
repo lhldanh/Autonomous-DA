@@ -50,11 +50,17 @@ def test_statistics_block() -> None:
     assert [r.correct for r in recs] == [True, False, True, True, False, False]
     st = s["statistics"]
     t1, t2 = s["per_task"]
-    assert t1["outcomes"] == [True, True, False] and t1["flaky"] and t1["pass_at_1"] == 0.6667
+    assert (
+        t1["outcomes"] == [True, True, False]
+        and t1["flaky"]
+        and t1["pass_at_1"] == pytest.approx(0.6667, abs=1e-4)
+    )
     assert t2["outcomes"] == [False, True, False] and t2["stdev"] == pytest.approx(0.5774, abs=1e-4)
     assert st["flaky_tasks"] == [T1.id, T2.id]
     assert st["pass_at_1_mean"] == pytest.approx(0.5, abs=1e-4)
-    assert st["per_run_accuracy_mean"] == pytest.approx(0.5) and st["per_run_accuracy_stdev"] == 0.5
+    assert st["per_run_accuracy_mean"] == pytest.approx(0.5) and st[
+        "per_run_accuracy_stdev"
+    ] == pytest.approx(0.5)
     lo, hi = st["accuracy_ci95_runs"]
     assert lo < 0.5 < hi and lo > 0.1 and hi < 0.9
     # 3 of 6 runs correct, 600 input tokens at $10 per 1M

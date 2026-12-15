@@ -44,7 +44,7 @@ INP = make_input("How many?", "There are 5.", "| n |\n|---|\n| 5 |")
 def test_parses_bare_and_fenced_json() -> None:
     assert parse_verdict(verdict_json())[0] is not None
     v, errs = parse_verdict("```json\n" + verdict_json(caveats_stated=False) + "\n```")
-    assert v is not None and not errs and v.score == 0.75 and not v.good
+    assert v is not None and not errs and v.score == pytest.approx(0.75) and not v.good
 
 
 @pytest.mark.parametrize(
@@ -65,7 +65,12 @@ def test_strict_parsing_rejects(text: str) -> None:
 def test_ok_first_try() -> None:
     judge, model = judge_with(verdict_json())
     res = judge.judge(INP)
-    assert res.status == "ok" and res.good is True and res.score == 1.0 and not res.repaired
+    assert (
+        res.status == "ok"
+        and res.good is True
+        and res.score == pytest.approx(1.0)
+        and not res.repaired
+    )
     assert res.label == JUDGE_LABEL and res.prompt_version == JUDGE_PROMPT_VERSION
     assert (res.input_tokens, res.output_tokens) == (10, 5) and len(model.calls) == 1
 
@@ -140,9 +145,10 @@ def test_judge_never_changes_correctness_and_is_off_by_default() -> None:
     assert all(r.judge and r.judge["status"] == "ok" for r in on)
     s_on = summarize(on, [TASK], {})
     s_off = summarize(off, [TASK], {})
-    assert s_on["execution_accuracy"] == s_off["execution_accuracy"] == 0.5
+    assert s_on["execution_accuracy"] == pytest.approx(0.5)
+    assert s_off["execution_accuracy"] == pytest.approx(0.5)
     assert "judge" not in s_off and s_on["judge"]["label"] == JUDGE_LABEL
-    assert s_on["judge"]["calibration_vs_execution_accuracy"]["agreement"] == 0.5
+    assert s_on["judge"]["calibration_vs_execution_accuracy"]["agreement"] == pytest.approx(0.5)
 
 
 def test_judge_failure_is_recorded_not_raised() -> None:
