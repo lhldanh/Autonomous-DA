@@ -1,0 +1,290 @@
+"""Explicit replan triggers (pure functions) and the adapter from a decision to the Planner.
+
+Three triggers, checked in this order, then two guards:
+
+1. `step_failed`: the repair loop escalated a step AND the step is out of attempts.
+2. `finding_rejected`: the verifier returned REPLAN (the orchestrator's verdict).
+3. `hypothesis_refuted`: evidence refuted hypotheses and no open hypothesis has work left.
+
+Guards (a trigger that fires is still not obeyed when): the run is out of replans
+(`max_replans`), or too little step / token budget remains for a new plan to be worth executing.
+Both route to PARTIAL: report what is known instead of starting a plan that cannot finish.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import enum
+from collections.abc import Sequence
+from dataclasses import dataclass
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from dataworker.db.models import EventType
+from dataworker.events.sink import EventSink
+from dataworker.orchestrator.budget import BudgetConfig, BudgetUsage
+from dataworker.orchestrator.state import FindingRef, Verdict
+from dataworker.planning.models import (
+    HypothesisStatus,
+    PlanTree,
+    StepStatus,
+)
+from dataworker.planning.planner import PlannerInput
+from dataworker.repair.classify import FailureClass
+from dataworker.repair.loop import RepairOutcome
+
+PLAN_NODE = "plan"
+EVENT_KIND_REPLAN = "replan_triggered"
+EVENT_KIND_REPLAN_BLOCKED = "replan_blocked"
+EVENT_KIND_PLAN_SAVED = "plan_saved"
+MAX_REASON = 300
+MAX_AFFECTED = 30
+
+
+class ReplanTrigger(enum.StrEnum):
+    STEP_FAILED = "step_failed"
+    FINDING_REJECTED = "finding_rejected"
+    HYPOTHESIS_REFUTED = "hypothesis_refuted"
+
+
+class ReplanDecision(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    trigger: ReplanTrigger
+    reason: str = Field(max_length=MAX_REASON)
+    affected_step_ids: list[str] = Field(default_factory=list, max_length=MAX_AFFECTED)
+    # False when the verifier rejected the evidence itself: the planner must not build on it.
+    keep_findings: bool = True
+
+
+class ReplanChoice(enum.StrEnum):
+    CONTINUE = "continue"  # no trigger: keep executing the current plan
+    REPLAN = "replan"
+    PARTIAL = "partial"  # a trigger fired but replanning is not allowed: report what we have
+
+
+class BlockReason(enum.StrEnum):
+    REPLAN_LIMIT = "replan_limit"
+    LOW_STEP_BUDGET = "low_step_budget"
+    LOW_TOKEN_BUDGET = "low_token_budget"
+
+
+@dataclass(frozen=True)
+class ReplanPolicy:
+    max_replans: int = 2
+    max_step_attempts: int = 2  # a failed step is retried until it has run this many times
+    min_remaining_steps: int = 4  # orchestrator steps (plan + execute + verify + a spare)
+    min_remaining_tokens: int = 20_000
+
+
+@dataclass(frozen=True)
+class StepFailure:
+    step_id: str
+    outcome: RepairOutcome
+
+
+class ReplanVerdict(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    choice: ReplanChoice
+    decision: ReplanDecision | None = None  # set for REPLAN and PARTIAL (the trigger that fired)
+    blocked_by: BlockReason | None = None
+
+
+_NO_REPLAN_HELP = frozenset({FailureClass.SOURCE_UNAVAILABLE})  # a new plan cannot fix an outage
+
+
+def _clip(text: str, limit: int = MAX_REASON) -> str:
+    text = " ".join(text.split())
+    return text if len(text) <= limit else text[: limit - 1] + "…"
+
+
+def check_step_failed(
+    tree: PlanTree, failures: Sequence[StepFailure], max_step_attempts: int
+) -> ReplanDecision | None:
+    """Escalated repair outcome on a step that has used all its attempts."""
+    exhausted: list[StepFailure] = []
+    for f in failures:
+        if f.outcome.status != "escalate" or f.outcome.failure_class in _NO_REPLAN_HELP:
+            continue
+        step = tree.step(f.step_id)
+        if step.status is StepStatus.FAILED and step.attempts >= max_step_attempts:
+            exhausted.append(f)
+    if not exhausted:
+        return None
+    first = exhausted[0]
+    hint = first.outcome.suggestions_for_replan[:1]
+    reason = f"step {first.step_id} failed after repair ({first.outcome.failure_class.value}): " + (
+        first.outcome.reason or "no reason given"
+    )
+    if hint:
+        reason += f" Suggestion: {hint[0]}"
+    return ReplanDecision(
+        trigger=ReplanTrigger.STEP_FAILED,
+        reason=_clip(reason),
+        affected_step_ids=[f.step_id for f in exhausted][:MAX_AFFECTED],
+    )
+
+
+def check_finding_rejected(
+    verdict: Verdict | None, rejected_step_ids: Sequence[str] = (), reason: str = ""
+) -> ReplanDecision | None:
+    """The verifier said REPLAN. (RETRY_EXECUTE re-runs steps and is not a replan.)"""
+    if verdict is not Verdict.REPLAN:
+        return None
+    return ReplanDecision(
+        trigger=ReplanTrigger.FINDING_REJECTED,
+        reason=_clip(reason or "the verifier rejected a finding"),
+        affected_step_ids=list(rejected_step_ids)[:MAX_AFFECTED],
+        keep_findings=False,
+    )
+
+
+def check_hypothesis_refuted(tree: PlanTree) -> ReplanDecision | None:
+    """Refuted hypotheses and nothing left to test: the plan has run out of road.
+
+    While another open hypothesis still has pending/running steps the plan simply continues
+    (`next_ready_steps` already ignores the refuted hypothesis' steps).
+    """
+    refuted = [h for h in tree.hypotheses if h.status is HypothesisStatus.REFUTED]
+    if not refuted:
+        return None
+    live = {
+        s.hypothesis_id for s in tree.steps if s.status in (StepStatus.PENDING, StepStatus.RUNNING)
+    }
+    for h in tree.hypotheses:
+        if h.status is HypothesisStatus.OPEN and h.id in live:
+            return None
+    refuted_ids = {h.id for h in refuted}
+    affected = [
+        s.id
+        for s in tree.steps
+        if s.hypothesis_id in refuted_ids and s.status in (StepStatus.PENDING, StepStatus.RUNNING)
+    ]
+    names = "; ".join(f"{h.id}: {h.statement}" for h in refuted)
+    return ReplanDecision(
+        trigger=ReplanTrigger.HYPOTHESIS_REFUTED,
+        reason=_clip(f"refuted and no open hypothesis left to test: {names}"),
+        affected_step_ids=affected[:MAX_AFFECTED],
+    )
+
+
+def count_replans(revisions: int) -> int:
+    """Replans made so far, from the number of saved plan revisions (the first is not a replan)."""
+    return max(0, revisions - 1)
+
+
+def evaluate_replan(
+    tree: PlanTree,
+    *,
+    policy: ReplanPolicy = ReplanPolicy(),
+    budget_config: BudgetConfig,
+    usage: BudgetUsage,
+    replans_done: int,
+    step_failures: Sequence[StepFailure] = (),
+    verdict: Verdict | None = None,
+    rejected_step_ids: Sequence[str] = (),
+    verdict_reason: str = "",
+) -> ReplanVerdict:
+    decision = (
+        check_step_failed(tree, step_failures, policy.max_step_attempts)
+        or check_finding_rejected(verdict, rejected_step_ids, verdict_reason)
+        or check_hypothesis_refuted(tree)
+    )
+    if decision is None:
+        return ReplanVerdict(choice=ReplanChoice.CONTINUE)
+    blocked = _blocked_by(policy, budget_config, usage, replans_done)
+    if blocked is not None:
+        return ReplanVerdict(choice=ReplanChoice.PARTIAL, decision=decision, blocked_by=blocked)
+    return ReplanVerdict(choice=ReplanChoice.REPLAN, decision=decision)
+
+
+def _blocked_by(
+    policy: ReplanPolicy, cfg: BudgetConfig, usage: BudgetUsage, replans_done: int
+) -> BlockReason | None:
+    if replans_done >= policy.max_replans:
+        return BlockReason.REPLAN_LIMIT
+    if cfg.max_steps - usage.steps < policy.min_remaining_steps:
+        return BlockReason.LOW_STEP_BUDGET
+    if cfg.max_tokens - usage.tokens < policy.min_remaining_tokens:
+        return BlockReason.LOW_TOKEN_BUDGET
+    return None
+
+
+# -- adapter --------------------------------------------------------------------------------
+def describe_reason(decision: ReplanDecision) -> str:
+    """The text the planner sees: trigger, reason and the steps whose approach failed."""
+    text = f"Trigger: {decision.trigger.value}. {decision.reason}"
+    if decision.affected_step_ids:
+        text += f" Affected steps: {', '.join(decision.affected_step_ids)}."
+    if not decision.keep_findings:
+        text += " Findings from the affected steps were rejected: do not rely on them."
+    return text
+
+
+def to_planner_input(
+    decision: ReplanDecision,
+    previous: PlanTree,
+    *,
+    objective: str,
+    metrics_text: str = "",
+    schema_slice: str = "",
+    findings: Sequence[FindingRef] = (),
+) -> PlannerInput:
+    """Previous plan + reason in, ready for `Planner.plan`. Rejected findings are filtered out of
+    the context when `keep_findings` is false (the affected steps' result ids)."""
+    if not decision.keep_findings:
+        rejected = {
+            s.result_summary_id
+            for s in previous.steps
+            if s.id in set(decision.affected_step_ids) and s.result_summary_id
+        }
+        findings = [f for f in findings if f.id not in rejected]
+    return PlannerInput(
+        objective=objective,
+        metrics_text=metrics_text,
+        schema_slice=schema_slice,
+        findings=findings,
+        previous=previous,
+        replan_reason=describe_reason(decision),
+    )
+
+
+def replan_event_payload(decision: ReplanDecision, *, from_rev: int) -> dict[str, object]:
+    return {
+        "kind": EVENT_KIND_REPLAN,
+        "trigger": decision.trigger.value,
+        "reason": decision.reason,
+        "affected_step_ids": decision.affected_step_ids,
+        "keep_findings": decision.keep_findings,
+        "from_rev": from_rev,
+    }
+
+
+def blocked_event_payload(verdict: ReplanVerdict, *, rev: int) -> dict[str, object]:
+    assert verdict.decision is not None and verdict.blocked_by is not None
+    return {
+        "kind": EVENT_KIND_REPLAN_BLOCKED,
+        "trigger": verdict.decision.trigger.value,
+        "blocked_by": verdict.blocked_by.value,
+        "rev": rev,
+    }
+
+
+def emit_replan_verdict(
+    sink: EventSink | None, run_id: str | None, verdict: ReplanVerdict, *, rev: int
+) -> None:
+    """Record a REPLAN or PARTIAL verdict. Telemetry never breaks planning: failures are
+    swallowed. Keys make a node re-run after resume emit each event once."""
+    if sink is None or run_id is None or verdict.decision is None:
+        return
+    if verdict.choice is ReplanChoice.REPLAN:
+        payload, key = replan_event_payload(verdict.decision, from_rev=rev), f"replan:{rev}"
+    elif verdict.choice is ReplanChoice.PARTIAL:
+        payload, key = blocked_event_payload(verdict, rev=rev), f"replan_blocked:{rev}"
+    else:
+        return
+    with contextlib.suppress(Exception):
+        sink.emit(
+            run_id, EventType.TOOL_RESULT, node=PLAN_NODE, payload=payload, idempotency_key=key
+        )
