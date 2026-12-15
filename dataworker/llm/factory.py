@@ -20,7 +20,7 @@ def _missing_extra(package: str) -> LLMConfigError:
 
 
 def build_hosted(settings: Settings) -> tuple[BaseChatModel, str]:
-    """OpenAI by default; set LLM_BASE_URL for another OpenAI-compatible endpoint (OpenRouter, Groq, ...)."""
+    """OpenAI by default; set LLM_BASE_URL to use another OpenAI-compatible endpoint."""
     missing = [
         name
         for name, value in (
