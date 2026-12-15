@@ -274,18 +274,7 @@ class SparkConnectorBase:
 
     # -- errors -------------------------------------------------------------------------
     def _map_error(self, exc: Exception) -> ConnectorError:
-        name = type(exc).__name__
-        text = _redact(str(exc)).strip()
-        message = text[:1000] or name
-        if name in {"AnalysisException", "ParseException"} or "[PARSE_SYNTAX_ERROR]" in text:
-            return ConnectorError(ErrorKind.INVALID_QUERY, message)
-        if ("Connection" in text and "refused" in text) or "PSQLException" in text:
-            return ConnectorError(ErrorKind.SOURCE_UNAVAILABLE, message, retryable=True)
-        if "FileNotFoundException" in text or "PATH_NOT_FOUND" in text:
-            return ConnectorError(ErrorKind.SOURCE_UNAVAILABLE, message)
-        if "OutOfMemory" in text:
-            return ConnectorError(ErrorKind.INTERNAL, "engine ran out of memory; narrow the query")
-        return ConnectorError(ErrorKind.INTERNAL, message)
+        return map_spark_error(exc)
 
 
 def _columns(schema: Any) -> list[ColumnInfo]:
@@ -301,3 +290,92 @@ def iter_partition_columns(root: Path, files: Iterable[Path]) -> list[str]:
         keys = [p.split("=", 1)[0] for p in f.relative_to(root).parts[:-1] if "=" in p]
         return keys
     return []
+
+
+# Spark error conditions (stable across 3.5/4.x) that the SQL generator can repair.
+_INVALID_QUERY_CONDITIONS = (
+    "PARSE_SYNTAX_ERROR",
+    "UNRESOLVED_COLUMN",
+    "UNRESOLVED_ROUTINE",
+    "UNRESOLVED_USING_COLUMN",
+    "AMBIGUOUS_REFERENCE",
+    "DATATYPE_MISMATCH",
+    "UNSUPPORTED_GENERATOR",
+    "MISSING_GROUP_BY",
+    "GROUP_BY_AGGREGATE",
+    "NOT_A_PARTITION_COLUMN",
+    "INVALID_",
+    "DIVIDE_BY_ZERO",
+    "CAST_INVALID_INPUT",
+    "CAST_OVERFLOW",
+    "ARITHMETIC_OVERFLOW",
+    "NUMERIC_VALUE_OUT_OF_RANGE",
+    "INCOMPATIBLE_",
+)
+_NOT_FOUND_CONDITIONS = ("TABLE_OR_VIEW_NOT_FOUND", "SCHEMA_NOT_FOUND", "TABLE_NOT_FOUND")
+
+
+def _error_condition(exc: BaseException) -> str:
+    """Spark's stable error class (e.g. UNRESOLVED_COLUMN.WITH_SUGGESTION), '' if none."""
+    for attr in ("getCondition", "getErrorClass"):
+        fn = getattr(exc, attr, None)
+        if callable(fn):
+            try:
+                value = fn()
+            except Exception:
+                continue
+            if value:
+                return str(value)
+    return ""
+
+
+def map_spark_error(exc: BaseException) -> ConnectorError:
+    """Map Spark/Py4J/JDBC errors to a typed ``ConnectorError``.
+
+    Order: Spark error condition (stable) -> exception class -> message fragments (fallback).
+    """
+    name = type(exc).__name__
+    text = _redact(str(exc)).strip()
+    message = text[:1000] or name
+    cond = _error_condition(exc)
+    low = text.lower()
+
+    if cond.startswith(_NOT_FOUND_CONDITIONS):
+        return ConnectorError(ErrorKind.NOT_FOUND, message)
+    if cond.startswith("JDBC_EXTERNAL_ENGINE_SYNTAX_ERROR") or "JDBC_EXTERNAL_ENGINE" in text:
+        # The remote database rejected the pushed-down query.
+        if "does not exist" in low:
+            return ConnectorError(ErrorKind.NOT_FOUND, message)
+        if "permission denied" in low:
+            return ConnectorError(ErrorKind.READ_ONLY_VIOLATION, message)
+        return ConnectorError(ErrorKind.INVALID_QUERY, message)
+    if cond.startswith(_INVALID_QUERY_CONDITIONS) or name in {
+        "AnalysisException",
+        "ParseException",
+    }:
+        return ConnectorError(ErrorKind.INVALID_QUERY, message)
+    if "[PARSE_SYNTAX_ERROR]" in text:
+        return ConnectorError(ErrorKind.INVALID_QUERY, message)
+    if "read-only transaction" in low or "permission denied" in low:
+        return ConnectorError(ErrorKind.READ_ONLY_VIOLATION, message)
+    if "classnotfoundexception" in low and "driver" in low:
+        return ConnectorError(
+            ErrorKind.INTERNAL,
+            "JDBC driver is not on the Spark classpath; create the session with "
+            "init_spark_session() at startup (SparkSettings.packages/jars)",
+        )
+    if (
+        ("connection" in low and ("refused" in low or "timed out" in low or "reset" in low))
+        or "unknownhostexception" in low
+        or "the connection attempt failed" in low
+        or "too many connections" in low
+        or "terminating connection" in low
+    ):
+        return ConnectorError(ErrorKind.SOURCE_UNAVAILABLE, message, retryable=True)
+    if "authentication failed" in low or "password authentication" in low:
+        return ConnectorError(ErrorKind.SOURCE_UNAVAILABLE, message)
+    if "filenotfoundexception" in low or "PATH_NOT_FOUND" in text or "does not exist" in low:
+        return ConnectorError(ErrorKind.SOURCE_UNAVAILABLE, message)
+    if "outofmemory" in low:
+        return ConnectorError(ErrorKind.INTERNAL, "engine ran out of memory; narrow the query")
+    return ConnectorError(ErrorKind.INTERNAL, message)

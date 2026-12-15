@@ -150,9 +150,9 @@ class TestJdbcContract(ConnectorContract):
         from pydantic import SecretStr
 
         from dataworker.connectors.jdbc import JdbcSource, SparkJdbcConnector
-        from dataworker.connectors.spark_session import SparkSettings, get_spark_session
+        from dataworker.connectors.spark_session import get_spark_session
 
-        get_spark_session(SparkSettings(shuffle_partitions=2))
+        get_spark_session()  # reuse the module-wide session (it carries the JDBC driver)
         c = SparkJdbcConnector(
             JdbcSource(
                 url=JDBC_URL or "",
@@ -164,3 +164,38 @@ class TestJdbcContract(ConnectorContract):
         )
         yield c
         c.close()
+
+
+def test_conflicting_session_config_raises(spark) -> None:
+    from dataworker.connectors.spark_session import SparkSettings, get_spark_session
+
+    with pytest.raises(RuntimeError, match="different config"):
+        get_spark_session(SparkSettings(shuffle_partitions=7, packages="x:y:1"))
+
+
+@pytest.mark.parametrize(
+    ("sql", "kind"),
+    [
+        ("SELEC * FROM orders", ErrorKind.INVALID_QUERY),
+        ("SELECT nope FROM orders", ErrorKind.INVALID_QUERY),
+        ("SELECT order_id FROM orders GROUP BY status", ErrorKind.INVALID_QUERY),
+        ("SELECT substring_nope(status) FROM orders", ErrorKind.INVALID_QUERY),
+    ],
+)
+def test_real_spark_errors_map_to_invalid_query(parquet: Connector, sql: str, kind: ErrorKind):
+    with pytest.raises(ConnectorError) as exc:
+        parquet.execute_query(sql)
+    assert exc.value.kind == kind
+
+
+def test_missing_parquet_path_is_source_unavailable(spark, tmp_path: Path) -> None:
+    from dataworker.connectors.files import FileSource, SparkFilesConnector
+
+    c = SparkFilesConnector(
+        [FileSource(name="t", path=tmp_path / "missing", format="parquet")],
+        spark=spark,  # type: ignore[arg-type]
+    )
+    with pytest.raises(ConnectorError) as exc:
+        c.list_tables()
+        c.describe_table("t")
+    assert exc.value.kind in {ErrorKind.SOURCE_UNAVAILABLE, ErrorKind.NOT_FOUND}

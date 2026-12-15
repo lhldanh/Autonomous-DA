@@ -1,8 +1,11 @@
 """One shared, warm SparkSession per process with FAIR scheduler pools (ADA-361).
 
 pyspark is imported lazily so unit tests and CI (no ``spark`` extra) can import this package.
-The first call to ``get_spark_session`` fixes the session configuration; later calls with a
-different config return the existing session.
+Call ``init_spark_session`` once at application startup with the full config (including the
+JDBC driver). Afterwards ``get_spark_session()`` returns that session. Spark fixes its config at
+creation, so asking for a *different* explicit config later raises instead of being silently
+ignored (that used to make a connector fail with ``ClassNotFoundException`` depending on who
+created the session first).
 """
 
 from __future__ import annotations
@@ -38,12 +41,23 @@ class SparkSettings(BaseSettings):
 
 _lock = threading.Lock()
 _session: SparkSession | None = None
+_session_config: dict[str, object] | None = None
+
+
+def init_spark_session(settings: SparkSettings | None = None) -> SparkSession:
+    """Create the shared session at startup. Raises if it already exists with another config."""
+    return get_spark_session(settings or SparkSettings())
 
 
 def get_spark_session(settings: SparkSettings | None = None) -> SparkSession:
-    global _session
+    global _session, _session_config
     with _lock:
         if _session is not None:
+            if settings is not None and settings.model_dump() != _session_config:
+                raise RuntimeError(
+                    "SparkSession already exists with a different config; create it once at "
+                    "startup with init_spark_session() (or stop_spark_session() first)"
+                )
             return _session
         try:
             from pyspark.sql import SparkSession  # pyright: ignore[reportMissingImports]
@@ -51,6 +65,7 @@ def get_spark_session(settings: SparkSettings | None = None) -> SparkSession:
             raise RuntimeError("PySpark is not installed; install the 'spark' extra") from exc
 
         s = settings or SparkSettings()
+        _session_config = s.model_dump()
         builder = (
             SparkSession.builder.master(s.master)  # type: ignore[attr-defined]
             .appName(s.app_name)
@@ -77,8 +92,9 @@ def get_spark_session(settings: SparkSettings | None = None) -> SparkSession:
 
 def stop_spark_session() -> None:
     """Stop the shared session (process shutdown and tests only)."""
-    global _session
+    global _session, _session_config
     with _lock:
         if _session is not None:
             _session.stop()
             _session = None
+        _session_config = None
