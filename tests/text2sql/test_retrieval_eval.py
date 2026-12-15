@@ -19,6 +19,7 @@ from dataworker.text2sql.retrieval_eval import (
     MARK_END,
     MARK_START,
     datasets,
+    gold_items,
     main,
     olist_linkers,
     report,
@@ -57,7 +58,8 @@ def test_slice_size_counts_rendered_tokens() -> None:
 
 @pytest.mark.skipif(not GOLD.is_dir(), reason="gold tasks not on this branch")
 def test_gold_floor_v2_keeps_recall_and_improves_precision() -> None:
-    items = load_items(GOLD)
+    items = gold_items(held_out=False)  # the 15 tuning tasks only: floors stay deterministic
+    assert len(items) == 15
     lk = olist_linkers()
     v1, v2 = _m(items, lk["v1 (olist synonyms)"]), _m(items, lk["v2 (+ olist synonyms)"])
     assert v2["table_recall"] >= v1["table_recall"]
@@ -69,6 +71,20 @@ def test_gold_floor_v2_keeps_recall_and_improves_precision() -> None:
     g = _m(items, lk["v2 (generic synonyms)"])
     assert g["table_recall"] >= v1["table_recall"] - 1e-9
     assert g["column_recall"] >= v1["column_recall"] - 0.05
+
+
+@pytest.mark.skipif(not GOLD.is_dir(), reason="gold tasks not on this branch")
+def test_gold_held_out_is_reported_not_gated() -> None:
+    """The 28 tasks added after tuning: v1 vs v2 are reported in the doc, with no floor."""
+    items = gold_items(held_out=True)
+    assert len(items) == 28 and not {i["id"] for i in items} & {
+        i["id"] for i in gold_items(held_out=False)
+    }
+    lk = olist_linkers()
+    for name in ("v1 (olist synonyms)", "v2 (+ olist synonyms)"):
+        m = _m(items, lk[name])
+        assert all(0.0 <= m[key] <= 1.0 for key in ("table_recall", "column_recall"))
+    assert "### gold held-out (28)" in report()
 
 
 def test_olist_fixture_floor() -> None:
@@ -119,3 +135,4 @@ def test_report_cli(capsys: pytest.CaptureFixture[str], tmp_path: Path) -> None:
     assert main(["--write-doc", str(doc)]) == 0
     assert "STALE" not in doc.read_text() and doc.read_text().endswith("y\n")
     assert len(datasets(include_heldout=False)) == 3
+    assert len(datasets()) == 5
