@@ -1,0 +1,73 @@
+{
+  "id": "t07_top_categories_by_items",
+  "question": "What are the 5 best-selling product categories by number of items sold? Use the English category names and return the category and the item count, largest first.",
+  "categories": [
+    "top_n",
+    "join"
+  ],
+  "difficulty": "medium",
+  "dataset": {
+    "name": "olist",
+    "counts_sha256": "cc40ada8d324361d279800051e33f8c8da674fc57bd25ee9f6f1a8057ca6a5fb"
+  },
+  "reference_sql": "SELECT t.product_category_name_english AS category, COUNT(*) AS items_sold FROM order_items oi JOIN products p ON p.product_id = oi.product_id JOIN product_category_translation t ON t.product_category_name = p.product_category_name GROUP BY t.product_category_name_english ORDER BY items_sold DESC, category LIMIT 5",
+  "expected_answer": {
+    "type": "table",
+    "columns": [
+      "category",
+      "items_sold"
+    ],
+    "rows": [
+      [
+        "bed_bath_table",
+        11115
+      ],
+      [
+        "health_beauty",
+        9670
+      ],
+      [
+        "sports_leisure",
+        8641
+      ],
+      [
+        "furniture_decor",
+        8334
+      ],
+      [
+        "computers_accessories",
+        7827
+      ]
+    ]
+  },
+  "comparison": {
+    "order_sensitive": true,
+    "column_order_sensitive": false,
+    "case_sensitive": false,
+    "abs_tol": 0.0,
+    "rel_tol": 0.0
+  },
+  "expected_evidence": {
+    "tables": [
+      "order_items",
+      "products",
+      "product_category_translation"
+    ],
+    "columns": [
+      "order_items.product_id",
+      "products.product_category_name",
+      "product_category_translation.product_category_name_english"
+    ],
+    "filters": [],
+    "joins": [
+      "order_items.product_id = products.product_id",
+      "products.product_category_name = product_category_translation.product_category_name"
+    ]
+  },
+  "ambiguous_metric": false,
+  "trap": false,
+  "alternatives": [],
+  "expected_clarification": null,
+  "trap_description": null,
+  "notes": "Items with no or untranslated category are excluded by the inner join (they cannot have an English name). All order statuses count. No ties at the boundary."
+}

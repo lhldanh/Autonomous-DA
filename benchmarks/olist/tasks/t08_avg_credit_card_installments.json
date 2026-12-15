@@ -1,0 +1,44 @@
+{
+  "id": "t08_avg_credit_card_installments",
+  "question": "What is the average number of installments for credit card payments?",
+  "categories": [
+    "payments",
+    "aggregate"
+  ],
+  "difficulty": "easy",
+  "dataset": {
+    "name": "olist",
+    "counts_sha256": "cc40ada8d324361d279800051e33f8c8da674fc57bd25ee9f6f1a8057ca6a5fb"
+  },
+  "reference_sql": "SELECT AVG(payment_installments) AS avg_installments FROM order_payments WHERE payment_type = 'credit_card'",
+  "expected_answer": {
+    "type": "scalar",
+    "value": 3.507155413763917
+  },
+  "comparison": {
+    "order_sensitive": false,
+    "column_order_sensitive": false,
+    "case_sensitive": false,
+    "abs_tol": 0.01,
+    "rel_tol": 0.0
+  },
+  "expected_evidence": {
+    "tables": [
+      "order_payments"
+    ],
+    "columns": [
+      "order_payments.payment_type",
+      "order_payments.payment_installments"
+    ],
+    "filters": [
+      "payment_type = 'credit_card'"
+    ],
+    "joins": []
+  },
+  "ambiguous_metric": false,
+  "trap": false,
+  "alternatives": [],
+  "expected_clarification": null,
+  "trap_description": null,
+  "notes": "Averaged over payment rows (an order can have several payments). Two credit-card rows have 0 installments in the source; they stay in the average."
+}

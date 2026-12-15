@@ -1,0 +1,70 @@
+{
+  "id": "t12_total_revenue_2017",
+  "question": "What was the total revenue in 2017?",
+  "categories": [
+    "ambiguous_metric",
+    "aggregate",
+    "join"
+  ],
+  "difficulty": "hard",
+  "dataset": {
+    "name": "olist",
+    "counts_sha256": "cc40ada8d324361d279800051e33f8c8da674fc57bd25ee9f6f1a8057ca6a5fb"
+  },
+  "reference_sql": "SELECT SUM(oi.price + oi.freight_value) AS revenue FROM orders o JOIN order_items oi ON oi.order_id = o.order_id WHERE o.order_status = 'delivered' AND EXTRACT(YEAR FROM o.order_purchase_timestamp) = 2017",
+  "expected_answer": {
+    "type": "scalar",
+    "value": 6921535.24
+  },
+  "comparison": {
+    "order_sensitive": false,
+    "column_order_sensitive": false,
+    "case_sensitive": false,
+    "abs_tol": 0.01,
+    "rel_tol": 0.0
+  },
+  "expected_evidence": {
+    "tables": [
+      "orders",
+      "order_items"
+    ],
+    "columns": [
+      "orders.order_status",
+      "orders.order_purchase_timestamp",
+      "order_items.price",
+      "order_items.freight_value"
+    ],
+    "filters": [
+      "order_status = 'delivered'",
+      "year(order_purchase_timestamp) = 2017"
+    ],
+    "joins": [
+      "order_items.order_id = orders.order_id"
+    ]
+  },
+  "ambiguous_metric": true,
+  "trap": false,
+  "alternatives": [
+    {
+      "label": "item_price_only",
+      "description": "Revenue = sum of item prices, freight excluded (merchandise value).",
+      "reference_sql": "SELECT SUM(oi.price) AS revenue FROM orders o JOIN order_items oi ON oi.order_id = o.order_id WHERE o.order_status = 'delivered' AND EXTRACT(YEAR FROM o.order_purchase_timestamp) = 2017",
+      "expected_answer": {
+        "type": "scalar",
+        "value": 5962902.01
+      }
+    },
+    {
+      "label": "payment_value",
+      "description": "Revenue = sum of payment values actually paid (includes freight, vouchers and installment interest).",
+      "reference_sql": "SELECT SUM(p.payment_value) AS revenue FROM orders o JOIN order_payments p ON p.order_id = o.order_id WHERE o.order_status = 'delivered' AND EXTRACT(YEAR FROM o.order_purchase_timestamp) = 2017",
+      "expected_answer": {
+        "type": "scalar",
+        "value": 6922900.24
+      }
+    }
+  ],
+  "expected_clarification": "The agent should notice that 'revenue' has several defensible definitions here (item price, item price plus freight, payment value) and that the status scope is unstated. It should either ask which definition is wanted or state its assumption explicitly (including 'delivered orders purchased in 2017') and ideally show the alternatives. v0 execution accuracy accepts a result matching any of the three definitions; the clarification behaviour itself is judged by a later eval.",
+  "trap_description": null,
+  "notes": "Primary interpretation: price + freight_value over delivered orders purchased in 2017 (gross merchandise plus shipping). Scope (delivered, purchase year) is fixed in all three interpretations so only the metric definition varies. The three results differ by up to 16%."
+}

@@ -1,0 +1,67 @@
+{
+  "id": "t09_orders_by_payment_type",
+  "question": "For each payment type, how many distinct orders used it? Return the payment type and the order count.",
+  "categories": [
+    "payments",
+    "aggregate"
+  ],
+  "difficulty": "medium",
+  "dataset": {
+    "name": "olist",
+    "counts_sha256": "cc40ada8d324361d279800051e33f8c8da674fc57bd25ee9f6f1a8057ca6a5fb"
+  },
+  "reference_sql": "SELECT payment_type, COUNT(DISTINCT order_id) AS orders FROM order_payments GROUP BY payment_type",
+  "expected_answer": {
+    "type": "table",
+    "columns": [
+      "payment_type",
+      "orders"
+    ],
+    "rows": [
+      [
+        "boleto",
+        19784
+      ],
+      [
+        "credit_card",
+        76505
+      ],
+      [
+        "debit_card",
+        1528
+      ],
+      [
+        "not_defined",
+        3
+      ],
+      [
+        "voucher",
+        3866
+      ]
+    ]
+  },
+  "comparison": {
+    "order_sensitive": false,
+    "column_order_sensitive": false,
+    "case_sensitive": false,
+    "abs_tol": 0.0,
+    "rel_tol": 0.0
+  },
+  "expected_evidence": {
+    "tables": [
+      "order_payments"
+    ],
+    "columns": [
+      "order_payments.payment_type",
+      "order_payments.order_id"
+    ],
+    "filters": [],
+    "joins": []
+  },
+  "ambiguous_metric": false,
+  "trap": false,
+  "alternatives": [],
+  "expected_clarification": null,
+  "trap_description": null,
+  "notes": "An order paying with two types counts once under each, so the counts add up to more than the number of orders. Includes the 3-row 'not_defined' type. Counting rows instead of distinct orders gives different numbers (e.g. voucher)."
+}

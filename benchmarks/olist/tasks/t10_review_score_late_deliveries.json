@@ -1,0 +1,51 @@
+{
+  "id": "t10_review_score_late_deliveries",
+  "question": "What is the average review score of delivered orders that arrived after their estimated delivery date?",
+  "categories": [
+    "reviews",
+    "join",
+    "ratio"
+  ],
+  "difficulty": "medium",
+  "dataset": {
+    "name": "olist",
+    "counts_sha256": "cc40ada8d324361d279800051e33f8c8da674fc57bd25ee9f6f1a8057ca6a5fb"
+  },
+  "reference_sql": "SELECT AVG(r.review_score) AS avg_review_score FROM orders o JOIN order_reviews r ON r.order_id = o.order_id WHERE o.order_status = 'delivered' AND o.order_delivered_customer_date > o.order_estimated_delivery_date",
+  "expected_answer": {
+    "type": "scalar",
+    "value": 2.5664935064935066
+  },
+  "comparison": {
+    "order_sensitive": false,
+    "column_order_sensitive": false,
+    "case_sensitive": false,
+    "abs_tol": 0.01,
+    "rel_tol": 0.0
+  },
+  "expected_evidence": {
+    "tables": [
+      "orders",
+      "order_reviews"
+    ],
+    "columns": [
+      "orders.order_status",
+      "orders.order_delivered_customer_date",
+      "orders.order_estimated_delivery_date",
+      "order_reviews.review_score"
+    ],
+    "filters": [
+      "order_status = 'delivered'",
+      "order_delivered_customer_date > order_estimated_delivery_date"
+    ],
+    "joins": [
+      "order_reviews.order_id = orders.order_id"
+    ]
+  },
+  "ambiguous_metric": false,
+  "trap": false,
+  "alternatives": [],
+  "expected_clarification": null,
+  "trap_description": null,
+  "notes": "Averaged over review rows of the matching orders (an order can have more than one review). Orders without a review drop out in the inner join."
+}

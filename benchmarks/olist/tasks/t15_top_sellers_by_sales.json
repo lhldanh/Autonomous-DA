@@ -1,0 +1,59 @@
+{
+  "id": "t15_top_sellers_by_sales",
+  "question": "Who are the 3 sellers with the highest total item sales (sum of item prices, freight excluded)? Return the seller id and the total, largest first.",
+  "categories": [
+    "top_n",
+    "aggregate"
+  ],
+  "difficulty": "easy",
+  "dataset": {
+    "name": "olist",
+    "counts_sha256": "cc40ada8d324361d279800051e33f8c8da674fc57bd25ee9f6f1a8057ca6a5fb"
+  },
+  "reference_sql": "SELECT seller_id, SUM(price) AS total_sales FROM order_items GROUP BY seller_id ORDER BY total_sales DESC LIMIT 3",
+  "expected_answer": {
+    "type": "table",
+    "columns": [
+      "seller_id",
+      "total_sales"
+    ],
+    "rows": [
+      [
+        "4869f7a5dfa277a7dca6462dcf3b52b2",
+        229472.63
+      ],
+      [
+        "53243585a1d6dc2643021fd1853d8905",
+        222776.05
+      ],
+      [
+        "4a3ca9315b744ce9f8e9374361493884",
+        200472.92
+      ]
+    ]
+  },
+  "comparison": {
+    "order_sensitive": true,
+    "column_order_sensitive": false,
+    "case_sensitive": false,
+    "abs_tol": 0.01,
+    "rel_tol": 0.0
+  },
+  "expected_evidence": {
+    "tables": [
+      "order_items"
+    ],
+    "columns": [
+      "order_items.seller_id",
+      "order_items.price"
+    ],
+    "filters": [],
+    "joins": []
+  },
+  "ambiguous_metric": false,
+  "trap": false,
+  "alternatives": [],
+  "expected_clarification": null,
+  "trap_description": null,
+  "notes": "All order statuses included. No ties at the boundary."
+}
