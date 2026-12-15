@@ -1,0 +1,75 @@
+"""Context Builder and compaction: budgeted prompt assembly (ADA-138) and tool result / history
+compaction into the findings ledger (ADA-142). See docs/context.md."""
+
+from dataworker.context.builder import (
+    Action,
+    BuiltContext,
+    ContextBuilder,
+    ContextOverflow,
+    ContextReport,
+    Message,
+    SectionReport,
+)
+from dataworker.context.compaction import (
+    ColumnStat,
+    GuardResult,
+    HistoryTurn,
+    LedgerEntry,
+    Observation,
+    Summarizer,
+    compact_table,
+    compact_text,
+    compact_tool_result,
+    elide_middle,
+    find_artifact_ids,
+    history_to_ledger,
+    number_guard,
+    summarize_observation,
+    turn_to_entry,
+)
+from dataworker.context.layout import (
+    DEFAULT_POLICIES,
+    SECTION_ORDER,
+    ContextInputs,
+    SectionPolicy,
+    standard_sections,
+)
+from dataworker.context.sections import Item, Section, Strategy, items_of
+from dataworker.context.tokens import DEFAULT_COUNTER, CharTokenCounter, TokenCounter
+
+__all__ = [
+    "DEFAULT_COUNTER",
+    "DEFAULT_POLICIES",
+    "SECTION_ORDER",
+    "Action",
+    "BuiltContext",
+    "CharTokenCounter",
+    "ColumnStat",
+    "ContextBuilder",
+    "ContextInputs",
+    "ContextOverflow",
+    "ContextReport",
+    "GuardResult",
+    "HistoryTurn",
+    "Item",
+    "LedgerEntry",
+    "Message",
+    "Observation",
+    "Section",
+    "SectionPolicy",
+    "SectionReport",
+    "Strategy",
+    "Summarizer",
+    "TokenCounter",
+    "compact_table",
+    "compact_text",
+    "compact_tool_result",
+    "elide_middle",
+    "find_artifact_ids",
+    "history_to_ledger",
+    "items_of",
+    "number_guard",
+    "standard_sections",
+    "summarize_observation",
+    "turn_to_entry",
+]
