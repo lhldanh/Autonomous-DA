@@ -19,7 +19,7 @@ from dataworker.eval.gold import connect, run_reference
 from dataworker.eval.tasks import EXPECTED_COUNTS_PATH, GoldTask, load_tasks
 from tests.eval.crosschecks import ALT_CROSSCHECKS, CROSSCHECKS, Csv, data_dir
 
-pytestmark = pytest.mark.integration
+pytestmark = [pytest.mark.integration, pytest.mark.olist]
 
 TASKS = load_tasks()
 BY_ID = {t.id: t for t in TASKS}
