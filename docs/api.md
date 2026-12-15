@@ -12,7 +12,12 @@ time; those are created when the first run starts.
 connector, scripted model); see `tests/api/conftest.py`.
 
 The static run console (`dataworker/web/`, see [web-ui.md](web-ui.md)) is served at `/` after the
-API routes. `python -m dataworker.api --demo-fake` serves the app over offline scripted fakes.
+API routes. Only an allowlist of web assets is served (`index.html`, `app.css`, root `*.js`
+modules, `assets/**` images/fonts/json): never `package.json`, `contract.json`, `test/`, dotfiles or
+source maps (`api/static.py::is_public_asset`). Every response carries a Content-Security-Policy
+(`default-src 'self'`, `script-src 'self'`, no inline script or style attribute, `frame-ancestors
+'none'`; Google Fonts is the only third party), `Referrer-Policy: no-referrer` and a
+`Permissions-Policy`; `/docs` and `/redoc` are exempt (they use a CDN). `python -m dataworker.api --demo-fake` serves the app over offline scripted fakes.
 
 ## Endpoints
 
@@ -99,7 +104,11 @@ data: {"status":"succeeded","reason":"succeeded","last_seq":42}
   clarification (`status: "paused"`): answer, then reconnect with `Last-Event-ID`. `reason:
   "timeout"` means the stream hit `SSE_MAX_S` (default 1 h); the run is unaffected, reconnect.
 * Runs continue independently of the connection.
-* Events are read by polling the event store (`SSE_POLL_S`, 0.5 s).
+* Events are read by polling the event store (`SSE_POLL_S`, 0.5 s) (a thread is held only for the duration of each poll).
+* Open streams are capped: `SSE_MAX_STREAMS` (32, all clients) and `SSE_MAX_STREAMS_PER_CLIENT` (4). Beyond
+  either, `GET /runs/{id}/events` answers 429 `too_many_streams` with `Retry-After` (`SSE_RETRY_AFTER_S`, 5).
+  A slot is freed when the stream ends, the client disconnects or it times out. The JSON polling
+  variant (`?after=`) is not capped.
 
 ## Agents
 
@@ -139,6 +148,7 @@ Every error is `{"error": {"code": "...", "message": "..."}}`.
 | 405 | `method_not_allowed` | wrong method |
 | 409 | `not_waiting_for_answer`, `not_resumable` | answer to a run that is not paused or is executing; resume of a finished run |
 | 422 | `validation_error`, `objective_too_long` | bad body or query (field and rule only, the value is never echoed); objective over `MAX_OBJECTIVE_CHARS` (default 2000) |
+| 429 | `too_many_streams` | too many open event streams (global or per client); `Retry-After` is set |
 | 429 | `rate_limited` | more than `RATE_LIMIT_PER_MINUTE` (default 10) `POST /runs` per client IP; `Retry-After` is set |
 | 500 | `internal_error` | unexpected failure (details only in the server log) |
 
@@ -147,7 +157,7 @@ Every error is `{"error": {"code": "...", "message": "..."}}`.
 `MEMORY_ADMIN_TOKEN` (empty: review API off), `MEMORY_RATE_LIMIT_PER_MINUTE` (60), `DEMO_REPLAY_ONLY` (false), `CORS_ORIGINS` (comma-separated, empty = CORS off; credentials never
 allowed), `MAX_OBJECTIVE_CHARS`, `RATE_LIMIT_PER_MINUTE`, `TRUST_FORWARDED_FOR` (use the first
 `X-Forwarded-For` address as the client IP; only behind a trusted proxy), `REPLAY_*` and `MAX_REQUEST_BYTES` (`docs/replay.md`), `SSE_HEARTBEAT_S`,
-`SSE_POLL_S`, `SSE_MAX_S`, `ARTIFACTS_DIR` (`.dataworker/artifacts`), `MAX_CONCURRENT_RUNS` (4).
+`SSE_POLL_S`, `SSE_MAX_S`, `SSE_MAX_STREAMS` (32), `SSE_MAX_STREAMS_PER_CLIENT` (4), `SSE_RETRY_AFTER_S` (5), `CSP_CONNECT_SRC` (extra `connect-src` origins for a console that calls another API origin via `?api=`), `ARTIFACTS_DIR` (`.dataworker/artifacts`), `MAX_CONCURRENT_RUNS` (4).
 Model, database and Spark settings are the existing `Settings` (`DATABASE_URL`, `LLM_*`).
 
 The rate limiter is the `RateLimiter` protocol (`hit(key) -> retry_after | None`); the default is a
