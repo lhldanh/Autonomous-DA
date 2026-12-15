@@ -2,6 +2,7 @@
 // (dataworker/web/contract.json). Runs live in this tab only.
 import { pickFixture } from "./fixture.js";
 import { ApiError } from "./errors.js";
+import { synthesizeAgents } from "./agents.js";
 
 const clone = (x) => JSON.parse(JSON.stringify(x));
 const STOPPED = ["succeeded", "failed", "partial", "cancelled"];
@@ -50,7 +51,7 @@ export function createMock({ speed = 1 } = {}) {
       seq: run.events.length + 1, ts: new Date().toISOString(), event_type: raw.event_type, node: raw.node ?? null,
       payload: JSON.parse(JSON.stringify(raw.payload ?? {}).replaceAll("{{answer}}", () => JSON.stringify(run.answerSummary ?? "").slice(1, -1))),
       payload_truncated: false, input_tokens: raw.input_tokens ?? null, output_tokens: raw.output_tokens ?? null,
-      duration_ms: raw.duration_ms ?? null,
+      duration_ms: raw.duration_ms ?? null, agent_run_id: raw.agent ?? null,
     };
     run.events.push(ev);
     run.listeners.forEach((l) => l.onEvent(ev));
@@ -129,6 +130,8 @@ export function createMock({ speed = 1 } = {}) {
     async resume(id) {
       throw new ApiError("a mock run cannot be resumed", { code: "not_resumable", status: 409 });
     },
+    // Same shape as GET /runs/{id}/agents; derived from the tagged events emitted so far.
+    async agents(id) { return synthesizeAgents(find(id).events); },
     async artifacts(id) {
       const run = find(id);
       const seen = new Set(run.events.map((e) => e.payload?.artifact_id).filter(Boolean));

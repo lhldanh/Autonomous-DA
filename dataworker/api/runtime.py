@@ -12,6 +12,7 @@ from typing import Any
 
 from fastapi import FastAPI
 
+from dataworker.agents import PostgresAgentRunRepository
 from dataworker.api.models import RunOptions
 from dataworker.api.server import create_app
 from dataworker.api.service import ApiDeps
@@ -98,6 +99,7 @@ def build_default_deps(api: ApiSettings, core: Settings | None = None) -> ApiDep
         runs=runs,
         sink=sink,
         artifacts=artifacts,
+        agents=PostgresAgentRunRepository(sf),
         on_shutdown=shared.close,
     )
 

@@ -15,6 +15,7 @@ from fastapi.responses import StreamingResponse
 
 from dataworker.api.errors import ApiError, install_error_handlers
 from dataworker.api.models import (
+    AgentList,
     AnswerRequest,
     ArtifactDetail,
     ArtifactList,
@@ -246,6 +247,13 @@ def create_app(deps: ApiDeps, settings: ApiSettings | None = None) -> FastAPI:
                 yield ": heartbeat\n\n"
                 last_write = now
             time.sleep(cfg.sse_poll_s)
+
+    # --- agents ---
+    @app.get("/runs/{run_id}/agents", response_model=AgentList)
+    def list_agents(run_id: str) -> AgentList:
+        if hub is not None and hub.owns(run_id):
+            return hub.agents(run_id)
+        return service.agents(load(run_id).id)
 
     # --- artifacts ---
     @app.get("/runs/{run_id}/artifacts", response_model=ArtifactList)

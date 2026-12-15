@@ -16,8 +16,10 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from dataworker.api.agent_tree import synthesize_agents
 from dataworker.api.errors import ApiError
 from dataworker.api.models import (
+    AgentList,
     ArtifactDetail,
     ArtifactList,
     ArtifactPreview,
@@ -229,6 +231,7 @@ class ReplayHub:
             input_tokens=e.input_tokens,
             output_tokens=e.output_tokens,
             duration_ms=e.duration_ms,
+            agent_run_id=e.agent_run_id,
         )
 
     def events_page(self, run_id: str, after: int, limit: int) -> EventsPage:
@@ -273,6 +276,13 @@ class ReplayHub:
                 yield ": heartbeat\n\n"
                 last_write = now
             await self._sleep(self._poll)
+
+    # --- agents ------------------------------------------------------------------------------
+    def agents(self, run_id: str) -> AgentList:
+        """A tree rebuilt from the tagged events of the recording (`[]` if none are tagged)."""
+        s = self.find(run_id)
+        events = [st.event for st in s.engine.events_after(0)]
+        return AgentList(run_id=s.id, agents=synthesize_agents(events))
 
     # --- artifacts ---------------------------------------------------------------------------
     def list_artifacts(self, run_id: str) -> ArtifactList:

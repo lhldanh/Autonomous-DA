@@ -8,6 +8,7 @@
 //                                          Last-Event-ID by itself.
 //   GET  /runs/{id}/events?after=N     -> JSON {run_id, status, events, next_after, done}
 //   POST /runs/{id}/cancel | /answer {answer} | /resume
+//   GET  /runs/{id}/agents             -> {run_id, agents: [{id, parent_id, role, status, brief_summary, budget, usage, ...}]}
 //   GET  /runs/{id}/artifacts          -> {run_id, artifacts: [{artifact_id, row_count, truncated, tables}]}
 //   GET  /runs/{id}/artifacts/{aid}    -> {artifact_id, run_id, row_count, truncated, sql, tables, elapsed_ms,
 //                                          preview: {columns, rows, preview_rows, preview_truncated}}
@@ -51,6 +52,7 @@ export function createClient({ base = "", mock = false, speed = 1 } = {}) {
     cancel: (id) => http("POST", `/runs/${encodeURIComponent(id)}/cancel`),
     answer: (id, answer) => http("POST", `/runs/${encodeURIComponent(id)}/answer`, { answer }),
     resume: (id) => http("POST", `/runs/${encodeURIComponent(id)}/resume`),
+    agents: async (id) => (await http("GET", `/runs/${encodeURIComponent(id)}/agents`)).agents,
     artifacts: async (id) => (await http("GET", `/runs/${encodeURIComponent(id)}/artifacts`)).artifacts,
     artifact: (id, aid) => http("GET", `/runs/${encodeURIComponent(id)}/artifacts/${encodeURIComponent(aid)}`),
 
