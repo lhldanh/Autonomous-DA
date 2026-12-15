@@ -90,11 +90,41 @@ def test_default_modes_differ_only_in_fanout() -> None:
     assert fan.config.max_parallel_investigators == 5
 
 
-def test_fanout_cuts_wall_time_and_gives_the_same_answers(tmp_path: Path) -> None:
+def test_fanout_cuts_wall_time_and_gives_the_same_answers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Wall time is judged by overlap, not by a wall-clock ratio (which flaked on loaded CI):
+    the simulated model records how many calls were in flight at once. Sequential investigators
+    never overlap; fan-out ones must. Latency only has to be long enough for threads to meet."""
+    import threading
+
+    import dataworker.eval.offline as offline
+
+    lock = threading.Lock()
+    inflight: dict[str, int] = {}
+    peak: dict[str, int] = {}
+    current: list[str] = []  # the mode whose solver is being built / run (modes run one by one)
+
+    class RecordingModel(offline.SimModel):
+        def _generate(self, *args: object, **kwargs: object):  # type: ignore[no-untyped-def]
+            mode = current[-1]
+            with lock:
+                inflight[mode] = inflight.get(mode, 0) + 1
+                peak[mode] = max(peak.get(mode, 0), inflight[mode])
+            try:
+                return super()._generate(*args, **kwargs)  # type: ignore[arg-type]
+            finally:
+                with lock:
+                    inflight[mode] -= 1
+
+    monkeypatch.setattr(offline, "SimModel", RecordingModel)
+    inner = offline_solver_factory(llm_latency_s=0.05, query_latency_s=0.05, artifacts_dir=tmp_path)
+
+    def factory(mode):  # type: ignore[no-untyped-def]
+        current.append(mode.name)
+        return inner(mode)
+
     tasks = offline_tasks()[:2]
-    factory = offline_solver_factory(
-        llm_latency_s=0.08, query_latency_s=0.08, artifacts_dir=tmp_path
-    )
     report = compare(
         tasks,
         default_modes(max_parallel=4),
@@ -108,10 +138,10 @@ def test_fanout_cuts_wall_time_and_gives_the_same_answers(tmp_path: Path) -> Non
     assert single.accuracy == fan.accuracy == 1.0
     assert report.agreement.compared == 2 and report.agreement.same == 2
     assert single.statuses == fan.statuses == {"succeeded": 2}
-    # 4 independent steps: sequentially 1 plan + 4 x (SQL call + query); in parallel 1 plan + one
-    # investigator's 3 calls + 1 query. Generous margin for slow CI machines.
-    assert report.speedup is not None and report.speedup > 1.3, report.speedup
-    assert fan.wall_s_mean < single.wall_s_mean * 0.8
+    # 4 independent steps: sequentially every model call waits for the previous one; with fan-out
+    # the investigators' calls overlap (critical path: 1 plan + one investigator, not the sum).
+    assert peak[SINGLE] == 1
+    assert peak[FANOUT] >= 2
     # ...and it is not free: every investigator re-reads its brief and the tool schemas
     assert single.llm_calls == 5 and fan.llm_calls == 13
     assert fan.input_tokens > single.input_tokens
