@@ -10,6 +10,7 @@ from datetime import UTC, datetime
 from typing import Any, Protocol
 
 from langchain_core.runnables import RunnableConfig
+from langgraph.types import Command
 from sqlalchemy import select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session, sessionmaker
@@ -118,10 +119,15 @@ class RunManager:
         return self.get_run(run_id).status in (RunStatus.CANCELLING, RunStatus.CANCELLED)
 
     # --- run / resume ---
-    def run_graph(self, run_id: str, graph: Invokable, input: Any = None) -> RunStatus:
+    def run_graph(
+        self, run_id: str, graph: Invokable, input: Any = None, *, resume_value: Any = None
+    ) -> RunStatus:
         """Start the graph, or continue it from its last checkpoint (thread_id = run_id).
 
-        Finished runs are a no-op, so calling this twice for the same id is safe."""
+        Finished runs are a no-op, so calling this twice for the same id is safe. A graph that
+        pauses on an `interrupt()` (e.g. the Clarify question) leaves the run `running`, not
+        `succeeded`: it is waiting for input, see `is_paused`. Pass the user's answer as
+        `resume_value` (or use `answer`) to continue it."""
         status = self.get_run(run_id).status
         if status in TERMINAL:
             return status
@@ -135,7 +141,13 @@ class RunManager:
             if has_checkpoint and not snapshot.next:
                 pass  # every node already ran; only the final status write was lost
             else:
-                graph.invoke(None if has_checkpoint else input, config)
+                if resume_value is not None:
+                    graph_input: Any = Command(resume=resume_value)
+                else:
+                    graph_input = None if has_checkpoint else input
+                graph.invoke(graph_input, config)
+                if graph.get_state(config).next and self._interrupted(graph, config):
+                    return RunStatus.RUNNING  # paused for input; not finished
         except RunCancelled:
             return self._finish_cancelled(run_id)
         except Exception as exc:
@@ -143,6 +155,22 @@ class RunManager:
             raise
         self._mark(run_id, RunStatus.SUCCEEDED)
         return RunStatus.SUCCEEDED
+
+    def is_paused(self, run_id: str, graph: Invokable) -> bool:
+        """True while the graph waits on an interrupt (e.g. an unanswered clarification)."""
+        config: RunnableConfig = {"configurable": {"thread_id": run_id}}
+        return self._interrupted(graph, config)
+
+    def answer(self, run_id: str, graph: Invokable, value: Any) -> RunStatus:
+        """Deliver the user's answer to a paused run and continue it."""
+        if not self.is_paused(run_id, graph):
+            raise ValueError(f"run {run_id} is not waiting for input")
+        return self.run_graph(run_id, graph, resume_value=value)
+
+    @staticmethod
+    def _interrupted(graph: Invokable, config: RunnableConfig) -> bool:
+        snapshot = graph.get_state(config)
+        return any(getattr(t, "interrupts", ()) for t in getattr(snapshot, "tasks", ()))
 
     def resume_run(self, run_id: str, graph: Invokable) -> RunStatus:
         """Continue a crashed, failed or partial run; refuses finished or never-started runs."""
