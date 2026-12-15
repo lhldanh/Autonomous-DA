@@ -10,6 +10,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
+from urllib.parse import unquote
 
 from pydantic import BaseModel, Field
 
@@ -17,6 +18,7 @@ from dataworker.connectors.base import (
     ConnectorCapabilities,
     ConnectorError,
     ErrorKind,
+    PartitionStat,
     TableInfo,
 )
 from dataworker.connectors.spark_base import SparkConnectorBase, iter_partition_columns
@@ -98,6 +100,34 @@ class SparkFilesConnector(SparkConnectorBase):
         info.file_count = len(files)
         info.size_bytes = sum(f.stat().st_size for f in files)
         return info
+
+    def partition_stats(self, name: str) -> list[PartitionStat]:
+        """Sizes per hive partition from the file listing only (no Spark job, no data read)."""
+        if name not in self._sources:
+            raise ConnectorError(ErrorKind.NOT_FOUND, f"unknown table {name!r}")
+        src = self._sources[name]
+        if not src.path.exists():
+            raise ConnectorError(
+                ErrorKind.SOURCE_UNAVAILABLE, f"path for table {name!r} does not exist"
+            )
+        return collect_partition_stats(src.path, _data_files(src))
+
+
+def collect_partition_stats(root: Path, files: list[Path]) -> list[PartitionStat]:
+    """Group data files by their ``key=value`` directories under ``root`` (pure, testable)."""
+    if root.is_file():
+        return []
+    groups: dict[tuple[tuple[str, str], ...], list[int]] = {}
+    for f in files:
+        parts = f.relative_to(root).parts[:-1]
+        key = tuple((k, unquote(v)) for k, v in (p.split("=", 1) for p in parts if "=" in p))
+        agg = groups.setdefault(key, [0, 0])
+        agg[0] += 1
+        agg[1] += f.stat().st_size
+    return [
+        PartitionStat(values=dict(key), files=n, size_bytes=size)
+        for key, (n, size) in sorted(groups.items())
+    ]
 
 
 def _data_files(src: FileSource) -> list[Path]:

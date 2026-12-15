@@ -1,7 +1,8 @@
 """Tool registry and policy gateway (ADA-79). LangGraph glue lives in ``langgraph_adapter``."""
 
 from dataworker.tools.context import RunContext, RunContextStore, ToolBudget
-from dataworker.tools.gateway import CallHook, PolicyGateway
+from dataworker.tools.cost import CostEstimate, ScanBudget, ScanBudgetHook, estimate_query_cost
+from dataworker.tools.gateway import CallHook, CallObserver, HookDenial, PolicyGateway
 from dataworker.tools.registry import ToolRegistrationError, ToolRegistry, UnknownToolError
 from dataworker.tools.results import (
     ToolError,
@@ -22,11 +23,16 @@ from dataworker.tools.spec import (
 __all__ = [
     "Agent",
     "CallHook",
+    "CallObserver",
     "CostClass",
+    "CostEstimate",
+    "HookDenial",
     "Phase",
     "PolicyGateway",
     "RunContext",
     "RunContextStore",
+    "ScanBudget",
+    "ScanBudgetHook",
     "SideEffect",
     "ToolBudget",
     "ToolCallContext",
@@ -39,4 +45,5 @@ __all__ = [
     "ToolResult",
     "ToolSpec",
     "UnknownToolError",
+    "estimate_query_cost",
 ]

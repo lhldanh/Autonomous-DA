@@ -13,6 +13,7 @@ import json
 import logging
 import uuid
 from collections.abc import Callable, Collection, Sequence
+from dataclasses import dataclass
 from typing import Any
 
 from pydantic import BaseModel, ValidationError
@@ -37,8 +38,24 @@ log = logging.getLogger(__name__)
 DEFAULT_MAX_ARGS_BYTES = 16_384
 _PREVIEW_CHARS = 500
 
-# (spec, validated args, run context) -> reason to refuse, or None.
-CallHook = Callable[[ToolSpec, BaseModel, RunContext], str | None]
+
+@dataclass(frozen=True, slots=True)
+class HookDenial:
+    """A typed refusal from a hook: its own error code and a repair hint for the agent."""
+
+    code: str
+    message: str
+    repairable: bool = False
+    hint: str | None = None
+
+
+# (spec, validated args, run context) -> reason to refuse (a plain string becomes a
+# ``budget_exceeded`` error, a ``HookDenial`` keeps its own code and hint), or None.
+CallHook = Callable[[ToolSpec, BaseModel, RunContext], str | HookDenial | None]
+
+# (spec, validated args, run context, outcome) -> extra fields for the outcome event, or None.
+# Called after every call that got past argument validation, including refused ones.
+CallObserver = Callable[[ToolSpec, BaseModel, RunContext, ToolOutcome], dict[str, Any] | None]
 
 
 def _short(text: str, n: int = _PREVIEW_CHARS) -> str:
@@ -68,12 +85,14 @@ class PolicyGateway:
         max_result_bytes: int = DEFAULT_MAX_RESULT_BYTES,
         max_args_bytes: int = DEFAULT_MAX_ARGS_BYTES,
         hooks: Sequence[CallHook] = (),
+        observers: Sequence[CallObserver] = (),
     ) -> None:
         self.registry = registry
         self.sink = sink
         self.max_result_bytes = max_result_bytes
         self.max_args_bytes = max_args_bytes
         self.hooks = tuple(hooks)
+        self.observers = tuple(observers)
 
     # -- what the model is shown -------------------------------------------------------------
 
@@ -131,8 +150,10 @@ class PolicyGateway:
                 tool_name, call_id, "The audit log is unavailable, so the call was not run. Retry."
             )
 
-        outcome = self._run(agent, ph, tool_name, raw_args, run_ctx, call_id)
-        self._record_outcome(outcome, run_ctx, call_id, agent, base)
+        trace: dict[str, Any] = {}
+        outcome = self._run(agent, ph, tool_name, raw_args, run_ctx, call_id, trace)
+        extra = self._observe(outcome, run_ctx, trace)
+        self._record_outcome(outcome, run_ctx, call_id, agent, base, extra)
         return outcome
 
     # -- internals ---------------------------------------------------------------------------
@@ -145,11 +166,18 @@ class PolicyGateway:
         raw_args: Any,
         ctx: RunContext,
         call_id: str,
+        trace: dict[str, Any],
     ) -> ToolOutcome:
         name = str(tool_name)[:64]
 
-        def reject(code: ToolErrorCode, message: str, **kw: Any) -> ToolError:
-            return ToolError(tool=name, call_id=call_id, code=code.value, message=message, **kw)
+        def reject(code: ToolErrorCode | str, message: str, **kw: Any) -> ToolError:
+            return ToolError(
+                tool=name,
+                call_id=call_id,
+                code=str(getattr(code, "value", code)),
+                message=message,
+                **kw,
+            )
 
         spec = self.registry.find(name) if isinstance(tool_name, str) else None
         available = (
@@ -210,10 +238,15 @@ class PolicyGateway:
                 hint=self._schema_hint(spec),
             )
 
-        reason = ctx.check_budget(spec.name, ph.value)
+        trace["spec"], trace["args"] = spec, args
+        reason: str | HookDenial | None = ctx.check_budget(spec.name, ph.value)
         for hook in self.hooks:
             if reason is None:
                 reason = hook(spec, args, ctx)
+        if isinstance(reason, HookDenial):
+            return reject(
+                reason.code, reason.message, repairable=reason.repairable, hint=reason.hint
+            )
         if reason is not None:
             return reject(
                 ToolErrorCode.BUDGET_EXCEEDED,
@@ -257,6 +290,19 @@ class PolicyGateway:
             truncated=truncated,
             artifact_ids=[artifact] if isinstance(artifact, str) else [],
         )
+
+    def _observe(
+        self, outcome: ToolOutcome, ctx: RunContext, trace: dict[str, Any]
+    ) -> dict[str, Any]:
+        if "args" not in trace:
+            return {}
+        extra: dict[str, Any] = {}
+        for observer in self.observers:
+            try:
+                extra.update(observer(trace["spec"], trace["args"], ctx, outcome) or {})
+            except Exception:
+                log.exception("call observer failed")
+        return extra
 
     def _too_large(self, name: str, call_id: str) -> ToolError:
         return ToolError(
@@ -325,6 +371,7 @@ class PolicyGateway:
         call_id: str,
         agent: str,
         base: dict[str, Any],
+        extra: dict[str, Any] | None = None,
     ) -> None:
         try:
             if isinstance(outcome, ToolResult):
@@ -334,10 +381,11 @@ class PolicyGateway:
                     "truncated": outcome.truncated,
                     "artifact_ids": outcome.artifact_ids,
                     "data": outcome.data,
+                    **(extra or {}),
                 }
                 self._emit(ctx, EventType.TOOL_RESULT, call_id, agent, payload)
             else:
-                payload = {**base, **outcome.model_dump(exclude_none=True)}
+                payload = {**base, **outcome.model_dump(exclude_none=True), **(extra or {})}
                 self._emit(ctx, EventType.ERROR, call_id, agent, payload)
         except Exception:
             log.exception("could not record the outcome of tool call %s", call_id)
@@ -353,4 +401,4 @@ class PolicyGateway:
         )
 
 
-__all__ = ["CallHook", "PolicyGateway"]
+__all__ = ["CallHook", "CallObserver", "HookDenial", "PolicyGateway"]
