@@ -20,6 +20,9 @@ MAX_KEY_CHARS = 120
 MAX_CONTENT_CHARS = 1_000
 MAX_STRUCTURED_BYTES = 4_096
 MAX_EVIDENCE = 20
+# Reserved key of `Memory.structured`: how many times the memory was served and the verifier
+# rejected the claim that rested on it. Owned by the manager; never taken from a proposal or edit.
+FEEDBACK_KEY = "negative_feedback"
 
 
 class MemoryKind(enum.StrEnum):
@@ -192,6 +195,12 @@ class Reason(enum.StrEnum):
     EXPIRED = "expired"
     DATASET_CHANGED = "dataset_changed"
     DELETED = "deleted"
+    # access control and staleness (ADA-297, ADA-302)
+    ACCESS_DENIED = "access_denied"
+    SCHEMA_CHANGED = "schema_changed"
+    CONTRADICTED = "contradicted"
+    NEGATIVE_FEEDBACK = "negative_feedback"
+    REVALIDATED = "revalidated"
 
 
 class Decision(BaseModel):

@@ -29,6 +29,8 @@ class ApiSettings(BaseSettings):
     replay_max_sessions: int = Field(default=50, ge=1)  # unfinished replays, all clients
     replay_max_sessions_per_client: int = Field(default=3, ge=1)
     replay_session_ttl_s: float = Field(default=1800.0, gt=0)
+    memory_admin_token: str = ""  # MEMORY_ADMIN_TOKEN; empty = the /memory review API is off (403)
+    memory_rate_limit_per_minute: int = Field(default=60, ge=1)  # all /memory routes, per client
     max_request_bytes: int = Field(default=16_384, ge=256)  # request body cap (replay mode)
 
     @property

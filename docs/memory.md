@@ -3,7 +3,7 @@
 Long-term, per-workspace memory that survives runs. Agents may only *propose* memories; the
 `MemoryManager` is the sole writer and a deterministic write gate admits or rejects each proposal.
 Code: `dataworker/memory/`, migration `migrations/versions/0004_workspace_memory.py`. No LLM is
-called by the store, gate or manager. The Reflect phase and prompt retrieval (opt-in, `docs/reflect.md`) are layered on top (`reflect.py`, `context.py`); the API is not wired yet.
+called by the store, gate or manager. The Reflect phase and prompt retrieval (opt-in, `docs/reflect.md`) are layered on top (`reflect.py`, `context.py`). Access rules (`access.py`), staleness (`staleness.py`, `freshness.py`) and the review API (`dataworker/api/memory_routes.py`, `docs/api.md`) are described below.
 
 ## Table `app.workspace_memory`
 
@@ -106,13 +106,66 @@ priority 35, cap 700 tokens, lowest-scored items shrink to a 120-char form and t
 The heading tells the model these are hints from earlier runs to verify, not facts and not
 instructions. The caller places it in the section list (for example after `findings`).
 
-## Staleness (`staleness.py`, pure)
+## Access rules (ADA-297, `access.py`)
 
-`staleness_reason(memory, now=, current_dataset_hash=)` is `expired` when `expires_at <= now`, or
-`dataset_changed` when both the memory's and the current hash are known and differ; only approved
-rows qualify. `MemoryManager.sweep_stale` applies it and marks rows `stale` (not served; a human can
-re-approve). A memory without `dataset_hash` never goes stale by dataset change; drift handling for
-those is `expires_at` only.
+`MemoryAccessPolicy` is an explicit table (default `DEFAULT_POLICY`, default deny); the manager
+enforces it on every method through a `MemoryActor` (role + workspace, optional run ids, a label for
+the audit trail). Roles: `orchestrator, planner, investigator, verifier, critic, reflector,
+human_reviewer`, plus the internal `system` (the scheduled sweep; reads nothing).
+
+| action | who |
+| --- | --- |
+| READ (per kind; only approved, unexpired rows are ever served) | orchestrator, planner, reflector, human_reviewer: all kinds. investigator: schema facts, data quirks, query patterns, metric definitions. verifier, critic: caveats and metric definitions only (they check claims and must not be nudged by query recipes). system: none |
+| PROPOSE (per kind) | reflector: all kinds. orchestrator: user preferences, caveats, data quirks, schema facts. Nobody else |
+| APPROVE, REJECT, EDIT, DELETE, SUPERSEDE, REVALIDATE, list/history/get for review | human_reviewer only |
+| MARK_STALE (sweeps) | human_reviewer, system |
+| FEEDBACK (negative signal) | verifier, orchestrator, system |
+
+`tests/memory/test_access.py` checks the whole role x action x kind matrix against a hand-written
+table and then drives the manager with every role. Enforcement: `retrieve(..., actor=)` drops kinds
+the role may not read and returns nothing for an actor of another workspace; `propose(..., actor=)`
+returns a rejected `Decision` with reason `access_denied` (nothing stored); the lifecycle methods
+raise `MemoryAccessDenied` and change nothing. An actor's workspace must equal the workspace it
+touches, for every role. Every denial is appended to `manager.denials` (bounded), logged, and
+emitted as a `memory_decision` event (`outcome: "denied"`, `reason: "access_denied"`) on the actor's
+run when it has one.
+
+Compatibility: `actor` is optional on `retrieve` (default: orchestrator of that workspace) and
+`propose` (default: reflector of the context's workspace); on the lifecycle methods a plain string
+still means "a human reviewer with that name" (`"system"` is the system role).
+
+## Staleness and invalidation (ADA-302)
+
+Pure rules in `staleness.py`; `StalenessContext(dataset_hash, schema_fingerprints,
+negative_threshold)` says what is true now. `MemoryManager.sweep_stale(workspace, context=None)`
+marks approved rows `stale` (not served; idempotent; one event per row), first matching rule wins:
+
+| reason | rule |
+| --- | --- |
+| `expired` | `expires_at <= now` (the manager's injectable clock) |
+| `dataset_changed` | the memory's `dataset_hash` and the context's both exist and differ |
+| `schema_changed` | `structured["table"]` + `structured["schema_fingerprint"]` recorded with the memory; the context's fingerprint for that table differs |
+| `contradicted` | a NEWER approved memory of the same kind has the same `structured["subject"]` (or the same key signature) and different text |
+| `negative_feedback` | the counter reached `negative_threshold` (default 3) |
+
+Unknown on either side is never evidence of change: a memory without a hash or table never goes
+stale that way. Sources of "now": `olist_dataset_hash()` is the sha256 of
+`infra/olist_expected_counts.json` (the Olist dataset version); `catalog_context(ProfileStore)`
+gives per-table schema fingerprints from the catalog profiles and a dataset hash over their content
+hashes. `MemoryManager(staleness_context=callable)` supplies the default context per workspace.
+`StalenessSweeper(manager, workspaces, context_for)` is a scheduled-style callable (no scheduler
+here): one call sweeps every workspace and skips a failing one.
+
+Negative signals: `record_negative_feedback(ws, id, actor=verifier)` (a retrieved memory was used and
+the verifier rejected the claim resting on it) increments `structured["negative_feedback"]` via the
+store (`bump_feedback`, no migration: the counter lives in the JSONB column under a key the manager
+owns and strips from proposals and edits) and marks the memory stale when the threshold is reached.
+
+`revalidate(ws, id, actor=human, context=)` is the way back: a NEW approved version (status reason
+`revalidated`) with the current dataset hash, refreshed schema fingerprint, reset counter and the
+expiry kept only if still in the future. Re-approving with plain `approve` keeps the old snapshot,
+so a sweep with the same context would stale it again; the review API therefore revalidates stale
+rows. A memory that is not stale cannot be revalidated.
 
 ## Threat model
 
@@ -156,5 +209,5 @@ fixed pattern (names, addresses) is not detected; review is the control for that
 **Not covered here.** Database-level role separation (an `app_rw` role that cannot touch the table
 outside the manager's process) and row-level security are deployment concerns; the manager's
 single-writer guarantee is by construction of the code, not enforced by Postgres privileges.
-Review endpoints and a Postgres-backed `EvidenceChecker` are later work (the pipeline ships a
-ledger-backed `RunEvidenceChecker`, `docs/reflect.md`).
+The review endpoints are in `docs/api.md`. A Postgres-backed `EvidenceChecker` is later work (the
+pipeline ships a ledger-backed `RunEvidenceChecker`, `docs/reflect.md`).

@@ -13,8 +13,10 @@ No LLM is called here. The Reflect phase and prompt retrieval (`reflect.py`, `co
 
 from __future__ import annotations
 
+import logging
 import threading
 import uuid
+from collections import deque
 from collections.abc import Callable, Collection, Mapping
 from datetime import UTC, datetime
 from typing import Any
@@ -22,6 +24,14 @@ from typing import Any
 from dataworker.context.tokens import DEFAULT_COUNTER, TokenCounter
 from dataworker.db.models import EventType
 from dataworker.events.sink import EventSink
+from dataworker.memory.access import (
+    DEFAULT_POLICY,
+    MemoryAccessDenied,
+    MemoryAccessPolicy,
+    MemoryAction,
+    MemoryActor,
+    MemoryRole,
+)
 from dataworker.memory.gate import (
     EvidenceChecker,
     GateConfig,
@@ -31,6 +41,7 @@ from dataworker.memory.gate import (
     evaluate,
 )
 from dataworker.memory.models import (
+    FEEDBACK_KEY,
     LIVE_STATUSES,
     Candidate,
     Decision,
@@ -47,9 +58,19 @@ from dataworker.memory.models import (
     normalize_key,
 )
 from dataworker.memory.retrieval import RetrievedMemory, retrieve
-from dataworker.memory.staleness import select_stale
+from dataworker.memory.staleness import (
+    DEFAULT_NEGATIVE_THRESHOLD,
+    StalenessContext,
+    negative_feedback,
+    select_stale,
+)
 from dataworker.memory.store import MemoryStore
 
+log = logging.getLogger(__name__)
+
+# `actor` of the lifecycle methods: a MemoryActor, or a plain string (a human's name; "system" is
+# the scheduled sweep), which keeps the pre-ADA-297 call style working.
+ActorArg = MemoryActor | str
 NODE = "memory_manager"
 EVENT_KIND = "memory_decision"
 _GATE_STATUSES = (*sorted(LIVE_STATUSES, key=str), MemoryStatus.REJECTED)
@@ -65,6 +86,9 @@ class MemoryManager:
         config: GateConfig | None = None,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
         new_id: Callable[[], str] = lambda: f"mem_{uuid.uuid4().hex[:20]}",
+        policy: MemoryAccessPolicy = DEFAULT_POLICY,
+        staleness_context: Callable[[str], StalenessContext | None] | None = None,
+        negative_threshold: int = DEFAULT_NEGATIVE_THRESHOLD,
     ) -> None:
         self._store = store
         self._evidence = evidence or StaticEvidenceChecker()
@@ -73,10 +97,100 @@ class MemoryManager:
         self._clock = clock
         self._new_id = new_id
         self._lock = threading.RLock()
+        self._policy = policy
+        self._context_for = staleness_context
+        self._negative_threshold = negative_threshold
+        # bounded in-process audit of denials (each is also emitted as a run event when the actor
+        # carries a run id, and logged)
+        self.denials: deque[dict[str, str]] = deque(maxlen=500)
 
     @property
     def config(self) -> GateConfig:
         return self._config
+
+    @property
+    def policy(self) -> MemoryAccessPolicy:
+        return self._policy
+
+    # -- access control ------------------------------------------------------------------------
+    @staticmethod
+    def _as_actor(actor: ActorArg, workspace_id: str, run_id: str | None = None) -> MemoryActor:
+        if isinstance(actor, MemoryActor):
+            return actor
+        role = MemoryRole.SYSTEM if actor == "system" else MemoryRole.HUMAN_REVIEWER
+        return MemoryActor(role=role, workspace_id=workspace_id, label=actor, run_id=run_id)
+
+    def _deny(
+        self,
+        actor: MemoryActor,
+        action: MemoryAction,
+        workspace_id: str,
+        why: str,
+        *,
+        kind: MemoryKind | None = None,
+        run_id: str | None = None,
+    ) -> MemoryAccessDenied:
+        """Record a denial (audit list, log, run event) and return the exception to raise."""
+        self.denials.append(
+            {
+                "role": actor.role.value,
+                "action": action.value,
+                "workspace_id": workspace_id,
+                "actor_workspace_id": actor.workspace_id,
+                "kind": kind.value if kind else "",
+                "why": why,
+            }
+        )
+        log.warning(
+            "memory access denied: role=%s action=%s kind=%s why=%s",
+            actor.role.value,
+            action.value,
+            kind.value if kind else "-",
+            why,
+        )
+        self._emit(
+            run_id or actor.run_id,
+            workspace_id,
+            action.value,
+            "denied",
+            Reason.ACCESS_DENIED,
+            kind=kind,
+            detail=why,
+            actor=actor.role.value,
+            agent_run_id=actor.agent_run_id,
+        )
+        return MemoryAccessDenied(actor.role, action, why)
+
+    def _authorize(
+        self,
+        actor: ActorArg,
+        action: MemoryAction,
+        workspace_id: str,
+        *,
+        kind: MemoryKind | None = None,
+        run_id: str | None = None,
+    ) -> MemoryActor:
+        """Raise `MemoryAccessDenied` unless `actor` may `action` in `workspace_id`."""
+        who = self._as_actor(actor, workspace_id, run_id)
+        if who.workspace_id != workspace_id:
+            raise self._deny(
+                who,
+                action,
+                workspace_id,
+                "actor belongs to another workspace",
+                kind=kind,
+                run_id=run_id,
+            )
+        if not self._policy.allows(who.role, action, kind):
+            raise self._deny(
+                who,
+                action,
+                workspace_id,
+                "role is not allowed this action",
+                kind=kind,
+                run_id=run_id,
+            )
+        return who
 
     # -- events --------------------------------------------------------------------------------
     def _emit(
@@ -166,7 +280,7 @@ class MemoryManager:
             version=version,
             status=status,
             content=candidate.content.strip(),
-            structured=dict(candidate.structured),
+            structured=_clean(candidate.structured),
             content_sha256=verdict.sha256,
             source_run_id=ctx.run_id,
             source_agent_run_id=ctx.agent_run_id,
@@ -186,7 +300,21 @@ class MemoryManager:
         hist = self._store.history(workspace_id, kind, key)
         return hist[-1].version + 1 if hist else 1
 
-    def propose(self, candidate: Candidate, ctx: WriteContext) -> Decision:
+    def propose(
+        self, candidate: Candidate, ctx: WriteContext, *, actor: MemoryActor | None = None
+    ) -> Decision:
+        """`actor` defaults to the reflector of the context's workspace and run (the existing
+        call sites). A role that may not propose this kind is rejected (`access_denied`)."""
+        who = actor or MemoryActor(
+            role=MemoryRole.REFLECTOR,
+            workspace_id=ctx.workspace_id,
+            run_id=ctx.run_id,
+            agent_run_id=ctx.agent_run_id,
+        )
+        try:
+            self._authorize(who, MemoryAction.PROPOSE, ctx.workspace_id, kind=candidate.kind)
+        except MemoryAccessDenied as exc:
+            return Decision(outcome=Outcome.REJECTED, reason=Reason.ACCESS_DENIED, detail=exc.why)
         with self._lock:
             verdict = self._verdict(candidate, ctx)
             decision = self._apply(candidate, ctx, verdict)
@@ -201,6 +329,7 @@ class MemoryManager:
             sha=verdict.sha256,
             memory_id=decision.memory_id or verdict.matched_id,
             detail=decision.detail,
+            actor=who.role.value,
             agent_run_id=ctx.agent_run_id,
         )
         return decision
@@ -265,10 +394,12 @@ class MemoryManager:
         )
 
     def approve(
-        self, workspace_id: str, memory_id: str, *, actor: str, run_id: str | None = None
+        self, workspace_id: str, memory_id: str, *, actor: ActorArg, run_id: str | None = None
     ) -> Memory:
         """candidate|stale -> approved; an approved row of the same key it conflicts with is
-        superseded atomically (a human saw the conflict and chose the newer text)."""
+        superseded atomically (a human saw the conflict and chose the newer text). A stale row is
+        re-approved as it is; use `revalidate` to also refresh its dataset snapshot."""
+        who = self._authorize(actor, MemoryAction.APPROVE, workspace_id, run_id=run_id)
         with self._lock:
             m = self._get(workspace_id, memory_id)
             if m.status is MemoryStatus.CANDIDATE:
@@ -279,12 +410,13 @@ class MemoryManager:
             out = self._store.approve(
                 workspace_id, memory_id, reason=Reason.HUMAN_APPROVED.value, now=self._clock()
             )
-        self._review_event("approve", out, Reason.HUMAN_APPROVED, actor, run_id)
+        self._review_event("approve", out, Reason.HUMAN_APPROVED, who.name, run_id)
         return out
 
     def reject(
-        self, workspace_id: str, memory_id: str, *, actor: str, run_id: str | None = None
+        self, workspace_id: str, memory_id: str, *, actor: ActorArg, run_id: str | None = None
     ) -> Memory:
+        who = self._authorize(actor, MemoryAction.REJECT, workspace_id, run_id=run_id)
         with self._lock:
             out = self._store.update_status(
                 workspace_id,
@@ -293,7 +425,7 @@ class MemoryManager:
                 reason=Reason.HUMAN_REJECTED.value,
                 now=self._clock(),
             )
-        self._review_event("reject", out, Reason.HUMAN_REJECTED, actor, run_id)
+        self._review_event("reject", out, Reason.HUMAN_REJECTED, who.name, run_id)
         return out
 
     def mark_stale(
@@ -302,9 +434,10 @@ class MemoryManager:
         memory_id: str,
         *,
         reason: Reason = Reason.MARKED_STALE,
-        actor: str = "system",
+        actor: ActorArg = "system",
         run_id: str | None = None,
     ) -> Memory:
+        who = self._authorize(actor, MemoryAction.MARK_STALE, workspace_id, run_id=run_id)
         with self._lock:
             out = self._store.update_status(
                 workspace_id,
@@ -313,37 +446,123 @@ class MemoryManager:
                 reason=reason.value,
                 now=self._clock(),
             )
-        self._review_event("mark_stale", out, reason, actor, run_id)
+        self._review_event("mark_stale", out, reason, who.name, run_id)
         return out
 
     def sweep_stale(
         self,
         workspace_id: str,
+        context: StalenessContext | None = None,
         *,
         current_dataset_hash: str | None = None,
+        actor: ActorArg = "system",
         run_id: str | None = None,
     ) -> list[Memory]:
-        """Apply the staleness rules (expiry, source dataset hash changed) to approved rows."""
+        """Mark approved rows `stale` when a staleness rule fires (see `staleness.py`): expired,
+        dataset content hash changed, schema fingerprint changed, contradicted by a newer approved
+        memory, or repeated negative feedback. `context` defaults to the manager's
+        `staleness_context(workspace_id)` provider; `current_dataset_hash` overrides its hash.
+        Idempotent: stale rows are not touched again."""
+        who = self._authorize(actor, MemoryAction.MARK_STALE, workspace_id, run_id=run_id)
+        ctx = context or (self._context_for(workspace_id) if self._context_for else None)
+        ctx = ctx or StalenessContext(negative_threshold=self._negative_threshold)
+        dataset_hash = (
+            current_dataset_hash if current_dataset_hash is not None else ctx.dataset_hash
+        )
         with self._lock:
+            now = self._clock()
             approved = self._store.list(
                 workspace_id, statuses=[MemoryStatus.APPROVED], limit=10_000
             )
             hits = select_stale(
-                approved, now=self._clock(), current_dataset_hash=current_dataset_hash
+                approved,
+                now=now,
+                current_dataset_hash=dataset_hash,
+                schema_fingerprints={k.lower(): v for k, v in ctx.schema_fingerprints.items()},
+                negative_threshold=ctx.negative_threshold,
             )
             marked = [
                 self._store.update_status(
-                    workspace_id,
-                    m.id,
-                    MemoryStatus.STALE,
-                    reason=why.value,
-                    now=self._clock(),
+                    workspace_id, m.id, MemoryStatus.STALE, reason=why.value, now=now
                 )
                 for m, why in hits
             ]
         for (_, why), out in zip(hits, marked, strict=True):
-            self._review_event("mark_stale", out, why, "system", run_id)
+            self._review_event("mark_stale", out, why, who.name, run_id)
         return marked
+
+    def record_negative_feedback(
+        self,
+        workspace_id: str,
+        memory_id: str,
+        *,
+        actor: ActorArg,
+        run_id: str | None = None,
+    ) -> Memory:
+        """A retrieved memory was used and the verifier rejected the claim resting on it. Counts
+        it on the memory; at `negative_threshold` the memory goes stale (`negative_feedback`)."""
+        who = self._authorize(actor, MemoryAction.FEEDBACK, workspace_id, run_id=run_id)
+        with self._lock:
+            m = self._get(workspace_id, memory_id)
+            if m.status is not MemoryStatus.APPROVED:
+                raise IllegalMemoryTransition(f"feedback on a {m.status.value} memory")
+            out = self._store.bump_feedback(workspace_id, memory_id)
+            if negative_feedback(out) >= self._negative_threshold:
+                out = self._store.update_status(
+                    workspace_id,
+                    memory_id,
+                    MemoryStatus.STALE,
+                    reason=Reason.NEGATIVE_FEEDBACK.value,
+                    now=self._clock(),
+                )
+                self._review_event("mark_stale", out, Reason.NEGATIVE_FEEDBACK, who.name, run_id)
+        return out
+
+    def revalidate(
+        self,
+        workspace_id: str,
+        memory_id: str,
+        *,
+        actor: ActorArg,
+        context: StalenessContext | None = None,
+        expires_at: datetime | None = None,
+        run_id: str | None = None,
+    ) -> Memory:
+        """A human confirms a stale memory still holds: a NEW approved version with the current
+        dataset snapshot and schema fingerprint, the feedback counter reset and the expiry kept
+        if still in the future (else `expires_at`, else none). Without the new snapshot the next
+        sweep would just mark it stale again."""
+        who = self._authorize(actor, MemoryAction.REVALIDATE, workspace_id, run_id=run_id)
+        with self._lock:
+            old = self._get(workspace_id, memory_id)
+            if old.status is not MemoryStatus.STALE:
+                raise IllegalMemoryTransition(f"cannot revalidate a {old.status.value} memory")
+            ctx = context or (self._context_for(workspace_id) if self._context_for else None)
+            now = self._clock()
+            structured = _clean(old.structured)
+            table = structured.get("table")
+            if ctx is not None and isinstance(table, str) and "schema_fingerprint" in structured:
+                fp = {k.lower(): v for k, v in ctx.schema_fingerprints.items()}.get(table.lower())
+                if fp is not None:
+                    structured["schema_fingerprint"] = fp
+            keep_expiry = old.expires_at if old.expires_at and old.expires_at > now else None
+            new = self._new_version(
+                old,
+                content=old.content,
+                structured=structured,
+                status=MemoryStatus.APPROVED,
+                reason=Reason.REVALIDATED,
+            ).model_copy(
+                update={
+                    "dataset_hash": ctx.dataset_hash
+                    if ctx is not None and ctx.dataset_hash is not None
+                    else old.dataset_hash,
+                    "expires_at": expires_at or keep_expiry,
+                }
+            )
+            out = self._store.replace(workspace_id, old.id, new, now=now)
+        self._review_event("revalidate", out, Reason.REVALIDATED, who.name, run_id)
+        return out
 
     def _new_version(
         self,
@@ -386,16 +605,17 @@ class MemoryManager:
         *,
         content: str,
         structured: Mapping[str, Any] | None = None,
-        actor: str,
+        actor: ActorArg,
         run_id: str | None = None,
     ) -> Memory:
         """A reviewer's correction: a NEW version (same status, same evidence) supersedes the
         old row. The text passes the same safety checks as an agent's."""
+        who = self._authorize(actor, MemoryAction.EDIT, workspace_id, run_id=run_id)
         with self._lock:
             old = self._get(workspace_id, memory_id)
             if old.status not in (MemoryStatus.CANDIDATE, MemoryStatus.APPROVED):
                 raise IllegalMemoryTransition(f"cannot edit a {old.status.value} memory")
-            data = dict(old.structured if structured is None else structured)
+            data = _clean(old.structured if structured is None else structured)
             bad = check_content(old.key, content, data, self._config)
             if bad is not None:
                 raise ValueError(f"edit refused: {bad.reason.value} ({bad.detail})")
@@ -408,7 +628,7 @@ class MemoryManager:
                 conflicts_with=old.conflicts_with,
             )
             out = self._store.replace(workspace_id, old.id, new, now=self._clock())
-        self._review_event("edit", out, Reason.HUMAN_EDITED, actor, run_id)
+        self._review_event("edit", out, Reason.HUMAN_EDITED, who.name, run_id)
         return out
 
     def supersede(
@@ -418,11 +638,12 @@ class MemoryManager:
         candidate: Candidate,
         ctx: WriteContext,
         *,
-        actor: str,
+        actor: ActorArg,
     ) -> Decision:
         """Replace an approved memory by a reviewed new version, approved at once (the actor is
         a human or an explicitly authorised process). The candidate still passes every safety,
         evidence and scope check; only the conflict rule is waived, for `old_id` alone."""
+        who = self._authorize(actor, MemoryAction.SUPERSEDE, workspace_id, run_id=ctx.run_id)
         with self._lock:
             if ctx.workspace_id != workspace_id:
                 return Decision(
@@ -481,20 +702,21 @@ class MemoryManager:
             sha=verdict.sha256,
             memory_id=decision.memory_id,
             detail=decision.detail,
-            actor=actor,
+            actor=who.name,
             agent_run_id=ctx.agent_run_id,
         )
         return decision
 
     def delete(
-        self, workspace_id: str, memory_id: str, *, actor: str, run_id: str | None = None
+        self, workspace_id: str, memory_id: str, *, actor: ActorArg, run_id: str | None = None
     ) -> int:
         """Erase a memory and ALL its versions (privacy: no history of deleted text is kept).
         Returns the number of rows removed."""
+        who = self._authorize(actor, MemoryAction.DELETE, workspace_id, run_id=run_id)
         with self._lock:
             m = self._get(workspace_id, memory_id)
             n = self._store.delete_lineage(workspace_id, m.kind, m.key)
-        self._review_event("delete", m, Reason.DELETED, actor, run_id)
+        self._review_event("delete", m, Reason.DELETED, who.name, run_id)
         return n
 
     # -- read path -----------------------------------------------------------------------------
@@ -507,9 +729,25 @@ class MemoryManager:
         k: int = 5,
         budget_tokens: int = 600,
         counter: TokenCounter = DEFAULT_COUNTER,
+        actor: MemoryActor | None = None,
     ) -> list[RetrievedMemory]:
         """Approved, unexpired memories ranked for `query` within `budget_tokens`; bumps the hit
-        counters of what is returned (the one write on the read path, owned by the manager)."""
+        counters of what is returned (the one write on the read path, owned by the manager).
+
+        `actor` defaults to the orchestrator of `workspace_id` (the existing call sites). Kinds the
+        actor's role may not read are dropped from the request (each drop is a denial event); an
+        actor of another workspace gets nothing."""
+        who = actor or MemoryActor(role=MemoryRole.ORCHESTRATOR, workspace_id=workspace_id)
+        if who.workspace_id != workspace_id:
+            self._deny(who, MemoryAction.READ, workspace_id, "actor belongs to another workspace")
+            return []
+        allowed = self._policy.kinds_for(who.role, MemoryAction.READ)
+        wanted = set(MemoryKind) if kinds is None else set(kinds)
+        for kind in sorted(wanted - allowed, key=str) if kinds is not None else ():
+            self._deny(who, MemoryAction.READ, workspace_id, "kind not readable by role", kind=kind)
+        kinds = wanted & allowed
+        if not kinds:
+            return []
         with self._lock:
             now = self._clock()
             got = retrieve(
@@ -517,7 +755,7 @@ class MemoryManager:
                 workspace_id,
                 query,
                 now=now,
-                kinds=kinds,
+                kinds=None if kinds == set(MemoryKind) else kinds,
                 k=k,
                 budget_tokens=budget_tokens,
                 counter=counter,
@@ -533,8 +771,24 @@ class MemoryManager:
         statuses: Collection[MemoryStatus] | None = None,
         kinds: Collection[MemoryKind] | None = None,
         limit: int = 200,
+        actor: ActorArg | None = None,
     ) -> list[Memory]:
+        """Every status, for review. Human reviewer only (`actor` defaults to one: the existing
+        callers are the review tooling)."""
+        self._authorize(actor or "reviewer", MemoryAction.REVIEW, workspace_id)
         return self._store.list(workspace_id, kinds=kinds, statuses=statuses, limit=limit)
 
-    def history(self, workspace_id: str, kind: MemoryKind, key: str) -> list[Memory]:
+    def history(
+        self, workspace_id: str, kind: MemoryKind, key: str, *, actor: ActorArg | None = None
+    ) -> list[Memory]:
+        self._authorize(actor or "reviewer", MemoryAction.REVIEW, workspace_id)
         return self._store.history(workspace_id, kind, normalize_key(key))
+
+    def get(self, workspace_id: str, memory_id: str, *, actor: ActorArg | None = None) -> Memory:
+        self._authorize(actor or "reviewer", MemoryAction.REVIEW, workspace_id)
+        return self._get(workspace_id, memory_id)
+
+
+def _clean(structured: Mapping[str, Any]) -> dict[str, Any]:
+    """Drop the manager-owned counter key: proposals and edits cannot set or carry it."""
+    return {k: v for k, v in structured.items() if k != FEEDBACK_KEY}
