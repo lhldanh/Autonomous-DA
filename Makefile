@@ -1,4 +1,4 @@
-.PHONY: install lint format typecheck test check up down api
+.PHONY: install lint format typecheck test check up down api migrate
 
 install:
 	uv sync --all-groups
@@ -28,3 +28,6 @@ down:
 
 api:
 	uv run uvicorn apps.api.main:app --reload
+
+migrate:
+	uv run alembic upgrade head
