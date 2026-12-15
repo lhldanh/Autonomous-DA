@@ -110,7 +110,7 @@ against both (the Postgres variant is marked `integration`).
 
 `Planner(model, max_steps=12, structured_output=False).plan(PlannerInput)` returns a `PlanResult`
 (tree, tokens, attempts). The model answers with a `PlanDraft` (hypotheses and steps only; it
-cannot set statuses or results). `PROMPT_VERSION` (`plan-v1`) is stored with every revision. The
+cannot set statuses or results). `PROMPT_VERSION` (`plan-v2`) is stored with every revision. The
 prompt tells the model to start from hypotheses, make each step one read-only SQL/aggregation,
 prefer few steps, state expected evidence, and use only tables in the schema slice.
 

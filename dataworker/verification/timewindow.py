@@ -68,7 +68,16 @@ _QUARTER_C = re.compile(
 _MONTH_YEAR = re.compile(
     rf"\b({_MON})\.?(?:\s+\d{{1,2}}(?:st|nd|rd|th)?)?,?\s+((?:19|20)\d{{2}})\b", re.IGNORECASE
 )
-_ISO_DAY = re.compile(r"\b((?:19|20)\d{2})-(\d{2})-(\d{2})\b")
+# A day that ends the period without belonging to it: "< 2018-01-01", "before 2018-01-01",
+# "2018-01-01 (exclusive)". Claims are clipped to a short length upstream, so a cut-off marker
+# ("(e...", "(exclu...") counts too.
+_EXCL_PREFIX = r"e(?:x(?:c(?:l(?:u(?:s(?:i(?:v(?:e)?)?)?)?)?)?)?)?"
+_ISO_DAY = re.compile(
+    r"(?P<pre><\s*|\b(?:before|until|prior to)\s+)?"
+    r"\b(?P<y>(?:19|20)\d{2})-(?P<m>\d{2})-(?P<d>\d{2})\b"
+    rf"(?P<post>\s*\(\s*{_EXCL_PREFIX}(?:\)|\.{{3}}|$)|\s+exclusive\b)?",
+    re.IGNORECASE,
+)
 _ISO_MONTH = re.compile(r"\b((?:19|20)\d{2})-(0[1-9]|1[0-2])\b(?!-)")
 _YEAR = re.compile(r"(?<![\w$.,-])((?:19|20)\d{2})(?![\w%]|[.,]\d)")
 
@@ -91,11 +100,13 @@ def claim_periods(text: str) -> list[Window]:
     take(_QUARTER_B, lambda m: _quarter(int(m.group(1)), int(m.group(2))))
     take(_QUARTER_C, lambda m: _quarter(int(m.group(2)), _ORD[m.group(1).lower()]))
     take(_MONTH_YEAR, lambda m: _month(int(m.group(2)), _MONTHS[m.group(1).lower().rstrip(".")]))
+    # An exclusive bound ends the period but is not part of it: it contributes the empty window
+    # [d, d), so the hull still reaches it without covering a day too many.
     take(
         _ISO_DAY,
         lambda m: Window(
-            (d := datetime(int(m.group(1)), int(m.group(2)), int(m.group(3)))),
-            d + timedelta(days=1),
+            (d := datetime(int(m["y"]), int(m["m"]), int(m["d"]))),
+            d if m["pre"] or m["post"] else d + timedelta(days=1),
         ),
     )
     take(_ISO_MONTH, lambda m: _month(int(m.group(1)), int(m.group(2))))

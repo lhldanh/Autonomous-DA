@@ -172,3 +172,28 @@ def test_index_restricts_to_catalog() -> None:
 def test_deterministic(linker: SchemaLinker) -> None:
     q = "revenue by product category"
     assert linker.link(q).render() == linker.link(q).render()
+
+
+def test_link_for_prompt_keeps_the_whole_small_schema(linker: SchemaLinker) -> None:
+    # t16/t26/t39: pruned slices dropped customers/sellers, customer_unique_id, order_status
+    sl = linker.link_for_prompt("Which categories had the most revenue?", "Top categories")
+    cols = sl.column_refs()
+    assert {"customers.customer_unique_id", "orders.order_status", "sellers.seller_state"} <= cols
+    assert sorted(sl.table_names) == sorted(linker.index.table_names)
+    assert sl.joins  # join hints cover every table
+    assert "customer_unique_id" in sl.render()
+
+
+def test_link_for_prompt_orders_tables_by_relevance_and_merges_texts(linker: SchemaLinker) -> None:
+    sl = linker.link_for_prompt("review score", "")
+    assert sl.table_names[0] == "order_reviews"
+    assert sl.question == "review score"
+
+
+def test_link_for_prompt_slices_a_schema_over_the_column_budget() -> None:
+    small = SchemaLinker(
+        SchemaIndex(CatalogDescriptions.olist()), LinkerConfig(full_schema_max_columns=10)
+    )
+    sl = small.link_for_prompt("average review score", "")
+    assert len(sl.tables) < len(small.index.table_names)
+    assert "order_reviews" in sl.table_names

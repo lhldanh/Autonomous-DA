@@ -23,7 +23,7 @@ from dataworker.repair.classify import Classification
 
 MAX_ERROR_CHARS = 600
 MAX_SQL_CHARS = 4_000
-MAX_SCHEMA_CHARS = 6_000
+MAX_SCHEMA_CHARS = 10_000  # the whole small schema with descriptions is ~8k chars
 MAX_QUESTION_CHARS = 1_000
 MAX_HISTORY_LINES = 5
 MAX_HISTORY_LINE_CHARS = 160

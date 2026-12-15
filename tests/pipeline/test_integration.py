@@ -222,3 +222,22 @@ def test_critic_is_off_by_default(make_pipeline):
 
     (verified,) = verified_events(pipe)
     assert verified.payload["critic"] is False and verified.payload["verdict"] == "pass"
+
+
+# -- accuracy regressions (docs/pipeline-failure-analysis.md) -------------------------------------
+def test_sql_and_planner_prompts_see_the_whole_small_schema_not_a_pruned_slice(make_pipeline):
+    """t16/t26/t39: the linker pruned customers/sellers and customer_unique_id/order_status away,
+    so the planner declared the question unanswerable. A narrow step must still see them."""
+    from dataworker.text2sql import SchemaLinker
+
+    model = new_model(plan=[ONE_STEP], generate=[sql_reply(COUNT_SQL)])
+    pipe = make_pipeline(model, linker=SchemaLinker.for_olist())
+
+    result = pipe.run("Which categories sold most to customers in SP from sellers outside SP?")
+
+    assert result.status == "succeeded"
+    for route, text in model.prompts:
+        assert "customers.customer_id" in text or "CREATE TABLE customers" in text, route
+        assert "customer_unique_id" in text, route
+        assert "CREATE TABLE sellers" in text and "seller_state" in text, route
+        assert "order_status" in text, route
