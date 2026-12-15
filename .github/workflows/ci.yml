@@ -39,6 +39,58 @@ jobs:
         env:
           DATABASE_URL: postgresql+psycopg://dataworker:dataworker@localhost:5432/dataworker
 
+  integration:
+    # Spark + JDBC contract tests (need Java and a real Postgres); slower, so a separate job.
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: dataworker
+          POSTGRES_PASSWORD: dataworker
+          POSTGRES_DB: dataworker
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U dataworker"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    env:
+      PGPASSWORD: dataworker
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+      - uses: actions/cache@v4
+        with:
+          path: ~/.ivy2.5.2
+          key: ivy-${{ hashFiles('dataworker/connectors/spark_session.py') }}
+      - run: uv sync --frozen --all-groups --extra spark
+      - name: Prepare roles and JDBC fixture
+        run: |
+          psql -h localhost -U dataworker -d dataworker -v ON_ERROR_STOP=1 -f infra/sql/00_roles.sql
+          psql -h localhost -U dataworker -d dataworker -v ON_ERROR_STOP=1 -f tests/connectors/jdbc_fixture.sql
+      - name: Integration tests (Spark files + JDBC)
+        shell: bash
+        run: |
+          set -o pipefail
+          uv run pytest -m integration -rs | tee integration.log
+          # A skip here means the Java/driver/Postgres setup is broken: fail instead of going green.
+          if grep -qi skipped integration.log; then echo "integration tests were skipped"; exit 1; fi
+        env:
+          DATABASE_URL: postgresql+psycopg://dataworker:dataworker@localhost:5432/dataworker
+          DW_TEST_JDBC_URL: jdbc:postgresql://localhost:5432/dataworker
+          DW_TEST_JDBC_USER: analyst_ro
+          DW_TEST_JDBC_PASSWORD: analyst_ro
+          DW_TEST_JDBC_SCHEMA: dwtest
+
   docker:
     runs-on: ubuntu-latest
     steps:
