@@ -71,9 +71,15 @@ def create_app(
             allow_credentials=False,
             max_age=600,
         )
-    if hub is not None:  # outermost: also covers CORS preflights and error responses
-        app.add_middleware(BodyLimitMiddleware, max_bytes=cfg.max_request_bytes)
-        app.add_middleware(SecurityHeadersMiddleware)
+    # Outermost (also covers CORS preflights and error responses), in live mode as well as in the
+    # replay demo: a body is otherwise read in full before validation, and the console and API
+    # answers would carry no nosniff / no-store / referrer headers. In live mode the cap leaves
+    # room for the longest objective the settings allow (4 bytes per character in UTF-8).
+    body_cap = cfg.max_request_bytes
+    if not cfg.demo_replay_only:
+        body_cap = max(body_cap, 4 * cfg.max_objective_chars + 4096)
+    app.add_middleware(BodyLimitMiddleware, max_bytes=body_cap)
+    app.add_middleware(SecurityHeadersMiddleware)
 
     # --- helpers ---
     def writable(request: Request) -> None:
@@ -217,7 +223,11 @@ def create_app(
             return service.events_page(run.id, after, limit)
         cursor = 0
         if last_event_id:
-            if not last_event_id.isdigit():
+            # ASCII digits only (str.isdigit also accepts "²"), and bounded: int() of a very long
+            # digit string raises, which would be a 500.
+            if not (
+                last_event_id.isascii() and last_event_id.isdigit() and len(last_event_id) <= 18
+            ):
                 raise ApiError(400, "invalid_last_event_id", "Last-Event-ID must be an event seq")
             cursor = int(last_event_id)
         if replayed and hub is not None:

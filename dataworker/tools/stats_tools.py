@@ -172,9 +172,12 @@ def _norm(label: object) -> str:
 
 
 def register_stats_tools(registry: ToolRegistry, store: ArtifactStore) -> None:
-    def load(artifact_id: str) -> tuple[pl.DataFrame, list[str]]:
+    def load(artifact_id: str, run_id: str) -> tuple[pl.DataFrame, list[str]]:
         warnings: list[str] = []
         try:
+            # An artifact of another run is "not found", same message as a missing one.
+            if not store.read_provenance(artifact_id).query_id.startswith(f"{run_id}-"):
+                raise FileNotFoundError(artifact_id)
             df = store.read_table(artifact_id)
         except (FileNotFoundError, ValueError, OSError) as exc:
             raise ToolHandlerError(
@@ -215,7 +218,7 @@ def register_stats_tools(registry: ToolRegistry, store: ArtifactStore) -> None:
         return s
 
     def describe_data(args: DescribeArgs, ctx: ToolCallContext) -> DescribeResult:
-        df, warns = load(args.artifact_id)
+        df, warns = load(args.artifact_id, ctx.run_id)
         values = column(df, args.column, numeric=True).to_list()
         try:
             desc, w = _quiet(stats.describe(values))
@@ -239,7 +242,7 @@ def register_stats_tools(registry: ToolRegistry, store: ArtifactStore) -> None:
         )
 
     def correlation(args: CorrelationArgs, ctx: ToolCallContext) -> CorrelationToolResult:
-        df, warns = load(args.artifact_id)
+        df, warns = load(args.artifact_id, ctx.run_id)
         xs = column(df, args.x, numeric=True).to_list()
         ys = column(df, args.y, numeric=True).to_list()
         try:
@@ -255,7 +258,7 @@ def register_stats_tools(registry: ToolRegistry, store: ArtifactStore) -> None:
         )
 
     def linear_regression(args: RegressionArgs, ctx: ToolCallContext) -> RegressionToolResult:
-        df, warns = load(args.artifact_id)
+        df, warns = load(args.artifact_id, ctx.run_id)
         xs = column(df, args.x, numeric=True).to_list()
         ys = column(df, args.y, numeric=True).to_list()
         try:
@@ -271,7 +274,7 @@ def register_stats_tools(registry: ToolRegistry, store: ArtifactStore) -> None:
         )
 
     def compare_groups(args: CompareArgs, ctx: ToolCallContext) -> CompareResult:
-        df, warns = load(args.artifact_id)
+        df, warns = load(args.artifact_id, ctx.run_id)
         values = column(df, args.value_column, numeric=True)
         groups = column(df, args.group_column, numeric=False)
         labels = [_norm(g) for g in groups.to_list()]
@@ -328,7 +331,7 @@ def register_stats_tools(registry: ToolRegistry, store: ArtifactStore) -> None:
         )
 
     def chi_square(args: ChiSquareArgs, ctx: ToolCallContext) -> ChiSquareToolResult:
-        df, warns = load(args.artifact_id)
+        df, warns = load(args.artifact_id, ctx.run_id)
         ca = column(df, args.column_a, numeric=False)
         cb = column(df, args.column_b, numeric=False)
         counts: dict[tuple[str, str], int] = {}

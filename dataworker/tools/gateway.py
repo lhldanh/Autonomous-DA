@@ -139,7 +139,9 @@ class PolicyGateway:
         Pass the model's own tool-call id as ``call_id`` so a replayed call after resume maps to
         the same events (the sink deduplicates on run id + call id).
         """
-        call_id = self._call_id(call_id)
+        call_id = run_ctx.distinct_call_id(
+            self._call_id(call_id), self._fingerprint(agent, phase, tool_name, raw_args)
+        )
         ph = self._phase(phase)
         phase_name = ph.value if ph else str(phase)[:32]
         base = {"tool": str(tool_name)[:64], "agent": agent, "phase": phase_name}
@@ -342,6 +344,15 @@ class PolicyGateway:
             return Phase(phase)
         except ValueError:
             return None
+
+    @staticmethod
+    def _fingerprint(agent: Any, phase: Any, tool_name: Any, raw_args: Any) -> str:
+        try:
+            args = raw_args if isinstance(raw_args, str) else json.dumps(raw_args, sort_keys=True)
+        except (TypeError, ValueError, RecursionError):
+            args = repr(type(raw_args))
+        text = f"{agent}\x00{phase}\x00{tool_name}\x00{args}"
+        return hashlib.sha256(text.encode("utf-8", errors="replace")).hexdigest()
 
     @staticmethod
     def _call_id(call_id: str | None) -> str:

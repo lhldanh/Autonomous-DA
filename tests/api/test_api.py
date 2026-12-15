@@ -391,7 +391,7 @@ def test_objective_length_cap(env: Env):
     assert post_run(client, "x" * 50).status_code == 202
     r = post_run(client, "x" * 51)
     assert r.status_code == 422 and r.json()["error"]["code"] == "objective_too_long"
-    assert post_run(client, "x" * 20_000).status_code == 422  # hard model cap
+    assert post_run(client, "x" * 20_000).status_code in (413, 422)  # body cap / model cap
 
 
 def test_unknown_and_malformed_ids(env: Env):
