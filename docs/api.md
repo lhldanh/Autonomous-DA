@@ -81,7 +81,7 @@ Every error is `{"error": {"code": "...", "message": "..."}}`.
 | Status | Code | When |
 |---|---|---|
 | 400 | `invalid_last_event_id` | `Last-Event-ID` is not a number |
-| 403 | `demo_replay_only` | POST `/runs`, cancel, answer or resume with `DEMO_REPLAY_ONLY=true` |
+| 403 | `demo_replay_only` | POST `/runs`, cancel, answer or resume with `DEMO_REPLAY_ONLY=true` (answer and cancel of a replay session id are allowed) |
 | 404 | `run_not_found`, `artifact_not_found`, `not_found` | unknown or malformed run id; artifact not in this run; unknown route |
 | 405 | `method_not_allowed` | wrong method |
 | 409 | `not_waiting_for_answer`, `not_resumable` | answer to a run that is not paused or is executing; resume of a finished run |
@@ -93,7 +93,7 @@ Every error is `{"error": {"code": "...", "message": "..."}}`.
 
 `DEMO_REPLAY_ONLY` (false), `CORS_ORIGINS` (comma-separated, empty = CORS off; credentials never
 allowed), `MAX_OBJECTIVE_CHARS`, `RATE_LIMIT_PER_MINUTE`, `TRUST_FORWARDED_FOR` (use the first
-`X-Forwarded-For` address as the client IP; only behind a trusted proxy), `SSE_HEARTBEAT_S`,
+`X-Forwarded-For` address as the client IP; only behind a trusted proxy), `REPLAY_*` and `MAX_REQUEST_BYTES` (`docs/replay.md`), `SSE_HEARTBEAT_S`,
 `SSE_POLL_S`, `SSE_MAX_S`, `ARTIFACTS_DIR` (`.dataworker/artifacts`), `MAX_CONCURRENT_RUNS` (4).
 Model, database and Spark settings are the existing `Settings` (`DATABASE_URL`, `LLM_*`).
 
@@ -106,5 +106,5 @@ process-local sliding window. Replace it for several workers.
   its `clarification_asked` event and, on `answer`, its pipeline is rebuilt from the factory (so the
   production checkpointer must be Postgres; with the in-memory saver the answer is lost).
 * Cancel does not interrupt a running node (see `docs/run-events.md`).
-* Replay of recorded demo runs is not part of this API yet; `DEMO_REPLAY_ONLY` only turns the
-  write endpoints off.
+* `DEMO_REPLAY_ONLY` turns the write endpoints off and serves recorded runs instead:
+  `GET/POST /demo/runs` and replay sessions behind the same `/runs/{id}` routes (`docs/replay.md`).

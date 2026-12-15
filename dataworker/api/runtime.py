@@ -104,6 +104,39 @@ def build_default_deps(api: ApiSettings, core: Settings | None = None) -> ApiDep
     )
 
 
+class ReplayOnlyError(RuntimeError):
+    """Something tried to use a live dependency on a replay-only server."""
+
+
+class _Inert:
+    """Stands in for a live dependency. Every use fails loudly, except looking a run up, which
+    finds nothing (so `GET /runs/<unknown id>` is a plain 404)."""
+
+    def __init__(self, what: str) -> None:
+        self._what = what
+
+    def get_run(self, run_id: str) -> object:
+        raise LookupError(run_id)
+
+    def __getattr__(self, name: str) -> object:
+        raise ReplayOnlyError(f"{self._what}.{name} is not available in replay-only mode")
+
+
+def build_replay_only_deps() -> ApiDeps:
+    """Dependencies for `DEMO_REPLAY_ONLY`: no Postgres, Spark, model or artifact files."""
+
+    def no_pipeline(run_id: str, options: RunOptions) -> Pipeline:
+        raise ReplayOnlyError("pipeline_factory is not available in replay-only mode")
+
+    return ApiDeps(
+        pipeline_factory=no_pipeline,
+        runs=_Inert("runs"),  # type: ignore[arg-type]
+        sink=_Inert("sink"),  # type: ignore[arg-type]
+        artifacts=_Inert("artifacts"),  # type: ignore[arg-type]
+    )
+
+
 def create_default_app() -> FastAPI:
     api = ApiSettings()
-    return create_app(build_default_deps(api), api)
+    deps = build_replay_only_deps() if api.demo_replay_only else build_default_deps(api)
+    return create_app(deps, api)
