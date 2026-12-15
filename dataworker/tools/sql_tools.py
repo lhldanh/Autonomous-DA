@@ -34,8 +34,9 @@ from dataworker.tools.spec import (
 TOOLBOX = "sql"
 _DATA_PHASES = frozenset({Phase.EXPLORE, Phase.EXECUTE, Phase.VERIFY})
 _SCHEMA_PHASES = _DATA_PHASES | {Phase.PLAN}
-_INVESTIGATORS = frozenset({Agent.INVESTIGATOR})
-_SCHEMA_AGENTS = frozenset({Agent.INVESTIGATOR, Agent.PLANNER})
+# The verifier re-derives a finding with its own read-only queries (verification/agent.py).
+_INVESTIGATORS = frozenset({Agent.INVESTIGATOR, Agent.VERIFIER})
+_SCHEMA_AGENTS = frozenset({Agent.INVESTIGATOR, Agent.PLANNER, Agent.VERIFIER})
 
 TableName = Annotated[str, StringConstraints(pattern=r"^[A-Za-z_][A-Za-z0-9_]{0,127}$")]
 MAX_SQL_CHARS = 8_000
