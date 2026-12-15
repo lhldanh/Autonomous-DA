@@ -1,11 +1,5 @@
-from fastapi import FastAPI
+"""Container entrypoint (``uvicorn apps.api.main:app``): the app lives in `dataworker.api`."""
 
-from dataworker.config import get_settings
+from dataworker.api import app
 
-app = FastAPI(title="DataWorker")
-
-
-@app.get("/health")
-def health() -> dict[str, object]:
-    settings = get_settings()
-    return {"status": "ok", "demo_mode": settings.demo_mode}
+__all__ = ["app"]

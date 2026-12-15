@@ -1,0 +1,218 @@
+"""`create_app(deps)`: the HTTP surface. See docs/api.md."""
+
+from __future__ import annotations
+
+import json
+import re
+import time
+from collections.abc import AsyncIterator, Iterator
+from contextlib import asynccontextmanager
+from typing import Annotated
+
+from fastapi import Depends, FastAPI, Header, Query, Request
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import StreamingResponse
+
+from dataworker.api.errors import ApiError, install_error_handlers
+from dataworker.api.models import (
+    AnswerRequest,
+    ArtifactDetail,
+    ArtifactList,
+    CancelResponse,
+    CreateRunRequest,
+    EventsPage,
+    RunAccepted,
+    RunView,
+)
+from dataworker.api.ratelimit import InMemoryRateLimiter
+from dataworker.api.service import ApiDeps, ConflictError, RunService, ThreadRunner
+from dataworker.api.settings import ApiSettings
+from dataworker.db.models import AnalysisRun
+
+_RUN_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+_ARTIFACT_ID = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
+SSE_HEADERS = {"Cache-Control": "no-cache", "X-Accel-Buffering": "no", "Connection": "keep-alive"}
+
+
+def create_app(deps: ApiDeps, settings: ApiSettings | None = None) -> FastAPI:
+    cfg = settings or ApiSettings()
+    runner = deps.runner or ThreadRunner(cfg.max_concurrent_runs)
+    limiter = deps.rate_limiter or InMemoryRateLimiter(cfg.rate_limit_per_minute)
+    service = RunService(deps, runner)
+
+    @asynccontextmanager
+    async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+        yield
+        if isinstance(runner, ThreadRunner):
+            runner.shutdown()
+        if deps.on_shutdown is not None:
+            deps.on_shutdown()
+
+    app = FastAPI(title="DataWorker API", version="0.1.0", lifespan=lifespan)
+    app.state.service = service
+    install_error_handlers(app)
+    if origins := cfg.cors_origin_list:
+        app.add_middleware(
+            CORSMiddleware,
+            allow_origins=origins,
+            allow_methods=["GET", "POST", "OPTIONS"],
+            allow_headers=["Content-Type", "Last-Event-ID"],
+            allow_credentials=False,
+        )
+
+    # --- helpers ---
+    def writable() -> None:
+        if cfg.demo_replay_only:
+            raise ApiError(403, "demo_replay_only", "this server is read-only (replay demo)")
+
+    def client_key(request: Request) -> str:
+        if cfg.trust_forwarded_for and (fwd := request.headers.get("x-forwarded-for")):
+            return fwd.split(",")[0].strip()
+        return request.client.host if request.client else "unknown"
+
+    def load(run_id: str) -> AnalysisRun:
+        run = service.find(run_id) if _RUN_ID.fullmatch(run_id) else None
+        if run is None:
+            raise ApiError(404, "run_not_found", "no such run")
+        return run
+
+    def links(run_id: str) -> dict[str, str]:
+        base = f"/runs/{run_id}"
+        return {"self": base, "events": f"{base}/events", "artifacts": f"{base}/artifacts"}
+
+    # --- health ---
+    @app.get("/healthz")
+    @app.get("/health", include_in_schema=False)
+    def healthz() -> dict[str, object]:
+        return {"status": "ok", "demo_replay_only": cfg.demo_replay_only}
+
+    # --- runs ---
+    @app.post(
+        "/runs", status_code=202, response_model=RunAccepted, dependencies=[Depends(writable)]
+    )
+    def create_run(body: CreateRunRequest, request: Request) -> RunAccepted:
+        if len(body.objective) > cfg.max_objective_chars:
+            raise ApiError(
+                422,
+                "objective_too_long",
+                f"objective is {len(body.objective)} characters; the limit is "
+                f"{cfg.max_objective_chars}",
+            )
+        if (retry := limiter.hit(client_key(request))) is not None:
+            raise ApiError(
+                429,
+                "rate_limited",
+                "too many runs started; retry later",
+                headers={"Retry-After": str(max(int(retry) + 1, 1))},
+            )
+        run, created = service.start(body.objective, body.options, body.idempotency_key)
+        return RunAccepted(
+            run_id=run.id, status=service.api_status(run), created=created, links=links(run.id)
+        )
+
+    @app.get("/runs/{run_id}", response_model=RunView)
+    def get_run(run_id: str) -> RunView:
+        return service.view(load(run_id))
+
+    @app.post(
+        "/runs/{run_id}/cancel", response_model=CancelResponse, dependencies=[Depends(writable)]
+    )
+    def cancel_run(run_id: str) -> CancelResponse:
+        run = load(run_id)
+        return CancelResponse(run_id=run.id, status=service.cancel(run))
+
+    @app.post(
+        "/runs/{run_id}/answer",
+        status_code=202,
+        response_model=CancelResponse,
+        dependencies=[Depends(writable)],
+    )
+    def answer_run(run_id: str, body: AnswerRequest) -> CancelResponse:
+        run = load(run_id)
+        try:
+            service.answer(run, body.answer)
+        except ConflictError as exc:
+            raise ApiError(409, "not_waiting_for_answer", str(exc)) from exc
+        return CancelResponse(run_id=run.id, status="running")
+
+    @app.post(
+        "/runs/{run_id}/resume",
+        status_code=202,
+        response_model=CancelResponse,
+        dependencies=[Depends(writable)],
+    )
+    def resume_run(run_id: str) -> CancelResponse:
+        run = load(run_id)
+        try:
+            service.resume(run)
+        except ConflictError as exc:
+            raise ApiError(409, "not_resumable", str(exc)) from exc
+        return CancelResponse(run_id=run.id, status="running")
+
+    # --- events ---
+    @app.get("/runs/{run_id}/events", response_model=None)
+    def run_events(
+        run_id: str,
+        after: Annotated[int | None, Query(ge=0)] = None,
+        limit: Annotated[int, Query(ge=1, le=1000)] = 200,
+        last_event_id: Annotated[str | None, Header()] = None,
+    ) -> EventsPage | StreamingResponse:
+        run = load(run_id)
+        if after is not None:  # JSON polling variant
+            return service.events_page(run.id, after, limit)
+        cursor = 0
+        if last_event_id:
+            if not last_event_id.isdigit():
+                raise ApiError(400, "invalid_last_event_id", "Last-Event-ID must be an event seq")
+            cursor = int(last_event_id)
+        return StreamingResponse(
+            _sse(run.id, cursor), media_type="text/event-stream", headers=SSE_HEADERS
+        )
+
+    def _sse(run_id: str, cursor: int) -> Iterator[str]:
+        started = last_write = time.monotonic()
+        yield "retry: 3000\n\n"
+        while True:
+            run = service.deps.runs.get_run(run_id)
+            status, stopped = service.stopped(run)  # status before events: nothing is missed
+            rows = service.events_after(run_id, cursor)
+            for e in rows:
+                data = service.event_view(e).model_dump_json()
+                yield f"id: {e.seq}\nevent: run_event\ndata: {data}\n\n"
+                cursor = e.seq
+            now = time.monotonic()
+            if rows:
+                last_write = now
+            if stopped or now - started >= cfg.sse_max_s:
+                reason = status if stopped else "timeout"
+                end = json.dumps({"status": status, "reason": reason, "last_seq": cursor})
+                yield f"event: end\ndata: {end}\n\n"
+                return
+            if now - last_write >= cfg.sse_heartbeat_s:
+                yield ": heartbeat\n\n"
+                last_write = now
+            time.sleep(cfg.sse_poll_s)
+
+    # --- artifacts ---
+    @app.get("/runs/{run_id}/artifacts", response_model=ArtifactList)
+    def list_artifacts(run_id: str) -> ArtifactList:
+        return service.list_artifacts(load(run_id).id)
+
+    @app.get("/runs/{run_id}/artifacts/{artifact_id}", response_model=ArtifactDetail)
+    def get_artifact(
+        run_id: str,
+        artifact_id: str,
+        limit: Annotated[int | None, Query(ge=1)] = None,
+    ) -> ArtifactDetail:
+        run = load(run_id)
+        if not _ARTIFACT_ID.fullmatch(artifact_id) or not service.owns_artifact(
+            run.id, artifact_id
+        ):
+            raise ApiError(404, "artifact_not_found", "no such artifact in this run")
+        rows = min(limit or cfg.artifact_preview_rows, cfg.artifact_preview_max_rows)
+        try:
+            return service.artifact_detail(run.id, artifact_id, rows)
+        except (OSError, ValueError, KeyError) as exc:
+            raise ApiError(404, "artifact_not_found", "artifact data is not available") from exc
+
+    return app
