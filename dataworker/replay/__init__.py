@@ -11,7 +11,7 @@ from dataworker.replay.engine import (
     Snapshot,
     match_option,
 )
-from dataworker.replay.guard import BodyLimitMiddleware, SecurityHeadersMiddleware
+from dataworker.replay.guard import BodyLimitMiddleware, SecurityHeadersMiddleware, console_csp
 from dataworker.replay.sessions import (
     ReplaySession,
     ReplaySessions,
@@ -50,5 +50,6 @@ __all__ = [
     "Step",
     "UnknownSpeed",
     "build_script",
+    "console_csp",
     "match_option",
 ]

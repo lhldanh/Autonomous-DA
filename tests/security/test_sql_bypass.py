@@ -127,24 +127,18 @@ def test_rejection_messages_do_not_echo_the_payload() -> None:
         assert secret not in text
 
 
-# -- documented residuals: accepted on purpose, harmless by other layers ----------------------
+# -- documented residuals: accepted on purpose, harmless by other layers (SEC-04/05 are closed:
+# see test_sql_cost_and_functions.py) ----------------------
 # They are asserted so that a change in behaviour is a visible decision (docs/security-findings.md).
 
 
 @pytest.mark.parametrize(
     "sql",
     [
-        # function names the guard cannot know: unregistered ones fail inside Spark (SEC-04)
-        "SELECT my_udf(1)",
-        # resource use is bounded by the executor's timeout, row cap and cost gate (SEC-05)
-        "SELECT * FROM range(1000000000000)",
-        "SELECT count(*) FROM range(100000) a CROSS JOIN range(100000) b",
-        "SELECT repeat('a', 2000000000)",
-        # identity and error functions carry no data
-        "SELECT current_user",
-        "SELECT assert_true(false)",
         # a hint argument is a name Spark resolves against the query's own relations
         "SELECT /*+ BROADCAST(`/x`) */ 1",
+        # sizes that depend on data are not decidable statically: left to the execution budget
+        "SELECT explode(sequence(1, max(order_id))) FROM orders",
     ],
 )
 def test_documented_residuals_are_accepted(sql: str) -> None:

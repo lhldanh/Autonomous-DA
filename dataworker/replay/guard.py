@@ -6,7 +6,7 @@ Pure ASGI (no framework imports) so they also run under the test client and uvic
 from __future__ import annotations
 
 import json
-from collections.abc import Awaitable, Callable, MutableMapping
+from collections.abc import Awaitable, Callable, MutableMapping, Sequence
 from typing import Any
 
 Scope = MutableMapping[str, Any]
@@ -21,6 +21,35 @@ SECURITY_HEADERS: dict[str, str] = {
     "Cross-Origin-Resource-Policy": "cross-origin",  # the UI may be on another origin (CORS)
     "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
 }
+
+# Content-Security-Policy of the static console (SEC-08). No inline script or style attribute and
+# no `eval`: scripts are same-origin modules, styles come from app.css (the code only sets
+# properties through the CSSOM, which CSP allows). The only third party is Google Fonts.
+# `connect_src` extends `connect-src` for a console that talks to another API origin (`?api=`).
+_FONT_STYLES = "https://fonts.googleapis.com"
+_FONT_FILES = "https://fonts.gstatic.com"
+
+
+def console_csp(connect_src: Sequence[str] = ()) -> str:
+    connect = " ".join(["'self'", *connect_src])
+    return "; ".join(
+        [
+            "default-src 'self'",
+            "script-src 'self'",
+            f"style-src 'self' {_FONT_STYLES}",
+            f"font-src 'self' {_FONT_FILES}",
+            "img-src 'self' data:",
+            f"connect-src {connect}",
+            "object-src 'none'",
+            "base-uri 'none'",
+            "form-action 'self'",
+            "frame-ancestors 'none'",
+        ]
+    )
+
+
+# The interactive API docs load their assets from a CDN and run an inline bootstrap script.
+CSP_EXEMPT_PREFIXES = ("/docs", "/redoc")
 
 
 async def _send_413(send: Send, limit: int) -> None:
@@ -94,21 +123,35 @@ class BodyLimitMiddleware:
 class SecurityHeadersMiddleware:
     """Adds fixed hardening headers; JSON/API responses without a cache policy get `no-store`."""
 
-    def __init__(self, app: ASGIApp, headers: dict[str, str] | None = None) -> None:
+    def __init__(
+        self,
+        app: ASGIApp,
+        headers: dict[str, str] | None = None,
+        csp: str | None = None,
+    ) -> None:
         self.app = app
         self._headers = [
             (k.lower().encode(), v.encode()) for k, v in (headers or SECURITY_HEADERS).items()
         ]
+        self._csp = csp.encode() if csp else None
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
 
+        exempt = scope.get("path", "").startswith(CSP_EXEMPT_PREFIXES)
+
         async def wrapped(message: Message) -> None:
             if message["type"] == "http.response.start":
                 present = {k.lower() for k, _ in message.get("headers", [])}
                 extra = [(k, v) for k, v in self._headers if k not in present]
+                if (
+                    self._csp is not None
+                    and not exempt
+                    and b"content-security-policy" not in present
+                ):
+                    extra.append((b"content-security-policy", self._csp))
                 if b"cache-control" not in present:
                     extra.append((b"cache-control", b"no-store"))
                 message = {**message, "headers": [*message.get("headers", []), *extra]}

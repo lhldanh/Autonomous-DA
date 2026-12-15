@@ -336,14 +336,52 @@ def test_static_mount_is_get_only(env: Env) -> None:
     assert c.put("/index.html").status_code in (404, 405)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="SEC-09: the console mount serves its own tests and package.json (security-findings)",
-)
 def test_dev_and_test_files_are_not_published_with_the_console(env: Env) -> None:
     c = env.client()
     assert c.get("/package.json").status_code == 404
     assert c.get("/test/render.test.mjs").status_code == 404
+    assert c.get("/contract.json").status_code == 404
+    assert c.get("/test/").status_code == 404
+
+
+@pytest.mark.parametrize(
+    "path", ["/index.html", "/app.js", "/app.css", "/mock.js", "/fixture.js", "/api.js", "/"]
+)
+def test_console_assets_are_still_served(env: Env, path: str) -> None:
+    assert env.client().get(path).status_code == 200
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/app.js.map",
+        "/.hidden.js",
+        "/assets/.env",
+        "/assets/icons/../../package.json",
+        "/test/contract.mjs",
+        "/assets/icons/evil.js",
+        "/package-lock.json",
+        "/app.test.js",
+        "/%70ackage.json",
+    ],
+)
+def test_static_allowlist_rejects_everything_else(env: Env, path: str) -> None:
+    assert env.client().get(path).status_code in (400, 404)
+
+
+def test_every_file_shipped_with_the_console_is_classified() -> None:
+    """A new file in dataworker/web/ is either served on purpose or not served on purpose."""
+    from dataworker.api.static import WEB_DIR, is_public_asset
+
+    not_served = {"package.json", "contract.json"}
+    for f in WEB_DIR.rglob("*"):
+        if not f.is_file() or "__pycache__" in f.parts:
+            continue
+        rel = f.relative_to(WEB_DIR).as_posix()
+        if rel.startswith("test/") or rel in not_served:
+            assert not is_public_asset(rel), rel
+        else:
+            assert is_public_asset(rel), rel
 
 
 # -- response headers -------------------------------------------------------------------------
@@ -358,13 +396,39 @@ def test_every_response_carries_the_security_headers_in_both_modes(env: Env, ser
         assert c.get("/healthz").headers["cache-control"] == "no-store"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="SEC-08: no Content-Security-Policy or frame-ancestors on the console",
-)
 def test_console_has_a_content_security_policy(env: Env) -> None:
     h = env.client().get("/").headers
-    assert "content-security-policy" in h
+    csp = {d.split()[0]: d.split()[1:] for d in h["content-security-policy"].split("; ")}
+    assert csp["default-src"] == ["'self'"] and csp["frame-ancestors"] == ["'none'"]
+    assert csp["script-src"] == ["'self'"]  # no inline script, no eval
+    assert "'unsafe-inline'" not in h["content-security-policy"]
+    assert "'unsafe-eval'" not in h["content-security-policy"]
+    assert csp["object-src"] == ["'none'"] and csp["base-uri"] == ["'none'"]
+    assert h["referrer-policy"] == "no-referrer" and "camera=()" in h["permissions-policy"]
+
+
+def test_csp_can_be_extended_for_a_remote_api_but_not_injected(env: Env) -> None:
+    h = (
+        env.client(csp_connect_src="https://api.example.com,'unsafe-inline';script-src,*")
+        .get("/")
+        .headers
+    )
+    assert "connect-src 'self' https://api.example.com;" in h["content-security-policy"]
+    assert "unsafe-inline" not in h["content-security-policy"]
+
+
+def test_api_docs_are_not_broken_by_the_console_csp(env: Env) -> None:
+    assert "content-security-policy" not in env.client().get("/docs").headers
+
+
+def test_console_html_has_no_inline_script_handler_or_style() -> None:
+    import re
+
+    from dataworker.api.static import WEB_DIR
+
+    html = (WEB_DIR / "index.html").read_text()
+    assert not re.search(r"<script(?![^>]*\ssrc=)", html)  # every script is external
+    assert not re.search(r"\s(on[a-z]+|style)=", html) and "<style" not in html
 
 
 def test_error_bodies_do_not_leak_internals(env: Env, tmp_path: Path) -> None:
@@ -381,10 +445,6 @@ def test_error_bodies_do_not_leak_internals(env: Env, tmp_path: Path) -> None:
 # -- stream exhaustion (finding) -----------------------------------------------------------------
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="SEC-10: no cap on concurrent SSE streams; each holds a worker until sse_max_s",
-)
 def test_settings_cap_concurrent_event_streams() -> None:
     assert any(
         "sse" in name and (("max" in name and "stream" in name) or "concurrent" in name)

@@ -228,5 +228,5 @@ LEGITIMATE = [
     "SELECT * FROM orders o JOIN customers c ON o.order_id = c.customer_id",
     "SELECT * FROM range(10)",
     "SELECT * FROM orders LATERAL VIEW explode(tags) t AS tag",
-    "SELECT /*+ BROADCAST(c) */ * FROM orders o JOIN customers c ON 1 = 1",
+    "SELECT /*+ BROADCAST(c) */ * FROM orders o JOIN customers c ON o.order_id = c.customer_id",
 ]
