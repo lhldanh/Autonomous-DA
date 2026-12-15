@@ -123,7 +123,11 @@ class PolicyGateway:
                 EventType.TOOL_CALL,
                 call_id,
                 agent,
-                {**base, "call_id": call_id, "args": self._args_for_event(raw_args)},
+                {
+                    **base,
+                    "call_id": call_id,
+                    "args": self._redacted(tool_name, "args", self._args_for_event(raw_args)),
+                },
             )
         except Exception:
             log.exception("tool_call event could not be recorded; refusing the call")
@@ -248,14 +252,16 @@ class PolicyGateway:
 
         if spec.rows_of is not None:
             ctx.charge_rows(spec.rows_of(result))
-        data, truncated = cap_data(result.model_dump(mode="json"), self.max_result_bytes)
-        artifact = data.get("artifact_id")
+        full = result.model_dump(mode="json")
+        data, truncated = cap_data(full, self.max_result_bytes)
+        # Collected from the full result so a cut preview does not lose the ids.
+        ids = [full.get("artifact_id"), *(full.get("artifact_ids") or [])]
         return ToolResult(
             tool=name,
             call_id=call_id,
             data=data,
             truncated=truncated,
-            artifact_ids=[artifact] if isinstance(artifact, str) else [],
+            artifact_ids=list(dict.fromkeys(i for i in ids if isinstance(i, str))),
         )
 
     def _too_large(self, name: str, call_id: str) -> ToolError:
@@ -290,6 +296,24 @@ class PolicyGateway:
         if len(call_id) > 64 or not call_id.isprintable():
             return "h" + hashlib.sha256(call_id.encode()).hexdigest()[:24]
         return call_id
+
+    def _redacted(self, tool_name: Any, kind: str, payload: Any) -> Any:
+        """Apply the tool's ``redact_event`` hook, failing closed to a placeholder."""
+        spec = self.registry.find(tool_name) if isinstance(tool_name, str) else None
+        if spec is None or spec.redact_event is None:
+            return payload
+        try:
+            if isinstance(payload, str):  # unparsed arguments: JSON if possible
+                try:
+                    payload = json.loads(payload)
+                except ValueError:
+                    return {"redacted": True, "reason": "arguments were not valid JSON"}
+            if not isinstance(payload, dict):
+                return {"redacted": True}
+            return spec.redact_event(kind, payload)
+        except Exception:
+            log.exception("redact_event failed for tool %s", spec.name)
+            return {"redacted": True, "reason": "redaction failed"}
 
     def _args_for_event(self, raw_args: Any) -> Any:
         try:
@@ -333,11 +357,14 @@ class PolicyGateway:
                     "call_id": call_id,
                     "truncated": outcome.truncated,
                     "artifact_ids": outcome.artifact_ids,
-                    "data": outcome.data,
+                    "data": self._redacted(base["tool"], "data", outcome.data),
                 }
                 self._emit(ctx, EventType.TOOL_RESULT, call_id, agent, payload)
             else:
-                payload = {**base, **outcome.model_dump(exclude_none=True)}
+                payload = {
+                    **base,
+                    **self._redacted(base["tool"], "error", outcome.model_dump(exclude_none=True)),
+                }
                 self._emit(ctx, EventType.ERROR, call_id, agent, payload)
         except Exception:
             log.exception("could not record the outcome of tool call %s", call_id)
