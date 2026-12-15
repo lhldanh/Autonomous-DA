@@ -6,16 +6,23 @@ and every caveat the pipeline knows about.
 from __future__ import annotations
 
 import contextlib
+import math
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass
+from decimal import Decimal
 from typing import Any
 
 from dataworker.execution import ArtifactStore
 from dataworker.planning import PlanStep, PlanTree, StepStatus
+from dataworker.verification import FindingEvidence, audit_report
 
 HEAD_ROWS = 5
 MAX_CELL = 40
-SUMMARY_COLS = 6
+SUMMARY_COLS = 8
+SUMMARY_ROWS = 5
+MAX_SUMMARY = 300  # the orchestrator's FindingRef.claim cap
+_NUMERIC_TEXT = re.compile(r"^-?(?:0|[1-9]\d*)(?:\.\d+)?$")
 
 
 @dataclass(frozen=True)
@@ -67,10 +74,32 @@ def load_evidence(
     return out, missing
 
 
-def _cell(value: Any) -> str:
-    text = "" if value is None else str(value)
-    text = " ".join(text.split()).replace("|", "\\|")
-    return text if len(text) <= MAX_CELL else text[: MAX_CELL - 3] + "..."
+def format_value(value: Any) -> str:
+    """A cell as the report prints it: thousands separators, 2 decimals (4 below 1), so that a
+    sentence quoting it can be traced back to the artifact (verification matches within half a
+    unit of the last printed digit)."""
+    if value is None:
+        return ""
+    if isinstance(value, bool):
+        return str(value).lower()
+    if isinstance(value, str) and _NUMERIC_TEXT.match(value):  # Decimals arrive as text
+        value = Decimal(value) if "." in value else int(value)
+    if isinstance(value, Decimal):
+        value = float(value)
+    if isinstance(value, int):
+        return f"{value:,}"
+    if isinstance(value, float):
+        if not math.isfinite(value):
+            return str(value)
+        if value.is_integer() and abs(value) < 1e15:
+            return f"{int(value):,}"
+        return f"{value:,.2f}" if abs(value) >= 1 else f"{value:.4f}"
+    return str(value)
+
+
+def _cell(value: Any, limit: int = MAX_CELL) -> str:
+    text = " ".join(format_value(value).split()).replace("|", "\\|")
+    return text if len(text) <= limit else text[: limit - 3] + "..."
 
 
 def markdown_table(columns: Sequence[str], rows: Sequence[Sequence[Any]]) -> str:
@@ -84,17 +113,38 @@ def markdown_table(columns: Sequence[str], rows: Sequence[Sequence[Any]]) -> str
     return "\n".join(lines)
 
 
-def summarize_result(columns: Sequence[str], head: Sequence[Sequence[Any]], row_count: int) -> str:
-    """One line for the findings ledger: the answer itself when it is a single row."""
+def summarize_result(
+    columns: Sequence[str],
+    head: Sequence[Sequence[Any]],
+    row_count: int,
+    *,
+    max_rows: int = SUMMARY_ROWS,
+    max_chars: int = MAX_SUMMARY,
+) -> str:
+    """Compact summary that carries the values: the answer itself for a single row, else the row
+    count, the column names and up to `max_rows` rows (fewer if `max_chars` would be exceeded;
+    rows are dropped whole, never cut in the middle of a number)."""
     if row_count == 0 or not head:
         return "no rows"
+    cols = list(columns)
     if row_count == 1:
-        pairs = [f"{c}={_cell(v)}" for c, v in zip(columns, head[0], strict=False)]
-        return ", ".join(pairs[:SUMMARY_COLS])
-    first = ", ".join(
-        f"{c}={_cell(v)}" for c, v in list(zip(columns, head[0], strict=False))[:SUMMARY_COLS]
-    )
-    return f"{row_count} rows; first: {first}"
+        pairs = [f"{c}={_cell(v, 24)}" for c, v in zip(cols, head[0], strict=False)]
+        return _clip_whole(", ".join(pairs[:SUMMARY_COLS]), max_chars)
+    prefix = f"{row_count} rows [{', '.join(cols[:SUMMARY_COLS])}]: "
+    rows = ["(" + ", ".join(_cell(v, 24) for v in r[:SUMMARY_COLS]) + ")" for r in head[:max_rows]]
+    text, shown = prefix + rows[0], 1
+    for r in rows[1:]:
+        if len(text) + 2 + len(r) > max_chars - 4:  # keep room for the trailing " ..."
+            break
+        text += "; " + r
+        shown += 1
+    if shown < row_count:
+        text += " ..."
+    return _clip_whole(text, max_chars)
+
+
+def _clip_whole(text: str, limit: int) -> str:
+    return text if len(text) <= limit else text[: limit - 4].rstrip(", ;") + " ..."
 
 
 def step_caveats(
@@ -144,6 +194,7 @@ def build_markdown_report(
     *,
     missing: Sequence[str] = (),
     assumptions: Sequence[str] = (),
+    extra_caveats: Sequence[str] = (),
     footer: Sequence[str] = (),
 ) -> str:
     lines = [f"# Report: {objective}", ""]
@@ -159,10 +210,10 @@ def build_markdown_report(
             f"{summarize_result(e.columns, e.head, e.row_count)} (`{e.step.id}`)",
             "",
         ]
-        if e.row_count > 1:
-            lines += [markdown_table(e.columns, e.head), ""]
+        if e.head:
+            lines += ["Key results:", "", markdown_table(e.columns, e.head), ""]
             if e.row_count > len(e.head):
-                lines += [f"_showing the first {len(e.head)} of {e.row_count} rows_", ""]
+                lines += [f"_{e.row_count} rows in total; the table shows the first ones._", ""]
 
     lines += ["## Hypotheses investigated", ""]
     for h in tree.hypotheses:
@@ -175,6 +226,7 @@ def build_markdown_report(
     caveats = [
         *step_caveats(tree, evidence, missing),
         *assumptions,
+        *extra_caveats,
         "The SQL was written by a language model. The check applied was that each query ran and "
         "returned data; the results were not independently re-derived.",
     ]
@@ -192,3 +244,62 @@ def safe_evidence(
     with contextlib.suppress(Exception):
         return load_evidence(tree, store)
     return [], []
+
+
+# -- audit helpers ------------------------------------------------------------------------
+
+# Sections that restate plan text, SQL or run metadata rather than claim anything about the data.
+_NOT_CLAIMS = frozenset({"Hypotheses investigated", "SQL used", "Caveats", "Run"})
+_BOLD = re.compile(r"\*\*.*?\*\*")
+
+
+def claims_text(markdown: str) -> str:
+    """The part of the report that states results (findings and their key-results tables), for
+    `audit_report`. Plan wording (bold step descriptions, hypotheses), SQL, caveats and run
+    metadata are left out: their numbers are not claims about the data."""
+    keep: list[str] = []
+    skip = False
+    for line in markdown.splitlines():
+        if line.startswith("# "):
+            continue
+        if line.startswith("## "):
+            skip = line[3:].strip() in _NOT_CLAIMS
+        if not skip:
+            keep.append(_BOLD.sub("", line))
+    return "\n".join(keep)
+
+
+def llm_latency_lines(calls: Sequence[tuple[str, int]]) -> list[str]:
+    """`(caller, duration_ms)` per LLM call -> one line per caller for the Run section."""
+    by_caller: dict[str, list[int]] = {}
+    for caller, ms in calls:
+        by_caller.setdefault(caller, []).append(ms)
+    return [
+        f"LLM latency, {caller}: {len(ms)} call(s), " + ", ".join(f"{m / 1000:.1f} s" for m in ms)
+        for caller, ms in by_caller.items()
+    ]
+
+
+MAX_CLAIM_CAVEATS = 5
+
+
+def audit_claims(
+    markdown: str, evidence: Sequence[FindingEvidence], *, clip: int = 120
+) -> tuple[list[str], str | None]:
+    """L3 over the report's findings: a caveat per figure that traces to no stored result, and a
+    one-line coverage summary (None when the report quotes no figure)."""
+    audit = audit_report(claims_text(markdown), evidence)
+    caveats = [
+        f"Not traced to any stored result: {', '.join(m.unmatched_numbers)} in "
+        f'"{" ".join(m.claim.text.split())[:clip]}"'
+        for m in audit.unsupported[:MAX_CLAIM_CAVEATS]
+    ]
+    if len(audit.unsupported) > MAX_CLAIM_CAVEATS:
+        caveats.append(f"{len(audit.unsupported) - MAX_CLAIM_CAVEATS} more unsupported figures.")
+    if not audit.mappings:
+        return caveats, None
+    supported = len(audit.mappings) - len(audit.unsupported) - len(audit.labeled_unverified)
+    return caveats, (
+        f"claim coverage: {supported}/{len(audit.mappings)} quantitative statements trace to a "
+        f"stored result ({audit.coverage:.0%})"
+    )

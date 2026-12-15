@@ -71,5 +71,6 @@ class ClarifiedObjective(BaseModel):
     original_objective: str
     objective: str  # original objective plus a "Clarifications" block
     metric_definitions: list[str] = Field(default_factory=list)  # MetricDef.render() texts
+    metrics: list[str] = Field(default_factory=list)  # names of the pinned semantic-layer metrics
     answers: list[ResolvedAnswer] = Field(default_factory=list)
     assumptions: list[str] = Field(default_factory=list)

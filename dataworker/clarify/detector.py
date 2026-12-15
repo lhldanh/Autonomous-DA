@@ -65,8 +65,8 @@ class AmbiguityDetector:
         max_questions: int = MAX_QUESTIONS,
         defaults: Mapping[str, str] | None = None,
     ) -> None:
-        """`defaults` maps an ambiguous term to the metric used when nobody answers (otherwise
-        the first candidate)."""
+        """`defaults` maps an ambiguous term to the metric used when nobody answers. It overrides
+        the term's `default` in the semantic layer, which falls back to the first candidate."""
         self._layer = layer
         self._model = model
         self._max = max(0, min(max_questions, MAX_QUESTIONS))
@@ -97,7 +97,7 @@ class AmbiguityDetector:
             )
             for i, m in enumerate(cands)
         ]
-        wanted = self._defaults.get(amb.term)
+        wanted = self._defaults.get(amb.term) or amb.default  # explicit override, then the layer
         default = next((o.id for o in options if o.metric == wanted), options[0].id)
         return ClarifyingQuestion(
             id="q?",

@@ -125,6 +125,7 @@ def build_clarified(
         original_objective=objective,
         objective=text,
         metric_definitions=[m.render() for m in defs.values()],
+        metrics=list(defs),
         answers=list(answers),
         assumptions=assumptions,
     )

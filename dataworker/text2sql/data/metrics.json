@@ -318,7 +318,8 @@
         "revenue_incl_freight",
         "payment_value"
       ],
-      "clarification": "Which revenue: item prices only (GMV), item prices plus freight, or money actually paid (payment value)? And should canceled orders be excluded?"
+      "clarification": "Which revenue: item prices only (GMV), item prices plus freight, or money actually paid (payment value)? And should canceled orders be excluded?",
+      "default": "revenue_incl_freight"
     },
     {
       "term": "sales",
