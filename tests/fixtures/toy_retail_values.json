@@ -1,0 +1,54 @@
+{
+  "stores.region": [
+    "north",
+    "south",
+    "east",
+    "west"
+  ],
+  "stores.city": [
+    "Berlin",
+    "Hamburg",
+    "Munich",
+    "Cologne",
+    "Leipzig"
+  ],
+  "customers.loyalty_tier": [
+    "bronze",
+    "silver",
+    "gold",
+    "platinum"
+  ],
+  "customers.country": [
+    "DE",
+    "AT",
+    "CH",
+    "NL"
+  ],
+  "customers.city": [
+    "Berlin",
+    "Hamburg",
+    "Munich",
+    "Vienna",
+    "Zurich"
+  ],
+  "products.category": [
+    "grocery",
+    "electronics",
+    "apparel",
+    "home",
+    "toys"
+  ],
+  "employees.job_title": [
+    "cashier",
+    "store manager",
+    "buyer",
+    "accountant",
+    "driver"
+  ],
+  "departments.department_name": [
+    "Finance",
+    "Logistics",
+    "Store Operations",
+    "Purchasing"
+  ]
+}

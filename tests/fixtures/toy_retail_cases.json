@@ -1,0 +1,217 @@
+[
+ {
+  "question": "What was the total sales amount in each region last year?",
+  "split": "dev",
+  "expected_evidence": {
+   "tables": [
+    "sales",
+    "stores"
+   ],
+   "columns": [
+    "sales.quantity",
+    "sales.unit_price",
+    "stores.region",
+    "sales.sold_at"
+   ]
+  }
+ },
+ {
+  "question": "Average salary by department",
+  "split": "dev",
+  "expected_evidence": {
+   "tables": [
+    "employees",
+    "departments"
+   ],
+   "columns": [
+    "employees.salary",
+    "departments.department_name"
+   ]
+  }
+ },
+ {
+  "question": "How many gold tier customers made a purchase in 2023?",
+  "split": "dev",
+  "expected_evidence": {
+   "tables": [
+    "customers",
+    "sales"
+   ],
+   "columns": [
+    "customers.loyalty_tier",
+    "sales.sold_at",
+    "sales.customer_id"
+   ]
+  }
+ },
+ {
+  "question": "Which product category has the highest average discount?",
+  "split": "dev",
+  "expected_evidence": {
+   "tables": [
+    "products",
+    "sales"
+   ],
+   "columns": [
+    "products.category",
+    "sales.discount_pct"
+   ]
+  }
+ },
+ {
+  "question": "List the stores that opened after 2020 together with the name of their manager",
+  "split": "dev",
+  "expected_evidence": {
+   "tables": [
+    "stores",
+    "employees"
+   ],
+   "columns": [
+    "stores.opened_on",
+    "stores.store_name",
+    "employees.full_name"
+   ]
+  }
+ },
+ {
+  "question": "How many employees were hired in each year?",
+  "split": "dev",
+  "expected_evidence": {
+   "tables": [
+    "employees"
+   ],
+   "columns": [
+    "employees.hire_date"
+   ]
+  }
+ },
+ {
+  "question": "Top 5 cashiers by number of transactions in the Berlin stores",
+  "split": "dev",
+  "expected_evidence": {
+   "tables": [
+    "sales",
+    "employees",
+    "stores"
+   ],
+   "columns": [
+    "employees.full_name",
+    "stores.city",
+    "sales.cashier_id"
+   ]
+  }
+ },
+ {
+  "question": "How many loyalty customers live in a city where we have a store?",
+  "split": "dev",
+  "expected_evidence": {
+   "tables": [
+    "customers",
+    "stores"
+   ],
+   "columns": [
+    "customers.city",
+    "stores.city"
+   ]
+  }
+ },
+ {
+  "question": "Total gross margin by product category",
+  "split": "heldout",
+  "expected_evidence": {
+   "tables": [
+    "sales",
+    "products"
+   ],
+   "columns": [
+    "sales.quantity",
+    "sales.unit_price",
+    "products.unit_cost",
+    "products.category"
+   ]
+  }
+ },
+ {
+  "question": "Which cities have the most platinum customers?",
+  "split": "heldout",
+  "expected_evidence": {
+   "tables": [
+    "customers"
+   ],
+   "columns": [
+    "customers.city",
+    "customers.loyalty_tier"
+   ]
+  }
+ },
+ {
+  "question": "What is the average quantity per sale in the stores of the north region?",
+  "split": "heldout",
+  "expected_evidence": {
+   "tables": [
+    "sales",
+    "stores"
+   ],
+   "columns": [
+    "sales.quantity",
+    "stores.region"
+   ]
+  }
+ },
+ {
+  "question": "Show the payroll cost per store",
+  "split": "heldout",
+  "expected_evidence": {
+   "tables": [
+    "employees",
+    "stores"
+   ],
+   "columns": [
+    "employees.salary",
+    "stores.store_name"
+   ]
+  }
+ },
+ {
+  "question": "How many discontinued products were sold in 2022?",
+  "split": "heldout",
+  "expected_evidence": {
+   "tables": [
+    "products",
+    "sales"
+   ],
+   "columns": [
+    "products.discontinued",
+    "sales.sold_at"
+   ]
+  }
+ },
+ {
+  "question": "Which department has the longest average tenure?",
+  "split": "heldout",
+  "expected_evidence": {
+   "tables": [
+    "employees",
+    "departments"
+   ],
+   "columns": [
+    "employees.hire_date",
+    "departments.department_name"
+   ]
+  }
+ },
+ {
+  "question": "Number of sales rung up by each job title",
+  "split": "heldout",
+  "expected_evidence": {
+   "tables": [
+    "sales",
+    "employees"
+   ],
+   "columns": [
+    "employees.job_title",
+    "sales.cashier_id"
+   ]
+  }
+ }
+]
