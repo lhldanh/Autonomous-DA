@@ -10,6 +10,8 @@ from typing import Any
 
 from pydantic import BaseModel
 
+from dataworker.orchestrator.phases import Phase  # single source of truth for phases
+
 TOOL_NAME = re.compile(r"^[a-z][a-z0-9_]{1,39}$")
 
 
@@ -23,14 +25,6 @@ class CostClass(StrEnum):
     CHEAP = "cheap"  # small bounded read
     MODERATE = "moderate"  # may scan data
     EXPENSIVE = "expensive"  # long-running or large
-
-
-class Phase(StrEnum):
-    PLAN = "plan"
-    EXPLORE = "explore"
-    EXECUTE = "execute"
-    VERIFY = "verify"
-    REPORT = "report"
 
 
 class Agent:
