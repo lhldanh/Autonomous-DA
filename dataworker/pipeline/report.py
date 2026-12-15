@@ -22,7 +22,6 @@ MAX_CELL = 40
 SUMMARY_COLS = 8
 SUMMARY_ROWS = 5
 MAX_SUMMARY = 300  # the orchestrator's FindingRef.claim cap
-_NUMERIC_TEXT = re.compile(r"^-?(?:0|[1-9]\d*)(?:\.\d+)?$")
 
 
 @dataclass(frozen=True)
@@ -82,8 +81,6 @@ def format_value(value: Any) -> str:
         return ""
     if isinstance(value, bool):
         return str(value).lower()
-    if isinstance(value, str) and _NUMERIC_TEXT.match(value):  # Decimals arrive as text
-        value = Decimal(value) if "." in value else int(value)
     if isinstance(value, Decimal):
         value = float(value)
     if isinstance(value, int):

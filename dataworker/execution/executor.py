@@ -15,12 +15,14 @@ import hashlib
 import json
 import time
 import uuid
+from decimal import Decimal
 from typing import Any
 
 import polars as pl
 from pydantic import BaseModel, Field
 
 from dataworker.connectors.base import Connector, ConnectorError, QueryResult
+from dataworker.connectors.typing import coerce_rows, column_kind, decimal_spec
 from dataworker.execution.artifacts import ArtifactStore, Provenance
 from dataworker.execution.cost import CostGate
 from dataworker.execution.errors import (
@@ -93,14 +95,20 @@ def _unique_names(names: list[str]) -> list[str]:
 
 
 def to_frame(result: QueryResult) -> pl.DataFrame:
-    """Typed frame from a JSON-safe result. Decimals/dates/timestamps stay strings (the
-    connector boundary is JSON); nested types are stored as JSON text. Duplicate column names
-    get ``_2``, ``_3`` suffixes."""
+    """Typed frame from a JSON-safe result; the one place cells become typed values.
+
+    Cells are coerced by the column's declared ``data_type`` (``dataworker.connectors.typing``):
+    ``decimal(p<=15, s)`` -> Float64, ``decimal(15<p<=38, s)`` -> exact ``Decimal(p, s)``
+    (Parquet decimal128), integer types given as strings -> Int64. Strings (even digit-only ones
+    like a zip code), dates and timestamps stay as they are; nested types are stored as JSON text.
+    Duplicate column names get ``_2``, ``_3`` suffixes.
+    """
     names = _unique_names([c.name for c in result.columns])
+    coerced = coerce_rows(result.columns, result.rows)
     series = []
     for i, (name, col) in enumerate(zip(names, result.columns, strict=True)):
-        values = [row[i] for row in result.rows]
-        dtype = _POLARS_TYPES.get(col.data_type.lower().split("(")[0])
+        values = [row[i] for row in coerced]
+        dtype = _frame_dtype(col.data_type)
         if dtype is None:
             values = [
                 json.dumps(v, default=str) if isinstance(v, (list, dict)) else v for v in values
@@ -113,6 +121,22 @@ def to_frame(result: QueryResult) -> pl.DataFrame:
                 pl.Series(name, [None if v is None else str(v) for v in values], dtype=pl.String)
             )
     return pl.DataFrame(series)
+
+
+def _frame_dtype(data_type: str) -> pl.DataType | type[pl.DataType] | None:
+    kind = column_kind(data_type)
+    if kind == "float":
+        return pl.Float64
+    if kind == "decimal":
+        spec = decimal_spec(data_type)
+        assert spec is not None
+        return pl.Decimal(spec[0], spec[1])
+    return _POLARS_TYPES.get(data_type.lower().split("(")[0])
+
+
+def _head_cell(value: Any) -> Any:
+    """JSON-safe head cell: exact decimals travel as their string form."""
+    return str(value) if isinstance(value, Decimal) else value
 
 
 def _json_scalar(value: Any) -> Any:
@@ -255,8 +279,8 @@ class SafeExecutor:
                 )
             ) from exc
         head = [
-            [_clip(v, self.limits.head_cell_chars) for v in row]
-            for row in result.rows[: self.limits.head_rows]
+            [_clip(_head_cell(v), self.limits.head_cell_chars) for v in row]
+            for row in coerce_rows(result.columns, result.rows[: self.limits.head_rows])
         ]
         return ExecutionResult(
             summary=summary,
