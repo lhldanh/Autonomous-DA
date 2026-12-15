@@ -1,0 +1,1227 @@
+{
+  "schema": "dataworker.run_fixture",
+  "version": 1,
+  "run": {
+    "id": "sample_revenue_2017",
+    "objective": "What was the total revenue in 2017?",
+    "outcome": "complete",
+    "report_kind": "full",
+    "report_markdown": "# Report: What was the total revenue in 2017?\n\n## Findings\n\n1. **Count non-canceled orders per status** - 3 rows [status, n]: (delivered, 3); (shipped, 1); (canceled, 1) (`r1.s1`)\n\nKey results:\n\n| status | n |\n| --- | --- |\n| delivered | 3 |\n| shipped | 1 |\n| canceled | 1 |\n\n## Hypotheses investigated\n\n- Orders are concentrated in a few statuses [r1.s1 (done)]\n\n## SQL used\n\n### r1.s1: Count non-canceled orders per status\n\n```sql\nSELECT status, COUNT(*) AS n FROM orders GROUP BY status ORDER BY n DESC\n```\n_3 row(s), 0 ms, artifact `art-rev-1`_\n\n## Caveats\n\n- The SQL was written by a language model. The check applied was that each query ran and returned data; the results were not independently re-derived.\n\n## Run\n\n- plan revision 1\n- tokens: 60, orchestrator steps: 7\n- LLM latency, plan: 1 call(s), 0.0 s\n- LLM latency, text2sql: 1 call(s), 0.0 s\n- claim coverage: 4/4 quantitative statements trace to a stored result (100%)\n",
+    "report_truncated": false,
+    "duration_ms": 13280,
+    "note": "Scripted sample run: replies come from a canned test model over a tiny toy orders table, with synthetic timings. Not real model output and not real data."
+  },
+  "events": [
+    {
+      "seq": 1,
+      "t_ms": 0,
+      "type": "tool_result",
+      "node": "pipeline",
+      "payload": {
+        "kind": "run_started",
+        "objective": "What was the total revenue in 2017?"
+      },
+      "payload_truncated": false,
+      "input_tokens": null,
+      "output_tokens": null,
+      "duration_ms": null
+    },
+    {
+      "seq": 2,
+      "t_ms": 200,
+      "type": "node_start",
+      "node": "understand",
+      "payload": {},
+      "payload_truncated": false,
+      "input_tokens": null,
+      "output_tokens": null,
+      "duration_ms": null
+    },
+    {
+      "seq": 3,
+      "t_ms": 400,
+      "type": "checkpoint",
+      "node": "clarify",
+      "payload": {
+        "kind": "clarification_asked",
+        "questions": [
+          {
+            "id": "q1",
+            "term": "revenue",
+            "text": "Which revenue: item prices only (GMV), item prices plus freight, or money actually paid (payment value)? And should canceled orders be excluded?",
+            "options": [
+              {
+                "id": "a",
+                "label": "gross_merchandise_value: Item merchandise value of orders that were not canceled, freight excluded.",
+                "metric": "gross_merchandise_value"
+              },
+              {
+                "id": "b",
+                "label": "revenue_incl_freight: Item price plus freight of non-canceled orders (what the customer is charged …",
+                "metric": "revenue_incl_freight"
+              },
+              {
+                "id": "c",
+                "label": "payment_value: Money actually paid by customers, summed over payment rows.",
+                "metric": "payment_value"
+              }
+            ],
+            "default": "b",
+            "source": "semantic"
+          }
+        ]
+      },
+      "payload_truncated": false,
+      "input_tokens": null,
+      "output_tokens": null,
+      "duration_ms": null
+    },
+    {
+      "seq": 4,
+      "t_ms": 520,
+      "type": "node_end",
+      "node": "understand",
+      "payload": {},
+      "payload_truncated": false,
+      "input_tokens": null,
+      "output_tokens": null,
+      "duration_ms": 320
+    },
+    {
+      "seq": 5,
+      "t_ms": 720,
+      "type": "node_start",
+      "node": "clarify",
+      "payload": {},
+      "payload_truncated": false,
+      "input_tokens": null,
+      "output_tokens": null,
+      "duration_ms": null
+    },
+    {
+      "seq": 6,
+      "t_ms": 840,
+      "type": "node_end",
+      "node": "clarify",
+      "payload": {},
+      "payload_truncated": false,
+      "input_tokens": null,
+      "output_tokens": null,
+      "duration_ms": 120
+    },
+    {
+      "seq": 7,
+      "t_ms": 1040,
+      "type": "node_start",
+      "node": "understand",
+      "payload": {},
+      "payload_truncated": false,
+      "input_tokens": null,
+      "output_tokens": null,
+      "duration_ms": null
+    },
+    {
+      "seq": 8,
+      "t_ms": 1240,
+      "type": "checkpoint",
+      "node": "clarify",
+      "payload": {
+        "kind": "clarification_resolved",
+        "clarified": {
+          "original_objective": "What was the total revenue in 2017?",
+          "objective": "What was the total revenue in 2017?\n\nClarifications:\n- revenue = gross_merchandise_value",
+          "metric_definitions": [
+            "- gross_merchandise_value: Item merchandise value of orders that were not canceled, freight excluded.\n  expression: SUM(oi.price)\n  from: order_items oi JOIN orders o ON oi.order_id = o.order_id\n  filters: o.order_status NOT IN ('canceled', 'unavailable')\n  grain: one row per order item; aggregate order_items.price directly\n  pitfall: Do not join order_payments: it fans out items and double counts price.\n  pitfall: Time-bucket by o.order_purchase_timestamp unless the question says delivery date."
+          ],
+          "metrics": [
+            "gross_merchandise_value"
+          ],
+          "answers": [
+            {
+              "question_id": "q1",
+              "term": "revenue",
+              "option_id": "a",
+              "free_text": null,
+              "assumed": false,
+              "summary": "revenue = gross_merchandise_value"
+            }
+          ],
+          "assumptions": []
+        },
+        "interactive": true
+      },
+      "payload_truncated": false,
+      "input_tokens": null,
+      "output_tokens": null,
+      "duration_ms": null
+    },
+    {
+      "seq": 9,
+      "t_ms": 1360,
+      "type": "node_end",
+      "node": "understand",
+      "payload": {},
+      "payload_truncated": false,
+      "input_tokens": null,
+      "output_tokens": null,
+      "duration_ms": 320
+    },
+    {
+      "seq": 10,
+      "t_ms": 1560,
+      "type": "node_start",
+      "node": "explore",
+      "payload": {},
+      "payload_truncated": false,
+      "input_tokens": null,
+      "output_tokens": null,
+      "duration_ms": null
+    },
+    {
+      "seq": 11,
+      "t_ms": 1810,
+      "type": "tool_result",
+      "node": "explore",
+      "payload": {
+        "kind": "schema_explored",
+        "tables": [
+          "orders"
+        ]
+      },
+      "payload_truncated": false,
+      "input_tokens": null,
+      "output_tokens": null,
+      "duration_ms": null
+    },
+    {
+      "seq": 12,
+      "t_ms": 1930,
+      "type": "node_end",
+      "node": "explore",
+      "payload": {},
+      "payload_truncated": false,
+      "input_tokens": null,
+      "output_tokens": null,
+      "duration_ms": 370
+    },
+    {
+      "seq": 13,
+      "t_ms": 2130,
+      "type": "node_start",
+      "node": "plan",
+      "payload": {},
+      "payload_truncated": false,
+      "input_tokens": null,
+      "output_tokens": null,
+      "duration_ms": null
+    },
+    {
+      "seq": 14,
+      "t_ms": 6330,
+      "type": "llm_call",
+      "node": "plan",
+      "payload": {
+        "model": null
+      },
+      "payload_truncated": false,
+      "input_tokens": 20,
+      "output_tokens": 10,
+      "duration_ms": 4200
+    },
+    {
+      "seq": 15,
+      "t_ms": 6580,
+      "type": "tool_result",
+      "node": "plan",
+      "payload": {
+        "kind": "plan_saved",
+        "rev": 1,
+        "steps": 1
+      },
+      "payload_truncated": false,
+      "input_tokens": null,
+      "output_tokens": null,
+      "duration_ms": null
+    },
+    {
+      "seq": 16,
+      "t_ms": 6700,
+      "type": "node_end",
+      "node": "plan",
+      "payload": {},
+      "payload_truncated": false,
+      "input_tokens": null,
+      "output_tokens": null,
+      "duration_ms": 4570
+    },
+    {
+      "seq": 17,
+      "t_ms": 6900,
+      "type": "node_start",
+      "node": "execute",
+      "payload": {},
+      "payload_truncated": false,
+      "input_tokens": null,
+      "output_tokens": null,
+      "duration_ms": null
+    },
+    {
+      "seq": 18,
+      "t_ms": 9500,
+      "type": "llm_call",
+      "node": "text2sql",
+      "payload": {
+        "model": null
+      },
+      "payload_truncated": false,
+      "input_tokens": 20,
+      "output_tokens": 10,
+      "duration_ms": 2600
+    },
+    {
+      "seq": 19,
+      "t_ms": 9800,
+      "type": "tool_call",
+      "node": "execute",
+      "payload": {
+        "tool": "run_sql",
+        "step_id": "r1.s1",
+        "attempt": 1,
+        "sql": "SELECT status, COUNT(*) AS n FROM orders GROUP BY status ORDER BY n DESC"
+      },
+      "payload_truncated": false,
+      "input_tokens": null,
+      "output_tokens": null,
+      "duration_ms": null
+    },
+    {
+      "seq": 20,
+      "t_ms": 11200,
+      "type": "tool_result",
+      "node": "execute",
+      "payload": {
+        "tool": "run_sql",
+        "step_id": "r1.s1",
+        "attempt": 1,
+        "status": "ok",
+        "rows": 3,
+        "truncated": false,
+        "columns": [
+          "status",
+          "n"
+        ],
+        "head": [
+          [
+            "delivered",
+            3
+          ],
+          [
+            "shipped",
+            1
+          ],
+          [
+            "canceled",
+            1
+          ]
+        ],
+        "artifact_id": "art-rev-1"
+      },
+      "payload_truncated": false,
+      "input_tokens": null,
+      "output_tokens": null,
+      "duration_ms": 1400
+    },
+    {
+      "seq": 21,
+      "t_ms": 11450,
+      "type": "tool_result",
+      "node": "repair",
+      "payload": {
+        "kind": "repair_attempt",
+        "index": 1,
+        "sql_hash": "3c4e3e197ee0",
+        "class": "ok",
+        "error_code": null,
+        "outcome": "success"
+      },
+      "payload_truncated": false,
+      "input_tokens": null,
+      "output_tokens": null,
+      "duration_ms": null
+    },
+    {
+      "seq": 22,
+      "t_ms": 11570,
+      "type": "node_end",
+      "node": "execute",
+      "payload": {},
+      "payload_truncated": false,
+      "input_tokens": null,
+      "output_tokens": null,
+      "duration_ms": 4670
+    },
+    {
+      "seq": 23,
+      "t_ms": 11770,
+      "type": "node_start",
+      "node": "verify",
+      "payload": {},
+      "payload_truncated": false,
+      "input_tokens": null,
+      "output_tokens": null,
+      "duration_ms": null
+    },
+    {
+      "seq": 24,
+      "t_ms": 12020,
+      "type": "tool_result",
+      "node": "verify",
+      "payload": {
+        "kind": "verification",
+        "finding_id": "art-rev-1",
+        "severity": "info",
+        "l1": []
+      },
+      "payload_truncated": false,
+      "input_tokens": null,
+      "output_tokens": null,
+      "duration_ms": null
+    },
+    {
+      "seq": 25,
+      "t_ms": 12270,
+      "type": "tool_result",
+      "node": "verify",
+      "payload": {
+        "kind": "verified",
+        "verdict": "pass",
+        "steps": {
+          "done": 1
+        },
+        "rejected": {},
+        "empty_results": [],
+        "unreadable": [],
+        "critic": false
+      },
+      "payload_truncated": false,
+      "input_tokens": null,
+      "output_tokens": null,
+      "duration_ms": null
+    },
+    {
+      "seq": 26,
+      "t_ms": 12390,
+      "type": "node_end",
+      "node": "verify",
+      "payload": {},
+      "payload_truncated": false,
+      "input_tokens": null,
+      "output_tokens": null,
+      "duration_ms": 620
+    },
+    {
+      "seq": 27,
+      "t_ms": 12590,
+      "type": "node_start",
+      "node": "report",
+      "payload": {},
+      "payload_truncated": false,
+      "input_tokens": null,
+      "output_tokens": null,
+      "duration_ms": null
+    },
+    {
+      "seq": 28,
+      "t_ms": 12840,
+      "type": "tool_result",
+      "node": "pipeline",
+      "payload": {
+        "kind": "final_report",
+        "report_kind": "full",
+        "markdown": "# Report: What was the total revenue in 2017?\n\n## Findings\n\n1. **Count non-canceled orders per status** - 3 rows [status, n]: (delivered, 3); (shipped, 1); (canceled, 1) (`r1.s1`)\n\nKey results:\n\n| status | n |\n| --- | --- |\n| delivered | 3 |\n| shipped | 1 |\n| canceled | 1 |\n\n## Hypotheses investigated\n\n- Orders are concentrated in a few statuses [r1.s1 (done)]\n\n## SQL used\n\n### r1.s1: Count non-canceled orders per status\n\n```sql\nSELECT status, COUNT(*) AS n FROM orders GROUP BY status ORDER BY n DESC\n```\n_3 row(s), 0 ms, artifact `art-rev-1`_\n\n## Caveats\n\n- The SQL was written by a language model. The check applied was that each query ran and returned data; the results were not independently re-derived.\n\n## Run\n\n- plan revision 1\n- tokens: 60, orchestrator steps: 7\n- LLM latency, plan: 1 call(s), 0.0 s\n- LLM latency, text2sql: 1 call(s), 0.0 s\n- claim coverage: 4/4 quantitative statements trace to a stored result (100%)\n",
+        "markdown_truncated": false
+      },
+      "payload_truncated": false,
+      "input_tokens": null,
+      "output_tokens": null,
+      "duration_ms": null
+    },
+    {
+      "seq": 29,
+      "t_ms": 12960,
+      "type": "node_end",
+      "node": "report",
+      "payload": {},
+      "payload_truncated": false,
+      "input_tokens": null,
+      "output_tokens": null,
+      "duration_ms": 370
+    },
+    {
+      "seq": 30,
+      "t_ms": 13160,
+      "type": "node_start",
+      "node": "reflect",
+      "payload": {},
+      "payload_truncated": false,
+      "input_tokens": null,
+      "output_tokens": null,
+      "duration_ms": null
+    },
+    {
+      "seq": 31,
+      "t_ms": 13280,
+      "type": "node_end",
+      "node": "reflect",
+      "payload": {},
+      "payload_truncated": false,
+      "input_tokens": null,
+      "output_tokens": null,
+      "duration_ms": 120
+    }
+  ],
+  "branches": [
+    {
+      "option_id": "b",
+      "events": [
+        {
+          "seq": 7,
+          "t_ms": 1040,
+          "type": "node_start",
+          "node": "understand",
+          "payload": {},
+          "payload_truncated": false,
+          "input_tokens": null,
+          "output_tokens": null,
+          "duration_ms": null
+        },
+        {
+          "seq": 8,
+          "t_ms": 1240,
+          "type": "checkpoint",
+          "node": "clarify",
+          "payload": {
+            "kind": "clarification_resolved",
+            "clarified": {
+              "original_objective": "What was the total revenue in 2017?",
+              "objective": "What was the total revenue in 2017?\n\nClarifications:\n- revenue = revenue_incl_freight",
+              "metric_definitions": [
+                "- revenue_incl_freight: Item price plus freight of non-canceled orders (what the customer is charged for items).\n  expression: SUM(oi.price + oi.freight_value)\n  from: order_items oi JOIN orders o ON oi.order_id = o.order_id\n  filters: o.order_status NOT IN ('canceled', 'unavailable')\n  grain: one row per order item\n  pitfall: Do not join order_payments (fan-out).\n  pitfall: Differs from payment_value, which also reflects vouchers and installment interest."
+              ],
+              "metrics": [
+                "revenue_incl_freight"
+              ],
+              "answers": [
+                {
+                  "question_id": "q1",
+                  "term": "revenue",
+                  "option_id": "b",
+                  "free_text": null,
+                  "assumed": false,
+                  "summary": "revenue = revenue_incl_freight"
+                }
+              ],
+              "assumptions": []
+            },
+            "interactive": true
+          },
+          "payload_truncated": false,
+          "input_tokens": null,
+          "output_tokens": null,
+          "duration_ms": null
+        },
+        {
+          "seq": 9,
+          "t_ms": 1360,
+          "type": "node_end",
+          "node": "understand",
+          "payload": {},
+          "payload_truncated": false,
+          "input_tokens": null,
+          "output_tokens": null,
+          "duration_ms": 320
+        },
+        {
+          "seq": 10,
+          "t_ms": 1560,
+          "type": "node_start",
+          "node": "explore",
+          "payload": {},
+          "payload_truncated": false,
+          "input_tokens": null,
+          "output_tokens": null,
+          "duration_ms": null
+        },
+        {
+          "seq": 11,
+          "t_ms": 1810,
+          "type": "tool_result",
+          "node": "explore",
+          "payload": {
+            "kind": "schema_explored",
+            "tables": [
+              "orders"
+            ]
+          },
+          "payload_truncated": false,
+          "input_tokens": null,
+          "output_tokens": null,
+          "duration_ms": null
+        },
+        {
+          "seq": 12,
+          "t_ms": 1930,
+          "type": "node_end",
+          "node": "explore",
+          "payload": {},
+          "payload_truncated": false,
+          "input_tokens": null,
+          "output_tokens": null,
+          "duration_ms": 370
+        },
+        {
+          "seq": 13,
+          "t_ms": 2130,
+          "type": "node_start",
+          "node": "plan",
+          "payload": {},
+          "payload_truncated": false,
+          "input_tokens": null,
+          "output_tokens": null,
+          "duration_ms": null
+        },
+        {
+          "seq": 14,
+          "t_ms": 6330,
+          "type": "llm_call",
+          "node": "plan",
+          "payload": {
+            "model": null
+          },
+          "payload_truncated": false,
+          "input_tokens": 20,
+          "output_tokens": 10,
+          "duration_ms": 4200
+        },
+        {
+          "seq": 15,
+          "t_ms": 6580,
+          "type": "tool_result",
+          "node": "plan",
+          "payload": {
+            "kind": "plan_saved",
+            "rev": 1,
+            "steps": 1
+          },
+          "payload_truncated": false,
+          "input_tokens": null,
+          "output_tokens": null,
+          "duration_ms": null
+        },
+        {
+          "seq": 16,
+          "t_ms": 6700,
+          "type": "node_end",
+          "node": "plan",
+          "payload": {},
+          "payload_truncated": false,
+          "input_tokens": null,
+          "output_tokens": null,
+          "duration_ms": 4570
+        },
+        {
+          "seq": 17,
+          "t_ms": 6900,
+          "type": "node_start",
+          "node": "execute",
+          "payload": {},
+          "payload_truncated": false,
+          "input_tokens": null,
+          "output_tokens": null,
+          "duration_ms": null
+        },
+        {
+          "seq": 18,
+          "t_ms": 9500,
+          "type": "llm_call",
+          "node": "text2sql",
+          "payload": {
+            "model": null
+          },
+          "payload_truncated": false,
+          "input_tokens": 20,
+          "output_tokens": 10,
+          "duration_ms": 2600
+        },
+        {
+          "seq": 19,
+          "t_ms": 9800,
+          "type": "tool_call",
+          "node": "execute",
+          "payload": {
+            "tool": "run_sql",
+            "step_id": "r1.s1",
+            "attempt": 1,
+            "sql": "SELECT status, ROUND(SUM(amount), 2) AS total FROM orders GROUP BY status"
+          },
+          "payload_truncated": false,
+          "input_tokens": null,
+          "output_tokens": null,
+          "duration_ms": null
+        },
+        {
+          "seq": 20,
+          "t_ms": 11200,
+          "type": "tool_result",
+          "node": "execute",
+          "payload": {
+            "tool": "run_sql",
+            "step_id": "r1.s1",
+            "attempt": 1,
+            "status": "ok",
+            "rows": 3,
+            "truncated": false,
+            "columns": [
+              "status",
+              "total"
+            ],
+            "head": [
+              [
+                "canceled",
+                10.0
+              ],
+              [
+                "delivered",
+                400.0
+              ],
+              [
+                "shipped",
+                45.5
+              ]
+            ],
+            "artifact_id": "art-rev-2"
+          },
+          "payload_truncated": false,
+          "input_tokens": null,
+          "output_tokens": null,
+          "duration_ms": 1400
+        },
+        {
+          "seq": 21,
+          "t_ms": 11450,
+          "type": "tool_result",
+          "node": "repair",
+          "payload": {
+            "kind": "repair_attempt",
+            "index": 1,
+            "sql_hash": "28aa3e84c48c",
+            "class": "ok",
+            "error_code": null,
+            "outcome": "success"
+          },
+          "payload_truncated": false,
+          "input_tokens": null,
+          "output_tokens": null,
+          "duration_ms": null
+        },
+        {
+          "seq": 22,
+          "t_ms": 11570,
+          "type": "node_end",
+          "node": "execute",
+          "payload": {},
+          "payload_truncated": false,
+          "input_tokens": null,
+          "output_tokens": null,
+          "duration_ms": 4670
+        },
+        {
+          "seq": 23,
+          "t_ms": 11770,
+          "type": "node_start",
+          "node": "verify",
+          "payload": {},
+          "payload_truncated": false,
+          "input_tokens": null,
+          "output_tokens": null,
+          "duration_ms": null
+        },
+        {
+          "seq": 24,
+          "t_ms": 12020,
+          "type": "tool_result",
+          "node": "verify",
+          "payload": {
+            "kind": "verification",
+            "finding_id": "art-rev-2",
+            "severity": "info",
+            "l1": []
+          },
+          "payload_truncated": false,
+          "input_tokens": null,
+          "output_tokens": null,
+          "duration_ms": null
+        },
+        {
+          "seq": 25,
+          "t_ms": 12270,
+          "type": "tool_result",
+          "node": "verify",
+          "payload": {
+            "kind": "verified",
+            "verdict": "pass",
+            "steps": {
+              "done": 1
+            },
+            "rejected": {},
+            "empty_results": [],
+            "unreadable": [],
+            "critic": false
+          },
+          "payload_truncated": false,
+          "input_tokens": null,
+          "output_tokens": null,
+          "duration_ms": null
+        },
+        {
+          "seq": 26,
+          "t_ms": 12390,
+          "type": "node_end",
+          "node": "verify",
+          "payload": {},
+          "payload_truncated": false,
+          "input_tokens": null,
+          "output_tokens": null,
+          "duration_ms": 620
+        },
+        {
+          "seq": 27,
+          "t_ms": 12590,
+          "type": "node_start",
+          "node": "report",
+          "payload": {},
+          "payload_truncated": false,
+          "input_tokens": null,
+          "output_tokens": null,
+          "duration_ms": null
+        },
+        {
+          "seq": 28,
+          "t_ms": 12840,
+          "type": "tool_result",
+          "node": "pipeline",
+          "payload": {
+            "kind": "final_report",
+            "report_kind": "full",
+            "markdown": "# Report: What was the total revenue in 2017?\n\n## Findings\n\n1. **Total order amount per status** - 3 rows [status, total]: (canceled, 10); (delivered, 400); (shipped, 45.50) (`r1.s1`)\n\nKey results:\n\n| status | total |\n| --- | --- |\n| canceled | 10 |\n| delivered | 400 |\n| shipped | 45.50 |\n\n## Hypotheses investigated\n\n- Orders are concentrated in a few statuses [r1.s1 (done)]\n\n## SQL used\n\n### r1.s1: Total order amount per status\n\n```sql\nSELECT status, ROUND(SUM(amount), 2) AS total FROM orders GROUP BY status\n```\n_3 row(s), 0 ms, artifact `art-rev-2`_\n\n## Caveats\n\n- The SQL was written by a language model. The check applied was that each query ran and returned data; the results were not independently re-derived.\n\n## Run\n\n- plan revision 1\n- tokens: 60, orchestrator steps: 7\n- LLM latency, plan: 1 call(s), 0.0 s\n- LLM latency, text2sql: 1 call(s), 0.0 s\n- claim coverage: 4/4 quantitative statements trace to a stored result (100%)\n",
+            "markdown_truncated": false
+          },
+          "payload_truncated": false,
+          "input_tokens": null,
+          "output_tokens": null,
+          "duration_ms": null
+        },
+        {
+          "seq": 29,
+          "t_ms": 12960,
+          "type": "node_end",
+          "node": "report",
+          "payload": {},
+          "payload_truncated": false,
+          "input_tokens": null,
+          "output_tokens": null,
+          "duration_ms": 370
+        },
+        {
+          "seq": 30,
+          "t_ms": 13160,
+          "type": "node_start",
+          "node": "reflect",
+          "payload": {},
+          "payload_truncated": false,
+          "input_tokens": null,
+          "output_tokens": null,
+          "duration_ms": null
+        },
+        {
+          "seq": 31,
+          "t_ms": 13280,
+          "type": "node_end",
+          "node": "reflect",
+          "payload": {},
+          "payload_truncated": false,
+          "input_tokens": null,
+          "output_tokens": null,
+          "duration_ms": 120
+        }
+      ]
+    },
+    {
+      "option_id": "c",
+      "events": [
+        {
+          "seq": 7,
+          "t_ms": 1040,
+          "type": "node_start",
+          "node": "understand",
+          "payload": {},
+          "payload_truncated": false,
+          "input_tokens": null,
+          "output_tokens": null,
+          "duration_ms": null
+        },
+        {
+          "seq": 8,
+          "t_ms": 1240,
+          "type": "checkpoint",
+          "node": "clarify",
+          "payload": {
+            "kind": "clarification_resolved",
+            "clarified": {
+              "original_objective": "What was the total revenue in 2017?",
+              "objective": "What was the total revenue in 2017?\n\nClarifications:\n- revenue = payment_value",
+              "metric_definitions": [
+                "- payment_value: Money actually paid by customers, summed over payment rows.\n  expression: SUM(op.payment_value)\n  from: order_payments op JOIN orders o ON op.order_id = o.order_id\n  filters: o.order_status NOT IN ('canceled', 'unavailable')\n  grain: one row per payment (an order can have several: split payments, vouchers)\n  pitfall: Joining order_payments with order_items multiplies rows: aggregate each side per order_id first.\n  pitfall: payment_value includes freight."
+              ],
+              "metrics": [
+                "payment_value"
+              ],
+              "answers": [
+                {
+                  "question_id": "q1",
+                  "term": "revenue",
+                  "option_id": "c",
+                  "free_text": null,
+                  "assumed": false,
+                  "summary": "revenue = payment_value"
+                }
+              ],
+              "assumptions": []
+            },
+            "interactive": true
+          },
+          "payload_truncated": false,
+          "input_tokens": null,
+          "output_tokens": null,
+          "duration_ms": null
+        },
+        {
+          "seq": 9,
+          "t_ms": 1360,
+          "type": "node_end",
+          "node": "understand",
+          "payload": {},
+          "payload_truncated": false,
+          "input_tokens": null,
+          "output_tokens": null,
+          "duration_ms": 320
+        },
+        {
+          "seq": 10,
+          "t_ms": 1560,
+          "type": "node_start",
+          "node": "explore",
+          "payload": {},
+          "payload_truncated": false,
+          "input_tokens": null,
+          "output_tokens": null,
+          "duration_ms": null
+        },
+        {
+          "seq": 11,
+          "t_ms": 1810,
+          "type": "tool_result",
+          "node": "explore",
+          "payload": {
+            "kind": "schema_explored",
+            "tables": [
+              "orders"
+            ]
+          },
+          "payload_truncated": false,
+          "input_tokens": null,
+          "output_tokens": null,
+          "duration_ms": null
+        },
+        {
+          "seq": 12,
+          "t_ms": 1930,
+          "type": "node_end",
+          "node": "explore",
+          "payload": {},
+          "payload_truncated": false,
+          "input_tokens": null,
+          "output_tokens": null,
+          "duration_ms": 370
+        },
+        {
+          "seq": 13,
+          "t_ms": 2130,
+          "type": "node_start",
+          "node": "plan",
+          "payload": {},
+          "payload_truncated": false,
+          "input_tokens": null,
+          "output_tokens": null,
+          "duration_ms": null
+        },
+        {
+          "seq": 14,
+          "t_ms": 6330,
+          "type": "llm_call",
+          "node": "plan",
+          "payload": {
+            "model": null
+          },
+          "payload_truncated": false,
+          "input_tokens": 20,
+          "output_tokens": 10,
+          "duration_ms": 4200
+        },
+        {
+          "seq": 15,
+          "t_ms": 6580,
+          "type": "tool_result",
+          "node": "plan",
+          "payload": {
+            "kind": "plan_saved",
+            "rev": 1,
+            "steps": 1
+          },
+          "payload_truncated": false,
+          "input_tokens": null,
+          "output_tokens": null,
+          "duration_ms": null
+        },
+        {
+          "seq": 16,
+          "t_ms": 6700,
+          "type": "node_end",
+          "node": "plan",
+          "payload": {},
+          "payload_truncated": false,
+          "input_tokens": null,
+          "output_tokens": null,
+          "duration_ms": 4570
+        },
+        {
+          "seq": 17,
+          "t_ms": 6900,
+          "type": "node_start",
+          "node": "execute",
+          "payload": {},
+          "payload_truncated": false,
+          "input_tokens": null,
+          "output_tokens": null,
+          "duration_ms": null
+        },
+        {
+          "seq": 18,
+          "t_ms": 9500,
+          "type": "llm_call",
+          "node": "text2sql",
+          "payload": {
+            "model": null
+          },
+          "payload_truncated": false,
+          "input_tokens": 20,
+          "output_tokens": 10,
+          "duration_ms": 2600
+        },
+        {
+          "seq": 19,
+          "t_ms": 9800,
+          "type": "tool_call",
+          "node": "execute",
+          "payload": {
+            "tool": "run_sql",
+            "step_id": "r1.s1",
+            "attempt": 1,
+            "sql": "SELECT status, ROUND(SUM(amount), 2) AS total FROM orders WHERE status = 'delivered' GROUP BY status"
+          },
+          "payload_truncated": false,
+          "input_tokens": null,
+          "output_tokens": null,
+          "duration_ms": null
+        },
+        {
+          "seq": 20,
+          "t_ms": 11200,
+          "type": "tool_result",
+          "node": "execute",
+          "payload": {
+            "tool": "run_sql",
+            "step_id": "r1.s1",
+            "attempt": 1,
+            "status": "ok",
+            "rows": 1,
+            "truncated": false,
+            "columns": [
+              "status",
+              "total"
+            ],
+            "head": [
+              [
+                "delivered",
+                400.0
+              ]
+            ],
+            "artifact_id": "art-rev-3"
+          },
+          "payload_truncated": false,
+          "input_tokens": null,
+          "output_tokens": null,
+          "duration_ms": 1400
+        },
+        {
+          "seq": 21,
+          "t_ms": 11450,
+          "type": "tool_result",
+          "node": "repair",
+          "payload": {
+            "kind": "repair_attempt",
+            "index": 1,
+            "sql_hash": "ed3856402206",
+            "class": "ok",
+            "error_code": null,
+            "outcome": "success"
+          },
+          "payload_truncated": false,
+          "input_tokens": null,
+          "output_tokens": null,
+          "duration_ms": null
+        },
+        {
+          "seq": 22,
+          "t_ms": 11570,
+          "type": "node_end",
+          "node": "execute",
+          "payload": {},
+          "payload_truncated": false,
+          "input_tokens": null,
+          "output_tokens": null,
+          "duration_ms": 4670
+        },
+        {
+          "seq": 23,
+          "t_ms": 11770,
+          "type": "node_start",
+          "node": "verify",
+          "payload": {},
+          "payload_truncated": false,
+          "input_tokens": null,
+          "output_tokens": null,
+          "duration_ms": null
+        },
+        {
+          "seq": 24,
+          "t_ms": 12020,
+          "type": "tool_result",
+          "node": "verify",
+          "payload": {
+            "kind": "verification",
+            "finding_id": "art-rev-3",
+            "severity": "info",
+            "l1": []
+          },
+          "payload_truncated": false,
+          "input_tokens": null,
+          "output_tokens": null,
+          "duration_ms": null
+        },
+        {
+          "seq": 25,
+          "t_ms": 12270,
+          "type": "tool_result",
+          "node": "verify",
+          "payload": {
+            "kind": "verified",
+            "verdict": "pass",
+            "steps": {
+              "done": 1
+            },
+            "rejected": {},
+            "empty_results": [],
+            "unreadable": [],
+            "critic": false
+          },
+          "payload_truncated": false,
+          "input_tokens": null,
+          "output_tokens": null,
+          "duration_ms": null
+        },
+        {
+          "seq": 26,
+          "t_ms": 12390,
+          "type": "node_end",
+          "node": "verify",
+          "payload": {},
+          "payload_truncated": false,
+          "input_tokens": null,
+          "output_tokens": null,
+          "duration_ms": 620
+        },
+        {
+          "seq": 27,
+          "t_ms": 12590,
+          "type": "node_start",
+          "node": "report",
+          "payload": {},
+          "payload_truncated": false,
+          "input_tokens": null,
+          "output_tokens": null,
+          "duration_ms": null
+        },
+        {
+          "seq": 28,
+          "t_ms": 12840,
+          "type": "tool_result",
+          "node": "pipeline",
+          "payload": {
+            "kind": "final_report",
+            "report_kind": "full",
+            "markdown": "# Report: What was the total revenue in 2017?\n\n## Findings\n\n1. **Total amount of delivered orders** - status=delivered, total=400 (`r1.s1`)\n\nKey results:\n\n| status | total |\n| --- | --- |\n| delivered | 400 |\n\n## Hypotheses investigated\n\n- Orders are concentrated in a few statuses [r1.s1 (done)]\n\n## SQL used\n\n### r1.s1: Total amount of delivered orders\n\n```sql\nSELECT status, ROUND(SUM(amount), 2) AS total FROM orders WHERE status = 'delivered' GROUP BY status\n```\n_1 row(s), 0 ms, artifact `art-rev-3`_\n\n## Caveats\n\n- The SQL was written by a language model. The check applied was that each query ran and returned data; the results were not independently re-derived.\n\n## Run\n\n- plan revision 1\n- tokens: 60, orchestrator steps: 7\n- LLM latency, plan: 1 call(s), 0.0 s\n- LLM latency, text2sql: 1 call(s), 0.0 s\n- claim coverage: 2/2 quantitative statements trace to a stored result (100%)\n",
+            "markdown_truncated": false
+          },
+          "payload_truncated": false,
+          "input_tokens": null,
+          "output_tokens": null,
+          "duration_ms": null
+        },
+        {
+          "seq": 29,
+          "t_ms": 12960,
+          "type": "node_end",
+          "node": "report",
+          "payload": {},
+          "payload_truncated": false,
+          "input_tokens": null,
+          "output_tokens": null,
+          "duration_ms": 370
+        },
+        {
+          "seq": 30,
+          "t_ms": 13160,
+          "type": "node_start",
+          "node": "reflect",
+          "payload": {},
+          "payload_truncated": false,
+          "input_tokens": null,
+          "output_tokens": null,
+          "duration_ms": null
+        },
+        {
+          "seq": 31,
+          "t_ms": 13280,
+          "type": "node_end",
+          "node": "reflect",
+          "payload": {},
+          "payload_truncated": false,
+          "input_tokens": null,
+          "output_tokens": null,
+          "duration_ms": 120
+        }
+      ]
+    }
+  ]
+}

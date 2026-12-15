@@ -33,6 +33,7 @@ from dataworker.api.models import (
     RunView,
 )
 from dataworker.api.ratelimit import RateLimiter
+from dataworker.api.replay import ReplayHub
 from dataworker.db.models import AnalysisRun, EventType, RunStatus
 from dataworker.events import EventRecord, EventSink, default_redact
 from dataworker.execution import ArtifactStore
@@ -72,6 +73,7 @@ class ApiDeps:
     artifacts: ArtifactStore
     rate_limiter: RateLimiter | None = None  # default: in-memory, from settings
     runner: Runner | None = None  # default: `ThreadRunner`; tests pass a synchronous one
+    replay: ReplayHub | None = None  # replay-only demo; default: built from settings
     on_shutdown: Callable[[], None] | None = field(default=None, repr=False)
 
 

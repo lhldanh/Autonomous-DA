@@ -1,0 +1,478 @@
+{
+  "schema": "dataworker.run_fixture",
+  "version": 1,
+  "run": {
+    "id": "sample_orders_by_status",
+    "objective": "Which order statuses are most common and what do they bring in?",
+    "outcome": "complete",
+    "report_kind": "full",
+    "report_markdown": "# Report: Which order statuses are most common and what do they bring in?\n\n## Findings\n\n1. **Count orders per status** - 3 rows [status, n]: (delivered, 3); (shipped, 1); (canceled, 1) (`r1.s1`)\n\nKey results:\n\n| status | n |\n| --- | --- |\n| delivered | 3 |\n| shipped | 1 |\n| canceled | 1 |\n\n2. **Total order amount per status** - 3 rows [status, total]: (canceled, 10); (delivered, 400); (shipped, 45.50) (`r1.s2`)\n\nKey results:\n\n| status | total |\n| --- | --- |\n| canceled | 10 |\n| delivered | 400 |\n| shipped | 45.50 |\n\n## Hypotheses investigated\n\n- Orders are concentrated in a few statuses [r1.s1 (done), r1.s2 (done)]\n\n## SQL used\n\n### r1.s1: Count orders per status\n\n```sql\nSELECT status, COUNT(*) AS n FROM orders GROUP BY status ORDER BY n DESC\n```\n_3 row(s), 0 ms, artifact `art-os-1`_\n\n### r1.s2: Total order amount per status\n\n```sql\nSELECT status, ROUND(SUM(amount), 2) AS total FROM orders GROUP BY status\n```\n_3 row(s), 0 ms, artifact `art-os-2`_\n\n## Caveats\n\n- The SQL was written by a language model. The check applied was that each query ran and returned data; the results were not independently re-derived.\n\n## Run\n\n- plan revision 1\n- tokens: 90, orchestrator steps: 5\n- LLM latency, plan: 1 call(s), 0.0 s\n- LLM latency, text2sql: 2 call(s), 0.0 s, 0.0 s\n- claim coverage: 8/8 quantitative statements trace to a stored result (100%)\n",
+    "report_truncated": false,
+    "duration_ms": 17240,
+    "note": "Scripted sample run: replies come from a canned test model over a tiny toy orders table, with synthetic timings. Not real model output and not real data."
+  },
+  "events": [
+    {
+      "seq": 1,
+      "t_ms": 0,
+      "type": "tool_result",
+      "node": "pipeline",
+      "payload": {
+        "kind": "run_started",
+        "objective": "Which order statuses are most common and what do they bring in?"
+      },
+      "payload_truncated": false,
+      "input_tokens": null,
+      "output_tokens": null,
+      "duration_ms": null
+    },
+    {
+      "seq": 2,
+      "t_ms": 200,
+      "type": "node_start",
+      "node": "understand",
+      "payload": {},
+      "payload_truncated": false,
+      "input_tokens": null,
+      "output_tokens": null,
+      "duration_ms": null
+    },
+    {
+      "seq": 3,
+      "t_ms": 400,
+      "type": "checkpoint",
+      "node": "clarify",
+      "payload": {
+        "kind": "clarification_skipped"
+      },
+      "payload_truncated": false,
+      "input_tokens": null,
+      "output_tokens": null,
+      "duration_ms": null
+    },
+    {
+      "seq": 4,
+      "t_ms": 520,
+      "type": "node_end",
+      "node": "understand",
+      "payload": {},
+      "payload_truncated": false,
+      "input_tokens": null,
+      "output_tokens": null,
+      "duration_ms": 320
+    },
+    {
+      "seq": 5,
+      "t_ms": 720,
+      "type": "node_start",
+      "node": "explore",
+      "payload": {},
+      "payload_truncated": false,
+      "input_tokens": null,
+      "output_tokens": null,
+      "duration_ms": null
+    },
+    {
+      "seq": 6,
+      "t_ms": 970,
+      "type": "tool_result",
+      "node": "explore",
+      "payload": {
+        "kind": "schema_explored",
+        "tables": [
+          "orders"
+        ]
+      },
+      "payload_truncated": false,
+      "input_tokens": null,
+      "output_tokens": null,
+      "duration_ms": null
+    },
+    {
+      "seq": 7,
+      "t_ms": 1090,
+      "type": "node_end",
+      "node": "explore",
+      "payload": {},
+      "payload_truncated": false,
+      "input_tokens": null,
+      "output_tokens": null,
+      "duration_ms": 370
+    },
+    {
+      "seq": 8,
+      "t_ms": 1290,
+      "type": "node_start",
+      "node": "plan",
+      "payload": {},
+      "payload_truncated": false,
+      "input_tokens": null,
+      "output_tokens": null,
+      "duration_ms": null
+    },
+    {
+      "seq": 9,
+      "t_ms": 5490,
+      "type": "llm_call",
+      "node": "plan",
+      "payload": {
+        "model": null
+      },
+      "payload_truncated": false,
+      "input_tokens": 20,
+      "output_tokens": 10,
+      "duration_ms": 4200
+    },
+    {
+      "seq": 10,
+      "t_ms": 5740,
+      "type": "tool_result",
+      "node": "plan",
+      "payload": {
+        "kind": "plan_saved",
+        "rev": 1,
+        "steps": 2
+      },
+      "payload_truncated": false,
+      "input_tokens": null,
+      "output_tokens": null,
+      "duration_ms": null
+    },
+    {
+      "seq": 11,
+      "t_ms": 5860,
+      "type": "node_end",
+      "node": "plan",
+      "payload": {},
+      "payload_truncated": false,
+      "input_tokens": null,
+      "output_tokens": null,
+      "duration_ms": 4570
+    },
+    {
+      "seq": 12,
+      "t_ms": 6060,
+      "type": "node_start",
+      "node": "execute",
+      "payload": {},
+      "payload_truncated": false,
+      "input_tokens": null,
+      "output_tokens": null,
+      "duration_ms": null
+    },
+    {
+      "seq": 13,
+      "t_ms": 8660,
+      "type": "llm_call",
+      "node": "text2sql",
+      "payload": {
+        "model": null
+      },
+      "payload_truncated": false,
+      "input_tokens": 20,
+      "output_tokens": 10,
+      "duration_ms": 2600
+    },
+    {
+      "seq": 14,
+      "t_ms": 8960,
+      "type": "tool_call",
+      "node": "execute",
+      "payload": {
+        "tool": "run_sql",
+        "step_id": "r1.s1",
+        "attempt": 1,
+        "sql": "SELECT status, COUNT(*) AS n FROM orders GROUP BY status ORDER BY n DESC"
+      },
+      "payload_truncated": false,
+      "input_tokens": null,
+      "output_tokens": null,
+      "duration_ms": null
+    },
+    {
+      "seq": 15,
+      "t_ms": 10360,
+      "type": "tool_result",
+      "node": "execute",
+      "payload": {
+        "tool": "run_sql",
+        "step_id": "r1.s1",
+        "attempt": 1,
+        "status": "ok",
+        "rows": 3,
+        "truncated": false,
+        "columns": [
+          "status",
+          "n"
+        ],
+        "head": [
+          [
+            "delivered",
+            3
+          ],
+          [
+            "shipped",
+            1
+          ],
+          [
+            "canceled",
+            1
+          ]
+        ],
+        "artifact_id": "art-os-1"
+      },
+      "payload_truncated": false,
+      "input_tokens": null,
+      "output_tokens": null,
+      "duration_ms": 1400
+    },
+    {
+      "seq": 16,
+      "t_ms": 10610,
+      "type": "tool_result",
+      "node": "repair",
+      "payload": {
+        "kind": "repair_attempt",
+        "index": 1,
+        "sql_hash": "3c4e3e197ee0",
+        "class": "ok",
+        "error_code": null,
+        "outcome": "success"
+      },
+      "payload_truncated": false,
+      "input_tokens": null,
+      "output_tokens": null,
+      "duration_ms": null
+    },
+    {
+      "seq": 17,
+      "t_ms": 13210,
+      "type": "llm_call",
+      "node": "text2sql",
+      "payload": {
+        "model": null
+      },
+      "payload_truncated": false,
+      "input_tokens": 20,
+      "output_tokens": 10,
+      "duration_ms": 2600
+    },
+    {
+      "seq": 18,
+      "t_ms": 13510,
+      "type": "tool_call",
+      "node": "execute",
+      "payload": {
+        "tool": "run_sql",
+        "step_id": "r1.s2",
+        "attempt": 1,
+        "sql": "SELECT status, ROUND(SUM(amount), 2) AS total FROM orders GROUP BY status"
+      },
+      "payload_truncated": false,
+      "input_tokens": null,
+      "output_tokens": null,
+      "duration_ms": null
+    },
+    {
+      "seq": 19,
+      "t_ms": 14910,
+      "type": "tool_result",
+      "node": "execute",
+      "payload": {
+        "tool": "run_sql",
+        "step_id": "r1.s2",
+        "attempt": 1,
+        "status": "ok",
+        "rows": 3,
+        "truncated": false,
+        "columns": [
+          "status",
+          "total"
+        ],
+        "head": [
+          [
+            "canceled",
+            10.0
+          ],
+          [
+            "delivered",
+            400.0
+          ],
+          [
+            "shipped",
+            45.5
+          ]
+        ],
+        "artifact_id": "art-os-2"
+      },
+      "payload_truncated": false,
+      "input_tokens": null,
+      "output_tokens": null,
+      "duration_ms": 1400
+    },
+    {
+      "seq": 20,
+      "t_ms": 15160,
+      "type": "tool_result",
+      "node": "repair",
+      "payload": {
+        "kind": "repair_attempt",
+        "index": 1,
+        "sql_hash": "28aa3e84c48c",
+        "class": "ok",
+        "error_code": null,
+        "outcome": "success"
+      },
+      "payload_truncated": false,
+      "input_tokens": null,
+      "output_tokens": null,
+      "duration_ms": null
+    },
+    {
+      "seq": 21,
+      "t_ms": 15280,
+      "type": "node_end",
+      "node": "execute",
+      "payload": {},
+      "payload_truncated": false,
+      "input_tokens": null,
+      "output_tokens": null,
+      "duration_ms": 9220
+    },
+    {
+      "seq": 22,
+      "t_ms": 15480,
+      "type": "node_start",
+      "node": "verify",
+      "payload": {},
+      "payload_truncated": false,
+      "input_tokens": null,
+      "output_tokens": null,
+      "duration_ms": null
+    },
+    {
+      "seq": 23,
+      "t_ms": 15730,
+      "type": "tool_result",
+      "node": "verify",
+      "payload": {
+        "kind": "verification",
+        "finding_id": "art-os-1",
+        "severity": "info",
+        "l1": []
+      },
+      "payload_truncated": false,
+      "input_tokens": null,
+      "output_tokens": null,
+      "duration_ms": null
+    },
+    {
+      "seq": 24,
+      "t_ms": 15980,
+      "type": "tool_result",
+      "node": "verify",
+      "payload": {
+        "kind": "verification",
+        "finding_id": "art-os-2",
+        "severity": "info",
+        "l1": []
+      },
+      "payload_truncated": false,
+      "input_tokens": null,
+      "output_tokens": null,
+      "duration_ms": null
+    },
+    {
+      "seq": 25,
+      "t_ms": 16230,
+      "type": "tool_result",
+      "node": "verify",
+      "payload": {
+        "kind": "verified",
+        "verdict": "pass",
+        "steps": {
+          "done": 2
+        },
+        "rejected": {},
+        "empty_results": [],
+        "unreadable": [],
+        "critic": false
+      },
+      "payload_truncated": false,
+      "input_tokens": null,
+      "output_tokens": null,
+      "duration_ms": null
+    },
+    {
+      "seq": 26,
+      "t_ms": 16350,
+      "type": "node_end",
+      "node": "verify",
+      "payload": {},
+      "payload_truncated": false,
+      "input_tokens": null,
+      "output_tokens": null,
+      "duration_ms": 870
+    },
+    {
+      "seq": 27,
+      "t_ms": 16550,
+      "type": "node_start",
+      "node": "report",
+      "payload": {},
+      "payload_truncated": false,
+      "input_tokens": null,
+      "output_tokens": null,
+      "duration_ms": null
+    },
+    {
+      "seq": 28,
+      "t_ms": 16800,
+      "type": "tool_result",
+      "node": "pipeline",
+      "payload": {
+        "kind": "final_report",
+        "report_kind": "full",
+        "markdown": "# Report: Which order statuses are most common and what do they bring in?\n\n## Findings\n\n1. **Count orders per status** - 3 rows [status, n]: (delivered, 3); (shipped, 1); (canceled, 1) (`r1.s1`)\n\nKey results:\n\n| status | n |\n| --- | --- |\n| delivered | 3 |\n| shipped | 1 |\n| canceled | 1 |\n\n2. **Total order amount per status** - 3 rows [status, total]: (canceled, 10); (delivered, 400); (shipped, 45.50) (`r1.s2`)\n\nKey results:\n\n| status | total |\n| --- | --- |\n| canceled | 10 |\n| delivered | 400 |\n| shipped | 45.50 |\n\n## Hypotheses investigated\n\n- Orders are concentrated in a few statuses [r1.s1 (done), r1.s2 (done)]\n\n## SQL used\n\n### r1.s1: Count orders per status\n\n```sql\nSELECT status, COUNT(*) AS n FROM orders GROUP BY status ORDER BY n DESC\n```\n_3 row(s), 0 ms, artifact `art-os-1`_\n\n### r1.s2: Total order amount per status\n\n```sql\nSELECT status, ROUND(SUM(amount), 2) AS total FROM orders GROUP BY status\n```\n_3 row(s), 0 ms, artifact `art-os-2`_\n\n## Caveats\n\n- The SQL was written by a language model. The check applied was that each query ran and returned data; the results were not independently re-derived.\n\n## Run\n\n- plan revision 1\n- tokens: 90, orchestrator steps: 5\n- LLM latency, plan: 1 call(s), 0.0 s\n- LLM latency, text2sql: 2 call(s), 0.0 s, 0.0 s\n- claim coverage: 8/8 quantitative statements trace to a stored result (100%)\n",
+        "markdown_truncated": false
+      },
+      "payload_truncated": false,
+      "input_tokens": null,
+      "output_tokens": null,
+      "duration_ms": null
+    },
+    {
+      "seq": 29,
+      "t_ms": 16920,
+      "type": "node_end",
+      "node": "report",
+      "payload": {},
+      "payload_truncated": false,
+      "input_tokens": null,
+      "output_tokens": null,
+      "duration_ms": 370
+    },
+    {
+      "seq": 30,
+      "t_ms": 17120,
+      "type": "node_start",
+      "node": "reflect",
+      "payload": {},
+      "payload_truncated": false,
+      "input_tokens": null,
+      "output_tokens": null,
+      "duration_ms": null
+    },
+    {
+      "seq": 31,
+      "t_ms": 17240,
+      "type": "node_end",
+      "node": "reflect",
+      "payload": {},
+      "payload_truncated": false,
+      "input_tokens": null,
+      "output_tokens": null,
+      "duration_ms": 120
+    }
+  ]
+}

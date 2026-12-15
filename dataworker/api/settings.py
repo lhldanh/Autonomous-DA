@@ -23,6 +23,13 @@ class ApiSettings(BaseSettings):
     artifact_preview_max_rows: int = Field(default=100, ge=1)
     artifacts_dir: Path = Path(".dataworker/artifacts")
     max_concurrent_runs: int = Field(default=4, ge=1)
+    # replay demo (DEMO_REPLAY_ONLY=1), see docs/replay.md
+    replay_fixtures_dir: Path = Path("demo/fixtures")
+    replay_max_fixture_bytes: int = Field(default=2 * 1024 * 1024, ge=1024)
+    replay_max_sessions: int = Field(default=50, ge=1)  # unfinished replays, all clients
+    replay_max_sessions_per_client: int = Field(default=3, ge=1)
+    replay_session_ttl_s: float = Field(default=1800.0, gt=0)
+    max_request_bytes: int = Field(default=16_384, ge=256)  # request body cap (replay mode)
 
     @property
     def cors_origin_list(self) -> list[str]:

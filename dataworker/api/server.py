@@ -25,9 +25,11 @@ from dataworker.api.models import (
     RunView,
 )
 from dataworker.api.ratelimit import InMemoryRateLimiter
+from dataworker.api.replay import CreateReplayRequest, ReplayAccepted, ReplayHub
 from dataworker.api.service import ApiDeps, ConflictError, RunService, ThreadRunner
 from dataworker.api.settings import ApiSettings
 from dataworker.db.models import AnalysisRun
+from dataworker.replay import BodyLimitMiddleware, SecurityHeadersMiddleware
 
 _RUN_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 _ARTIFACT_ID = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
@@ -39,6 +41,9 @@ def create_app(deps: ApiDeps, settings: ApiSettings | None = None) -> FastAPI:
     runner = deps.runner or ThreadRunner(cfg.max_concurrent_runs)
     limiter = deps.rate_limiter or InMemoryRateLimiter(cfg.rate_limit_per_minute)
     service = RunService(deps, runner)
+    hub: ReplayHub | None = None
+    if cfg.demo_replay_only:  # curated fixtures are loaded and validated now, not on a request
+        hub = deps.replay or ReplayHub.from_settings(cfg)
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
@@ -58,11 +63,19 @@ def create_app(deps: ApiDeps, settings: ApiSettings | None = None) -> FastAPI:
             allow_methods=["GET", "POST", "OPTIONS"],
             allow_headers=["Content-Type", "Last-Event-ID"],
             allow_credentials=False,
+            max_age=600,
         )
+    if hub is not None:  # outermost: also covers CORS preflights and error responses
+        app.add_middleware(BodyLimitMiddleware, max_bytes=cfg.max_request_bytes)
+        app.add_middleware(SecurityHeadersMiddleware)
 
     # --- helpers ---
-    def writable() -> None:
+    def writable(request: Request) -> None:
         if cfg.demo_replay_only:
+            rid = request.path_params.get("run_id")
+            replayed = hub is not None and isinstance(rid, str) and hub.owns(rid)
+            if replayed and request.url.path.endswith(("/answer", "/cancel")):
+                return  # steering a replay session: it changes nothing but that session
             raise ApiError(403, "demo_replay_only", "this server is read-only (replay demo)")
 
     def client_key(request: Request) -> str:
@@ -112,12 +125,16 @@ def create_app(deps: ApiDeps, settings: ApiSettings | None = None) -> FastAPI:
 
     @app.get("/runs/{run_id}", response_model=RunView)
     def get_run(run_id: str) -> RunView:
+        if hub is not None and hub.owns(run_id):
+            return hub.view(run_id)
         return service.view(load(run_id))
 
     @app.post(
         "/runs/{run_id}/cancel", response_model=CancelResponse, dependencies=[Depends(writable)]
     )
     def cancel_run(run_id: str) -> CancelResponse:
+        if hub is not None and hub.owns(run_id):
+            return hub.cancel(run_id)
         run = load(run_id)
         return CancelResponse(run_id=run.id, status=service.cancel(run))
 
@@ -128,6 +145,8 @@ def create_app(deps: ApiDeps, settings: ApiSettings | None = None) -> FastAPI:
         dependencies=[Depends(writable)],
     )
     def answer_run(run_id: str, body: AnswerRequest) -> CancelResponse:
+        if hub is not None and hub.owns(run_id):
+            return hub.answer(run_id, body.answer)
         run = load(run_id)
         try:
             service.answer(run, body.answer)
@@ -149,6 +168,33 @@ def create_app(deps: ApiDeps, settings: ApiSettings | None = None) -> FastAPI:
             raise ApiError(409, "not_resumable", str(exc)) from exc
         return CancelResponse(run_id=run.id, status="running")
 
+    # --- replay demo (DEMO_REPLAY_ONLY=1 only) ---
+    if hub is not None:
+        replay_hub = hub
+
+        @app.get("/demo/runs")
+        def demo_catalog() -> dict[str, object]:
+            return replay_hub.catalog()
+
+        @app.post("/demo/runs", status_code=202, response_model=ReplayAccepted)
+        def demo_start(body: CreateReplayRequest, request: Request) -> ReplayAccepted:
+            if (retry := limiter.hit(client_key(request))) is not None:
+                raise ApiError(
+                    429,
+                    "rate_limited",
+                    "too many replays started; retry later",
+                    headers={"Retry-After": str(max(int(retry) + 1, 1))},
+                )
+            return replay_hub.create(body.fixture_id, body.speed, client_key(request))
+
+        @app.post("/demo/runs/{run_id}/pause")
+        def demo_pause(run_id: str) -> dict[str, object]:
+            return replay_hub.set_paused(run_id, True)
+
+        @app.post("/demo/runs/{run_id}/resume")
+        def demo_resume(run_id: str) -> dict[str, object]:
+            return replay_hub.set_paused(run_id, False)
+
     # --- events ---
     @app.get("/runs/{run_id}/events", response_model=None)
     def run_events(
@@ -157,14 +203,21 @@ def create_app(deps: ApiDeps, settings: ApiSettings | None = None) -> FastAPI:
         limit: Annotated[int, Query(ge=1, le=1000)] = 200,
         last_event_id: Annotated[str | None, Header()] = None,
     ) -> EventsPage | StreamingResponse:
-        run = load(run_id)
+        replayed = hub is not None and hub.owns(run_id)
+        run = hub.find(run_id) if replayed and hub is not None else load(run_id)
         if after is not None:  # JSON polling variant
+            if replayed and hub is not None:
+                return hub.events_page(run.id, after, limit)
             return service.events_page(run.id, after, limit)
         cursor = 0
         if last_event_id:
             if not last_event_id.isdigit():
                 raise ApiError(400, "invalid_last_event_id", "Last-Event-ID must be an event seq")
             cursor = int(last_event_id)
+        if replayed and hub is not None:
+            return StreamingResponse(
+                hub.sse(run.id, cursor), media_type="text/event-stream", headers=SSE_HEADERS
+            )
         return StreamingResponse(
             _sse(run.id, cursor), media_type="text/event-stream", headers=SSE_HEADERS
         )
@@ -196,6 +249,8 @@ def create_app(deps: ApiDeps, settings: ApiSettings | None = None) -> FastAPI:
     # --- artifacts ---
     @app.get("/runs/{run_id}/artifacts", response_model=ArtifactList)
     def list_artifacts(run_id: str) -> ArtifactList:
+        if hub is not None and hub.owns(run_id):
+            return hub.list_artifacts(run_id)
         return service.list_artifacts(load(run_id).id)
 
     @app.get("/runs/{run_id}/artifacts/{artifact_id}", response_model=ArtifactDetail)
@@ -204,6 +259,10 @@ def create_app(deps: ApiDeps, settings: ApiSettings | None = None) -> FastAPI:
         artifact_id: str,
         limit: Annotated[int | None, Query(ge=1)] = None,
     ) -> ArtifactDetail:
+        if hub is not None and hub.owns(run_id):
+            if not _ARTIFACT_ID.fullmatch(artifact_id):
+                raise ApiError(404, "artifact_not_found", "no such artifact in this run")
+            return hub.artifact_detail(run_id, artifact_id, limit)
         run = load(run_id)
         if not _ARTIFACT_ID.fullmatch(artifact_id) or not service.owns_artifact(
             run.id, artifact_id
