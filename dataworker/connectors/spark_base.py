@@ -233,8 +233,8 @@ class SparkConnectorBase:
                 state.timer.cancel()
             with self._lock:
                 self._running.pop(query_id, None)
-            sc.setLocalProperty("spark.jobGroup.id", None)
-            sc.setLocalProperty("spark.scheduler.pool", None)
+            sc.setLocalProperty("spark.jobGroup.id", None)  # pyright: ignore[reportArgumentType]
+            sc.setLocalProperty("spark.scheduler.pool", None)  # pyright: ignore[reportArgumentType]
 
     def _write_artifact(self, df: DataFrame, artifact_dir: str, query_id: str) -> str:
         # Trusted code path: the only write Spark does, to a caller-chosen artifact directory.
