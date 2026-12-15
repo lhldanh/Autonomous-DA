@@ -36,6 +36,7 @@ class CostPolicy:
     max_string_chars: int = 10_000_000  # repeat(literal, n): len(literal) * n
     max_limit: int = 1_000_000
     max_offset: int = 10_000_000
+    check_joins: bool = True
 
 
 DEFAULT_POLICY = CostPolicy()
@@ -242,7 +243,7 @@ def check_cost(root: exp.Expr, policy: CostPolicy = DEFAULT_POLICY) -> str | Non
             n = fold_number(node.expression)
             if n is not None and n > policy.max_offset:
                 return f"OFFSET {n:.0f} is over {policy.max_offset:,}"
-        elif isinstance(node, exp.Select):
+        elif isinstance(node, exp.Select) and policy.check_joins:
             for join in node.args.get("joins") or []:
                 if (msg := _check_join(join, node, ctes)) is not None:
                     return msg

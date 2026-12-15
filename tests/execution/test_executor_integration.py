@@ -77,6 +77,31 @@ def test_spark_row_cap_preview_and_repair_errors(
     assert "status" in exc.value.info.message
 
 
+@pytest.fixture
+def slow_queries_allowed(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The timeout test needs a query that runs for minutes, which the static cost check (SEC-05)
+    rejects on purpose; the execution budget is what it exercises."""
+    from dataclasses import replace
+    from functools import partial
+
+    from dataworker.connectors import spark_base
+    from dataworker.sql import validator
+
+    monkeypatch.setattr(
+        spark_base,
+        "validate_select_only",
+        partial(spark_base.validate_select_only, cost_policy=None),
+    )
+    monkeypatch.setattr(
+        validator,
+        "DEFAULT_POLICY",
+        replace(
+            validator.DEFAULT_POLICY, max_generated_rows=10**15, max_limit=10**15, check_joins=False
+        ),
+    )
+
+
+@pytest.mark.usefixtures("slow_queries_allowed")
 def test_spark_timeout_is_typed(files_connector: Connector, tmp_path: Path) -> None:
     ex = _executor(files_connector, tmp_path, timeout_s=2)
     with pytest.raises(ExecutionError) as exc:

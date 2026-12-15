@@ -88,6 +88,22 @@ def test_json_safe_values(parquet: Connector) -> None:
     assert isinstance(res.rows[0][1], str)
 
 
+@pytest.fixture
+def slow_queries_allowed(monkeypatch: pytest.MonkeyPatch) -> None:
+    """These tests need a query that runs for minutes, which the static cost check (SEC-05)
+    rejects on purpose; the execution budget (timeout, cancel) is what they exercise."""
+    from functools import partial
+
+    from dataworker.connectors import spark_base
+
+    monkeypatch.setattr(
+        spark_base,
+        "validate_select_only",
+        partial(spark_base.validate_select_only, cost_policy=None),
+    )
+
+
+@pytest.mark.usefixtures("slow_queries_allowed")
 def test_timeout_cancels_and_returns_typed_error(parquet: Connector) -> None:
     start = time.monotonic()
     with pytest.raises(ConnectorError) as exc:
@@ -101,6 +117,7 @@ def test_timeout_cancels_and_returns_typed_error(parquet: Connector) -> None:
     assert parquet.execute_query("SELECT count(*) FROM orders").rows == [[4]]
 
 
+@pytest.mark.usefixtures("slow_queries_allowed")
 def test_cancel_query_from_another_thread(parquet: Connector) -> None:
     import threading
 
@@ -125,6 +142,7 @@ def test_cancel_query_from_another_thread(parquet: Connector) -> None:
     assert errors and errors[0].kind == ErrorKind.CANCELLED
 
 
+@pytest.mark.usefixtures("slow_queries_allowed")
 def test_cancel_right_after_registration_is_not_lost(parquet: Connector) -> None:
     """Regression: a cancel arriving before Spark submits the job used to be dropped."""
     import threading

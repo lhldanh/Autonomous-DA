@@ -228,13 +228,19 @@ def unknown_function_message(names: list[str]) -> str:
     return "unknown function(s): " + ", ".join(parts)
 
 
-def validate_select_only(sql: str, *, allowed_tables: Collection[str] | None = None) -> str:
+def validate_select_only(
+    sql: str,
+    *,
+    allowed_tables: Collection[str] | None = None,
+    cost_policy: CostPolicy | None = DEFAULT_POLICY,
+) -> str:
     """Return the normalized single SELECT statement or raise ``ConnectorError``.
 
     Raises ``READ_ONLY_VIOLATION`` for anything outside the allowlist and ``INVALID_QUERY``
     for input that does not parse.
     """
-    return parse_select_only(sql, allowed_tables=allowed_tables).sql(dialect="spark")
+    root = parse_select_only(sql, allowed_tables=allowed_tables, cost_policy=cost_policy)
+    return root.sql(dialect="spark")
 
 
 def parse_select_only(
