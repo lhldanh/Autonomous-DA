@@ -67,6 +67,12 @@ class ToolSpec:
     toolbox: str = "core"
     # Rows a result hands back, charged against the run's row budget.
     rows_of: Callable[[Any], int] | None = field(default=None, compare=False)
+    # Strips sensitive content (model-written code, program output) from what is written to the
+    # event log: ``redact_event(kind, payload)`` with kind "args", "data" or "error" returns the
+    # payload to store. If it raises, the gateway stores a placeholder (fail closed).
+    redact_event: Callable[[str, dict[str, Any]], dict[str, Any]] | None = field(
+        default=None, compare=False
+    )
 
     def allows(self, agent: str, phase: Phase) -> bool:
         return agent in self.agents and phase in self.phases
