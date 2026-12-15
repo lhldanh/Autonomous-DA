@@ -103,7 +103,7 @@ credentials and files on the host, other runs' data, the network, host availabil
 
 It refuses to start unless `DW_ALLOW_UNSAFE_LOCAL_SANDBOX=1`. What it does: a child
 `python -I` with an empty environment, its own process group (killed as a whole), a temp working
-dir deleted afterwards, rlimits (CPU, open files, file size, core; address space on Linux),
+dir deleted afterwards, rlimits (CPU, open files, file size, core; no address-space limit, which breaks polars),
 a parent-side watchdog (wall clock, resident memory, output size, stream floods), and in the child
 an audit hook that blocks network calls, subprocess/exec/system/kill, `ctypes`, symlinks, opens and
 directory operations outside the staged directories, plus wrappers that apply the same path rules
@@ -118,9 +118,9 @@ It does NOT protect against:
   descriptors inherited or opened by trusted code. Treat every check as a tripwire, not a wall.
 * Reading what the interpreter's own roots contain (the Python prefix, site-packages, system
   time-zone data), and anything reachable through a native library that opens files itself.
-* A fork bomb beyond the small fork budget on platforms without per-user process limits; macOS
-  does not enforce address-space limits (memory is watched by polling, so a fast allocation can
-  overshoot before it is killed); only the main process's memory is measured, not forked
+* A fork bomb beyond the small fork budget on platforms without per-user process limits; memory is
+  capped only by polling resident size (no address-space rlimit), so a fast allocation can
+  overshoot before it is killed; only the main process's memory is measured, not forked
   children's.
 * CPU or disk abuse below the limits, or a covert channel through timing.
 * Kernel or interpreter vulnerabilities.

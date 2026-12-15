@@ -172,16 +172,9 @@ def main() -> None:
 
     import polars as pl
 
-    # RLIMIT_AS is not enforced on macOS (RSS is watched by the parent instead). On Linux limit
-    # growth from the footprint after the imports: polars maps a lot of address space up front.
-    if sys.platform.startswith("linux"):
-        try:
-            with open("/proc/self/statm") as fh:
-                vm = int(fh.read().split()[0]) * os.sysconf("SC_PAGE_SIZE")
-            cap = vm + int(cfg["memory_bytes"])
-            resource.setrlimit(resource.RLIMIT_AS, (cap, cap))
-        except (OSError, ValueError):
-            pass
+    # No RLIMIT_AS: polars/jemalloc reserve address space and start background threads, and
+    # an address-space cap makes them abort (seen on Linux CI). Memory is capped by the parent's
+    # resident-memory watchdog instead.
 
     violations: list[str] = []
     state = {"forks": 0}
