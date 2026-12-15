@@ -20,11 +20,10 @@ def _missing_extra(package: str) -> LLMConfigError:
 
 
 def build_hosted(settings: Settings) -> tuple[BaseChatModel, str]:
-    """OpenAI-compatible endpoint (OpenRouter, Groq, Gemini's OpenAI-compatible API, ...)."""
+    """OpenAI by default; set LLM_BASE_URL for another OpenAI-compatible endpoint (OpenRouter, Groq, ...)."""
     missing = [
         name
         for name, value in (
-            ("LLM_BASE_URL", settings.llm_base_url),
             ("LLM_MODEL", settings.llm_model),
             ("LLM_API_KEY", settings.llm_api_key),
         )
@@ -38,7 +37,7 @@ def build_hosted(settings: Settings) -> tuple[BaseChatModel, str]:
     except ImportError as err:
         raise _missing_extra("langchain-openai") from err
     model = ChatOpenAI(
-        base_url=settings.llm_base_url,
+        base_url=settings.llm_base_url or None,
         model=settings.llm_model,
         api_key=settings.llm_api_key,
         temperature=settings.llm_temperature,

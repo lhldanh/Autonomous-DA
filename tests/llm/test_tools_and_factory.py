@@ -86,3 +86,16 @@ def test_ollama_factory(monkeypatch):
     get_chat_model(_settings(llm_provider="ollama", llm_model="llama3.1"))
     assert captured["model"] == "llama3.1"
     assert captured["base_url"] == "http://localhost:11434"
+
+
+def test_hosted_defaults_to_openai_without_base_url(monkeypatch):
+    captured = _fake_module(monkeypatch, "langchain_openai", "ChatOpenAI")
+    get_chat_model(
+        _settings(
+            llm_provider="hosted",
+            llm_model="some-model",
+            llm_api_key="placeholder",
+        )
+    )
+    assert captured["base_url"] is None
+    assert captured["model"] == "some-model"
