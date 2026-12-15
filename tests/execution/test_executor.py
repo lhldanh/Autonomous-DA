@@ -274,7 +274,8 @@ def test_artifact_write_failure_is_typed(store: LocalArtifactStore) -> None:
         def put(self, table: pl.DataFrame, provenance: Any) -> Any:
             raise OSError("disk full")
 
-    ex = SafeExecutor(Scripted(make_result([])), CATALOG, Broken(store.root))
+    conn: Any = Scripted(make_result([]))
+    ex = SafeExecutor(conn, CATALOG, Broken(store.root))
     with pytest.raises(ExecutionError) as exc:
         ex.execute("SELECT order_id FROM orders")
     assert exc.value.code == ExecutionErrorCode.ARTIFACT_WRITE_FAILED and exc.value.info.retryable
