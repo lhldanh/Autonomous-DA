@@ -13,6 +13,18 @@ curl localhost:7860/health
 
 Requirements: Python 3.12 (managed by uv), Docker. Java 17+ is needed later for Spark.
 
+## Run an analysis
+
+```bash
+uv run python -m dataworker.cli run "<objective>" --yes --trace    # objective -> markdown report
+uv run python -m dataworker.cli trace <run-id>                      # readable event timeline
+uv run python -m dataworker.cli export-fixture <run-id> --out demo.json
+```
+
+Needs Postgres, the Olist data, Spark (`--extra spark`) and an LLM key (`--extra llm`); the full
+first-run recipe is in [docs/pipeline.md](docs/pipeline.md). The test suite runs the same path
+offline with fakes.
+
 ## Layout
 
 - `dataworker/` core library: `agent`, `text2sql`, `context`, `memory`, `catalog`, `connectors`, `tools`, `sandbox`, `llm`, `artifacts`, `jobs`, `events`

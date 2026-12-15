@@ -230,3 +230,6 @@ benchmarks/results/*
 !benchmarks/results/baseline_v0.md
 !benchmarks/results/baseline_v0.json
 !dataworker/text2sql/data/
+
+# DataWorker local run output
+.dataworker/
