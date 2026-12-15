@@ -28,6 +28,7 @@ from dataworker.db.models import EventType
 from dataworker.events import EventCallbackHandler, EventSink, InMemoryEventSink
 from dataworker.execution import ArtifactStore, ExecutionLimits, SafeExecutor
 from dataworker.investigator.ledger import FindingsLedger, InMemoryFindingsLedger
+from dataworker.memory import MemoryManager
 from dataworker.orchestrator import (
     BudgetConfig,
     GraphState,
@@ -43,6 +44,7 @@ from dataworker.pipeline.events import (
     emit,
     unique_step,
 )
+from dataworker.pipeline.memory import MemoryPlanner
 from dataworker.pipeline.nodes import PipelineParts, make_nodes
 from dataworker.planning import InMemoryPlanRepository, Planner, PlanRepository
 from dataworker.runs import RunManager, memory_checkpointer
@@ -181,6 +183,10 @@ def build_pipeline(
     critic: LlmCritic | None = None,
     check_config: CheckConfig | None = None,
     ledger: FindingsLedger | None = None,
+    memory: MemoryManager | None = None,
+    memory_workspace_id: str = "default",
+    memory_budget_tokens: int = 500,
+    reflect: Callable[[PipelineParts], Node] | None = None,
 ) -> Pipeline:
     """Wire understand -> (clarify) -> explore -> plan -> execute -> verify -> report.
 
@@ -195,6 +201,12 @@ def build_pipeline(
 
     Verification: always L1 deterministic checks over each finding; `critic` adds the L2 LLM
     critic (off by default). `ledger` holds the findings (in memory by default).
+
+    Workspace memory (both off by default, `docs/reflect.md`): `memory` puts the approved
+    memories of `memory_workspace_id` (at most `memory_budget_tokens`) in the planner and
+    Text-to-SQL prompts as quoted, untrusted data. `reflect` is a factory
+    `PipelineParts -> Node` (`pipeline.reflect.reflect_factory`) that fills the Reflect phase,
+    which proposes candidate memories through the manager.
     """
     sink = sink if sink is not None else InMemoryEventSink()
     repo = plan_repo if plan_repo is not None else InMemoryPlanRepository()
@@ -203,13 +215,24 @@ def build_pipeline(
     executor = SafeExecutor(
         connector, SchemaCatalog.from_connector(connector), artifact_store, limits
     )
+    planner = (
+        Planner(plan_model, max_steps=max_plan_steps)
+        if memory is None
+        else MemoryPlanner(
+            plan_model,
+            max_steps=max_plan_steps,
+            manager=memory,
+            workspace_id=memory_workspace_id,
+            budget_tokens=memory_budget_tokens,
+        )
+    )
     parts = PipelineParts(
         run_id=run_id,
         connector=connector,
         executor=executor,
         repo=repo,
         sink=sink,
-        planner=Planner(plan_model, max_steps=max_plan_steps),
+        planner=planner,
         plan_model=plan_model,
         sql_model=sql_model,
         linker=linker,
@@ -220,8 +243,16 @@ def build_pipeline(
         critic=critic,
         check_config=check_config,
         clarification=clarification,
+        memory=memory,
+        memory_workspace_id=memory_workspace_id if memory is not None else None,
+        memory_budget_tokens=memory_budget_tokens,
     )
-    nodes: OrchestratorNodes = make_nodes(parts, understand=understand, clarify=clarify)
+    nodes: OrchestratorNodes = make_nodes(
+        parts,
+        understand=understand,
+        clarify=clarify,
+        reflect=reflect(parts) if reflect is not None else None,
+    )
     flow: ClarificationFlow | None = None
     if clarification and understand is None and clarify is None:
         flow = ClarificationFlow(

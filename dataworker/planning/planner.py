@@ -122,6 +122,7 @@ class PlannerInput:
     findings: Sequence[FindingRef] = ()
     previous: PlanTree | None = None
     replan_reason: str | None = None
+    memory_text: str = ""  # a pre-rendered, quoted workspace-memory block (untrusted data)
 
     @property
     def rev(self) -> int:
@@ -206,6 +207,7 @@ class Planner:
             replan_reason=inp.replan_reason,
             max_steps=self.max_steps,
             max_hypotheses=MAX_HYPOTHESES,
+            memory_text=inp.memory_text,
         )
         tokens = 0
         reply, tree, errors, used = self._first_try(messages, inp.rev)

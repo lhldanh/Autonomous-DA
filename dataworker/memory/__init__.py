@@ -1,6 +1,7 @@
 """Workspace memory (ADA-278, ADA-287): a gated, workspace-scoped store written only by the
 `MemoryManager`. See docs/memory.md."""
 
+from dataworker.memory.context import memory_context_section, memory_prompt_block
 from dataworker.memory.gate import (
     EvidenceChecker,
     GateConfig,
@@ -26,6 +27,12 @@ from dataworker.memory.models import (
     WriteContext,
     content_sha256,
     normalize_key,
+)
+from dataworker.memory.reflect import (
+    ReflectInput,
+    Reflector,
+    ReflectResult,
+    extract_deterministic,
 )
 from dataworker.memory.retrieval import (
     RetrievedMemory,
@@ -65,6 +72,9 @@ __all__ = [
     "Outcome",
     "PostgresMemoryStore",
     "Reason",
+    "ReflectInput",
+    "ReflectResult",
+    "Reflector",
     "RetrievedMemory",
     "StaticEvidenceChecker",
     "WriteContext",
@@ -72,7 +82,10 @@ __all__ = [
     "content_sha256",
     "dataset_changed",
     "evaluate",
+    "extract_deterministic",
     "is_expired",
+    "memory_context_section",
+    "memory_prompt_block",
     "memory_section",
     "normalize_key",
     "rank_memories",

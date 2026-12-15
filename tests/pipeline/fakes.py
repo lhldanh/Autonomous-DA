@@ -134,18 +134,20 @@ def _type_of(rows: list[list[Any]], i: int) -> str:
 
 class RoutedChatModel(BaseChatModel):
     """Replies by role: the route whose key appears in the SYSTEM prompt supplies the next
-    scripted reply. Routes: `plan`, `generate` (Text-to-SQL), `repair`."""
+    scripted reply. Routes: `plan`, `generate` (Text-to-SQL), `repair`, `reflect`."""
 
     model_config = ConfigDict(arbitrary_types_allowed=True)
 
     routes: dict[str, list[str]]
     seen: list[str] = []  # noqa: RUF012  (route name of each call, in order)
     prompts: list[tuple[str, str]] = []  # noqa: RUF012  (route, user prompt text)
+    systems: list[tuple[str, str]] = []  # noqa: RUF012  (route, system prompt text)
 
     KEYS: ClassVar[dict[str, str]] = {
         "plan": "planner of an autonomous data analyst",
         "repair": "You repair Spark SQL",
         "generate": "expert data analyst who writes Spark SQL",
+        "reflect": "reflection step of an autonomous data analyst",
     }
 
     @property
@@ -162,6 +164,7 @@ class RoutedChatModel(BaseChatModel):
             raise AssertionError(f"script for route {route!r} is exhausted")
         self.seen.append(route)
         self.prompts.append((route, "\n".join(str(m.content) for m in messages[1:])))
+        self.systems.append((route, system))
         msg = AIMessage(
             content=queue.pop(0),
             usage_metadata={"input_tokens": 20, "output_tokens": 10, "total_tokens": 30},
@@ -173,7 +176,7 @@ class RoutedChatModel(BaseChatModel):
 
 
 def new_model(**routes: list[str]) -> RoutedChatModel:
-    return RoutedChatModel(routes=dict(routes), seen=[], prompts=[])
+    return RoutedChatModel(routes=dict(routes), seen=[], prompts=[], systems=[])
 
 
 def plan_reply(*steps: tuple[str, str, list[str]]) -> str:

@@ -52,6 +52,10 @@ pipe = build_pipeline(
     critic=None,  # LlmCritic: L2 verification (off by default)
     check_config=None,  # verification thresholds
     ledger=None,  # FindingsLedger (in memory by default)
+    memory=None,  # MemoryManager: approved workspace memory in the prompts (docs/reflect.md)
+    memory_workspace_id="default",
+    memory_budget_tokens=500,
+    reflect=None,  # reflect_factory(Reflector, workspace_id): fills the Reflect phase
 )
 result = pipe.run("Which order statuses are most common?")  # PipelineResult
 ```
