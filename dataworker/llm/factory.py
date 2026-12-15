@@ -1,4 +1,4 @@
-"""Chat model factory. Provider packages are imported lazily (optional `llm` extra)."""
+"""Chat model factory (OpenAI). langchain-openai is imported lazily (optional `llm` extra)."""
 
 from __future__ import annotations
 
@@ -10,8 +10,6 @@ from dataworker.llm.retry import RetryPolicy
 from dataworker.llm.usage import InMemoryUsageRecorder, UsageRecorder
 from dataworker.llm.wrapper import ManagedChatModel
 
-PROVIDERS = ("hosted", "ollama")
-
 
 def _missing_extra(package: str) -> LLMConfigError:
     return LLMConfigError(
@@ -19,8 +17,8 @@ def _missing_extra(package: str) -> LLMConfigError:
     )
 
 
-def build_hosted(settings: Settings) -> tuple[BaseChatModel, str]:
-    """OpenAI by default; set LLM_BASE_URL to use another OpenAI-compatible endpoint."""
+def build_openai(settings: Settings) -> tuple[BaseChatModel, str]:
+    """ChatOpenAI; LLM_BASE_URL optionally points at an OpenAI-compatible endpoint."""
     missing = [
         name
         for name, value in (
@@ -30,7 +28,7 @@ def build_hosted(settings: Settings) -> tuple[BaseChatModel, str]:
         if not value
     ]
     if missing:
-        raise LLMConfigError(f"hosted provider needs {', '.join(missing)}")
+        raise LLMConfigError(f"OpenAI needs {', '.join(missing)}")
     assert settings.llm_api_key is not None and settings.llm_model is not None
     try:
         from langchain_openai import ChatOpenAI  # pyright: ignore[reportMissingImports]
@@ -47,21 +45,6 @@ def build_hosted(settings: Settings) -> tuple[BaseChatModel, str]:
     return model, settings.llm_model
 
 
-def build_ollama(settings: Settings) -> tuple[BaseChatModel, str]:
-    if not settings.llm_model:
-        raise LLMConfigError("ollama provider needs LLM_MODEL")
-    try:
-        from langchain_ollama import ChatOllama  # pyright: ignore[reportMissingImports]
-    except ImportError as err:
-        raise _missing_extra("langchain-ollama") from err
-    model = ChatOllama(
-        base_url=settings.ollama_base_url,
-        model=settings.llm_model,
-        temperature=settings.llm_temperature,
-    )
-    return model, settings.llm_model
-
-
 def get_chat_model(
     settings: Settings,
     *,
@@ -69,14 +52,8 @@ def get_chat_model(
     run_id: str = "unattributed",
     caller: str = "unlabeled",
 ) -> ManagedChatModel:
-    """Build the provider model chosen by `settings.llm_provider`, wrapped with retry + usage."""
-    provider = settings.llm_provider.lower()
-    if provider == "hosted":
-        inner, name = build_hosted(settings)
-    elif provider == "ollama":
-        inner, name = build_ollama(settings)
-    else:
-        raise LLMConfigError(f"unknown LLM_PROVIDER {provider!r}; expected one of {PROVIDERS}")
+    """Build the OpenAI chat model wrapped with retry + usage accounting."""
+    inner, name = build_openai(settings)
     return ManagedChatModel(
         inner=inner,
         recorder=recorder if recorder is not None else InMemoryUsageRecorder(),

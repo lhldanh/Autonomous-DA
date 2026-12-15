@@ -27,20 +27,15 @@ def _settings(**kw) -> Settings:
     return Settings(_env_file=None, **kw)  # type: ignore[call-arg]
 
 
-def test_unknown_provider():
-    with pytest.raises(LLMConfigError, match="unknown"):
-        get_chat_model(_settings(llm_provider="nope"))
-
-
-def test_hosted_requires_config():
+def test_openai_requires_config():
     with pytest.raises(LLMConfigError, match="LLM_API_KEY"):
-        get_chat_model(_settings(llm_provider="hosted", llm_base_url="http://x", llm_model="m"))
+        get_chat_model(_settings(llm_base_url="http://x", llm_model="m"))
 
 
 def test_missing_extra_message(monkeypatch):
-    monkeypatch.setitem(sys.modules, "langchain_ollama", None)  # forces ImportError
+    monkeypatch.setitem(sys.modules, "langchain_openai", None)  # forces ImportError
     with pytest.raises(LLMConfigError, match="--extra llm"):
-        get_chat_model(_settings(llm_provider="ollama", llm_model="m"))
+        get_chat_model(_settings(llm_model="m", llm_api_key="k"))
 
 
 def _fake_module(monkeypatch, module: str, cls_name: str):
@@ -59,12 +54,11 @@ def _fake_module(monkeypatch, module: str, cls_name: str):
     return captured
 
 
-def test_hosted_factory_passes_config_and_disables_sdk_retries(monkeypatch):
+def test_openai_factory_passes_config_and_disables_sdk_retries(monkeypatch):
     captured = _fake_module(monkeypatch, "langchain_openai", "ChatOpenAI")
     rec = InMemoryUsageRecorder()
     m = get_chat_model(
         _settings(
-            llm_provider="hosted",
             llm_base_url="https://example.test/v1",
             llm_model="some-model",
             llm_api_key="placeholder",
@@ -81,18 +75,10 @@ def test_hosted_factory_passes_config_and_disables_sdk_retries(monkeypatch):
     assert m.policy.max_attempts == 3 and m.model_name == "some-model" and m.run_id == "r"
 
 
-def test_ollama_factory(monkeypatch):
-    captured = _fake_module(monkeypatch, "langchain_ollama", "ChatOllama")
-    get_chat_model(_settings(llm_provider="ollama", llm_model="llama3.1"))
-    assert captured["model"] == "llama3.1"
-    assert captured["base_url"] == "http://localhost:11434"
-
-
-def test_hosted_defaults_to_openai_without_base_url(monkeypatch):
+def test_openai_defaults_to_openai_without_base_url(monkeypatch):
     captured = _fake_module(monkeypatch, "langchain_openai", "ChatOpenAI")
     get_chat_model(
         _settings(
-            llm_provider="hosted",
             llm_model="some-model",
             llm_api_key="placeholder",
         )
@@ -103,7 +89,7 @@ def test_hosted_defaults_to_openai_without_base_url(monkeypatch):
 
 def test_temperature_defaults_to_provider_default(monkeypatch):
     captured = _fake_module(monkeypatch, "langchain_openai", "ChatOpenAI")
-    base = {"llm_provider": "hosted", "llm_model": "m", "llm_api_key": "placeholder"}
+    base = {"llm_model": "m", "llm_api_key": "placeholder"}
     get_chat_model(_settings(**base))
     assert captured["temperature"] is None
     get_chat_model(_settings(**base, llm_temperature=0.0))

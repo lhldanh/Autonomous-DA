@@ -37,7 +37,7 @@ def _status_code(exc: BaseException) -> int | None:
 def is_transient(exc: BaseException) -> bool:
     """429, 408, 5xx, timeouts and connection errors are retryable; everything else is not.
 
-    Duck-typed on purpose so this module needs no provider SDK (openai, httpx, ollama).
+    Duck-typed on purpose so this module needs no provider SDK (openai, httpx).
     """
     code = _status_code(exc)
     if code is not None:
