@@ -125,6 +125,30 @@ def test_cancel_query_from_another_thread(parquet: Connector) -> None:
     assert errors and errors[0].kind == ErrorKind.CANCELLED
 
 
+def test_cancel_right_after_registration_is_not_lost(parquet: Connector) -> None:
+    """Regression: a cancel arriving before Spark submits the job used to be dropped."""
+    import threading
+
+    sql = "SELECT count(*) FROM range(0, 100000000000) a CROSS JOIN range(0, 100000) b"
+    for i in range(3):
+        qid = f"q-race-{i}"
+        errors: list[ConnectorError] = []
+
+        def run(qid: str = qid, errors: list[ConnectorError] = errors) -> None:
+            try:
+                parquet.execute_query(sql, query_id=qid, timeout_s=120)
+            except ConnectorError as exc:
+                errors.append(exc)
+
+        t = threading.Thread(target=run)
+        t.start()
+        while not parquet.cancel_query(qid):  # spin: cancel the instant it is registered
+            pass
+        t.join(30)
+        assert not t.is_alive(), "cancel was lost; query kept running"
+        assert errors and errors[0].kind == ErrorKind.CANCELLED
+
+
 def test_shared_session_is_reused(spark) -> None:
     from dataworker.connectors.spark_session import get_spark_session
 

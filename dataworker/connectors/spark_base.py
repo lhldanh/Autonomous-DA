@@ -73,6 +73,7 @@ class _Running:
     group_id: str
     timed_out: bool = False
     cancelled: bool = False
+    finished: bool = False
     timer: threading.Timer | None = field(default=None, repr=False)
 
 
@@ -197,6 +198,12 @@ class SparkConnectorBase:
             sc.setJobGroup(state.group_id, f"dataworker {query_id}", interruptOnCancel=True)
             sc.setLocalProperty("spark.scheduler.pool", self._pool)
             state.timer.start()
+            if state.timed_out:  # expired/cancelled before any job existed
+                raise ConnectorError(
+                    ErrorKind.TIMEOUT, f"query exceeded {timeout_s:g}s and was cancelled"
+                )
+            if state.cancelled:
+                raise ConnectorError(ErrorKind.CANCELLED, "query was cancelled")
             df = self.spark.sql(normalized)
             schema = df.schema
             rows = df.limit(cap + 1).collect()
@@ -223,6 +230,7 @@ class SparkConnectorBase:
                 raise ConnectorError(ErrorKind.CANCELLED, "query was cancelled") from exc
             raise self._map_error(exc) from exc
         finally:
+            state.finished = True
             if state.timer is not None:
                 state.timer.cancel()
             with self._lock:
@@ -232,11 +240,30 @@ class SparkConnectorBase:
 
     def _expire(self, state: _Running) -> None:
         state.timed_out = True
-        self._cancel_group(state.group_id)
+        self._cancel_until_done(state)
 
     def _cancel_group(self, group_id: str) -> None:
         with contextlib.suppress(Exception):  # best effort from a timer thread
             self.spark.sparkContext.cancelJobGroup(group_id)
+
+    def _cancel_until_done(self, state: _Running) -> None:
+        """Cancel the job group now and keep retrying until the query ends.
+
+        ``cancelJobGroup`` only reaches jobs that already exist. A cancel that arrives between
+        registering the query and Spark submitting its job would be lost and the query would
+        run to its timeout, so retry briefly (the query also checks ``cancelled`` before
+        starting, see ``execute_query``).
+        """
+        self._cancel_group(state.group_id)
+
+        def retry() -> None:
+            deadline = time.monotonic() + 10
+            while not state.finished and time.monotonic() < deadline:
+                time.sleep(0.1)
+                if not state.finished:
+                    self._cancel_group(state.group_id)
+
+        threading.Thread(target=retry, daemon=True).start()
 
     def cancel_query(self, query_id: str) -> bool:
         with self._lock:
@@ -244,7 +271,7 @@ class SparkConnectorBase:
         if state is None:
             return False
         state.cancelled = True
-        self._cancel_group(state.group_id)
+        self._cancel_until_done(state)
         return True
 
     def close(self) -> None:
@@ -253,7 +280,7 @@ class SparkConnectorBase:
             running = list(self._running.values())
         for state in running:
             state.cancelled = True
-            self._cancel_group(state.group_id)
+            self._cancel_until_done(state)
         if self._spark is not None:
             for name in self._tables:
                 self._spark.catalog.dropTempView(name)
