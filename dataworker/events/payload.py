@@ -27,9 +27,11 @@ _SECRET_VALUE = re.compile(
 # Credentials written as text rather than as a dict key: JDBC / libpq connection strings
 # (``...?user=a&password=x``, ``host=h password=x``), Python reprs (``password='x'``), and
 # ``Authorization: Basic ...`` header lines. The key is kept, the value masked.
+# Every repetition is bounded: an unbounded prefix/suffix class here is quadratic on long inputs.
 _KV_SECRET = re.compile(
-    r"(?i)(\b(?:password|passwd|pwd|secret|api[_-]?key|access[_-]?key|(?:access|auth|refresh|session)"
-    r"[_-]?token)[\"']?\s*[=:]\s*)(?:\"[^\"]*\"|'[^']*'|[^\s&;,)\"']+)"
+    r"(?i)((?:password|passwd|pwd|secret|api[_-]?key|access[_-]?key|private[_-]?key"
+    r"|(?:access|auth|refresh|session)[_-]?token)[A-Za-z0-9_-]{0,30}[\"']?[ \t]{0,8}[=:][ \t]{0,8})"
+    r"(?!\[REDACTED\])(?:\"[^\"]*\"|'[^']*'|[^\s&;,)}\"']+)"
 )
 _AUTH_HEADER = re.compile(r"(?i)(\bauthorization\s*[:=]\s*(?:basic|bearer|token|digest)\s+)\S+")
 # The password may itself contain '@' (unencoded): mask up to the LAST '@' before the path.

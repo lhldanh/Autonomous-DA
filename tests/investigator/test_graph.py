@@ -217,7 +217,7 @@ def test_replayed_record_finding_call_is_stored_once(env: Env) -> None:
     )
     env.investigator(model).run("t", run_id=RUN)
     [first] = env.ledger.list(RUN)
-    # same run + same tool call id (a replay after a crash) maps to the same finding
+    # same run + same tool call id + same arguments (a replay after a crash) is the same finding
     again = env.gateway.call(
         "investigator",
         Phase.EXECUTE,
@@ -225,6 +225,7 @@ def test_replayed_record_finding_call_is_stored_once(env: Env) -> None:
         {
             "claim": "Orders are all present in the table.",
             "evidence_artifact_ids": first.evidence_artifact_ids,
+            "caveat": "Four sample rows only.",
             "confidence": "medium",
         },
         env.runs.get(RUN),
