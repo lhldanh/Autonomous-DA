@@ -73,8 +73,8 @@ build + run. `brief.investigator_config()` lowers `max_steps`/`max_tokens` to th
 
 ## Not done yet
 
-- The orchestrator does not create agent runs or briefs itself (no `Send` fan-out yet); callers
-  create the rows and pass `agent_run_id`.
+- The default pipeline does not create agent runs or briefs; the opt-in fan-out
+  (`docs/orchestrator-fanout.md`) does.
 - `max_sql_calls` is stored and shown in the brief but the investigator does not enforce it, and
   `sql_calls_used` is only what a caller records.
 - No API/SSE exposure of the tree (`dataworker/api` is out of scope here).
