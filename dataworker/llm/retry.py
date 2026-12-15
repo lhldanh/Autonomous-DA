@@ -10,7 +10,7 @@ from datetime import UTC
 from email.utils import parsedate_to_datetime
 from typing import Any
 
-from dataworker.llm.errors import LLMRetryExhausted
+from dataworker.llm.errors import LLMError, LLMRetryExhausted
 
 TRANSIENT_STATUS = frozenset({408, 429, 500, 502, 503, 504})
 
@@ -39,6 +39,8 @@ def is_transient(exc: BaseException) -> bool:
 
     Duck-typed on purpose so this module needs no provider SDK (openai, httpx).
     """
+    if isinstance(exc, LLMError):  # our own typed errors (queue timeout, ...) are final
+        return False
     code = _status_code(exc)
     if code is not None:
         return code in TRANSIENT_STATUS or code >= 500

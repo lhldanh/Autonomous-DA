@@ -77,6 +77,14 @@ class TableInfo(BaseModel):
     size_bytes: int | None = None
 
 
+class PartitionStat(BaseModel):
+    """One hive partition directory: its key=value pairs (as strings) and what it holds."""
+
+    values: dict[str, str]
+    files: int
+    size_bytes: int
+
+
 class ColumnProfile(BaseModel):
     name: str
     data_type: str
@@ -106,6 +114,13 @@ class QueryResult(BaseModel):
 class ExplainResult(BaseModel):
     plan: str
     approximate: bool = True
+
+
+@runtime_checkable
+class PartitionStatsProvider(Protocol):
+    """Optional connector extension: per-partition sizes without reading data (file sources)."""
+
+    def partition_stats(self, name: str) -> list[PartitionStat]: ...
 
 
 @runtime_checkable

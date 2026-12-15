@@ -6,6 +6,7 @@ from langchain_core.language_models import BaseChatModel
 
 from dataworker.config import Settings
 from dataworker.llm.errors import LLMConfigError
+from dataworker.llm.queue import LlmCallQueue
 from dataworker.llm.retry import RetryPolicy
 from dataworker.llm.usage import InMemoryUsageRecorder, UsageRecorder
 from dataworker.llm.wrapper import ManagedChatModel
@@ -51,8 +52,12 @@ def get_chat_model(
     recorder: UsageRecorder | None = None,
     run_id: str = "unattributed",
     caller: str = "unlabeled",
+    queue: LlmCallQueue | None = None,
 ) -> ManagedChatModel:
-    """Build the OpenAI chat model wrapped with retry + usage accounting."""
+    """Build the OpenAI chat model wrapped with retry + usage accounting.
+
+    ``queue`` (default off) routes every attempt through a shared :class:`LlmCallQueue`.
+    """
     inner, name = build_openai(settings)
     return ManagedChatModel(
         inner=inner,
@@ -60,6 +65,7 @@ def get_chat_model(
         model_name=name,
         run_id=run_id,
         caller=caller,
+        queue=queue,
         policy=RetryPolicy(
             max_attempts=settings.llm_max_attempts,
             base_delay_s=settings.llm_backoff_base_s,
