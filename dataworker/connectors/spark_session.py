@@ -34,7 +34,7 @@ class SparkSettings(BaseSettings):
     shuffle_partitions: int = 64
     local_dir: str | None = None  # spill directory
     # JDBC driver: Maven coordinates (needs network on first run) and/or a local jar path.
-    packages: str | None = "org.postgresql:postgresql:42.7.4"
+    packages: str | None = "org.postgresql:postgresql:42.7.4,com.mysql:mysql-connector-j:9.1.0"
     jars: str | None = None
     extra_conf: dict[str, str] = Field(default_factory=dict)
 

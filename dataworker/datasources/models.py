@@ -5,5 +5,5 @@ from pydantic import BaseModel, Field
 
 class TableMeta(BaseModel):
     name: str
-    rows: int
+    rows: int | None = None  # None: not counted (live databases)
     columns: list[str] = Field(default_factory=list)

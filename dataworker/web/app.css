@@ -172,6 +172,13 @@ a { color: inherit; }
 .source__token { display: flex; gap: var(--s-3); }
 .field--select { padding-block: var(--s-2); }
 
+.source__live summary { cursor: pointer; font-size: 14px; padding: var(--s-1) 0; }
+.source__form { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: var(--s-3); margin: var(--s-3) 0; }
+.source__form .form-error { grid-column: 1 / -1; }
+.joinlist { list-style: none; margin: var(--s-2) 0 0; padding: 0; display: grid; gap: var(--s-1); }
+.join { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-3); font-size: 14px; }
+.join__pair { font-family: var(--font-mono, monospace); }
+
 /* ---------- composer ---------- */
 .page--compose { max-width: 800px; padding-top: var(--s-6); gap: var(--s-6); }
 .hero { display: grid; gap: var(--s-3); }

@@ -47,6 +47,11 @@ class ApiSettings(BaseSettings):
     datasources_enabled: bool = False
     datasources_token: str = ""
     datasources_dir: Path = Path(".dataworker/datasources")
+    # live read-only connections to PostgreSQL/MySQL. Needs a Fernet key to store the password
+    # encrypted; `DATASOURCES_LIVE_HOSTS` (comma-separated) limits which hosts may be contacted.
+    datasources_live_enabled: bool = False
+    datasources_secret_key: str = ""
+    datasources_live_hosts: str = ""
     datasources_max_upload_bytes: int = Field(default=100 * 1024 * 1024, ge=1024)
 
     @property
@@ -55,6 +60,10 @@ class ApiSettings(BaseSettings):
         return [
             o for o in self.csp_connect_src.replace(",", " ").split() if _CSP_SOURCE.fullmatch(o)
         ]
+
+    @property
+    def datasources_live_host_list(self) -> list[str]:
+        return [h.strip() for h in self.datasources_live_hosts.split(",") if h.strip()]
 
     @property
     def cors_origin_list(self) -> list[str]:

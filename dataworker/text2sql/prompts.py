@@ -20,7 +20,7 @@ from dataworker.text2sql.fewshot import FewShotExample
 from dataworker.text2sql.linking import SchemaSlice
 from dataworker.text2sql.semantic import MetricDef
 
-PROMPT_VERSION = "t2s-spark-v4"
+PROMPT_VERSION = "t2s-spark-v5"
 
 _PLACEHOLDER = re.compile(r"\{\{(\w+)\}\}")
 
@@ -35,7 +35,7 @@ Rules
 - Dates and times: `date_trunc('month', ts)`, `to_date(ts)`, `datediff(end, start)` (days, end first), `date_format(ts, 'yyyy-MM')`, `year(ts)`, `month(ts)`, `add_months`, `date_add`, `unix_timestamp(ts)` for second differences. Date literals: `DATE'2017-01-01'` or `to_date('2017-01-01')`. Filter time ranges half-open (`ts >= DATE'2017-01-01' AND ts < DATE'2018-01-01'`) rather than with BETWEEN.
 - Division: use `try_divide(a, b)` so a zero denominator gives NULL instead of an error. Spark `/` on integers returns a double. Use `COUNT_IF(cond)` for conditional counts and `COALESCE` for NULL defaults.
 - Casts: `CAST(x AS DOUBLE)` / `CAST(x AS INT)` / `CAST(x AS STRING)`; never compare a string column with a number without casting. Use `try_cast` when values may be malformed.
-- Aggregation: every selected column is either grouped or aggregated. Use `COUNT(DISTINCT ...)` when a join can repeat rows. Beware fan-out: joining two one-to-many tables (for example order_items and order_payments) multiplies rows; aggregate each side per key in a CTE first.
+- Aggregation: every selected column is either grouped or aggregated. Use `COUNT(DISTINCT ...)` when a join can repeat rows. Beware fan-out: joining two one-to-many tables (for example an order's line items and its payments) multiplies rows; aggregate each side per key in a CTE first.
 - Add `LIMIT` for row listings and rankings (default {{default_limit}} rows unless the question asks for a different number). Always add ORDER BY when the question implies an order or top-N.
 - Name output columns with clear aliases. Round money and ratios sensibly (`ROUND(x, 2)`).
 - Select exactly the columns the question asks for, in the order it lists them: no helper columns (supporting counts, ids, intermediate values) it did not ask for. Use CTEs for intermediate values.
@@ -43,7 +43,7 @@ Rules
 - Day differences: `datediff(end, start)` counts calendar-date boundaries, not elapsed time. For "full days between two timestamps" use `floor((unix_timestamp(end) - unix_timestamp(start)) / 86400)`; for "delivered more than N days after X" compare timestamps (`end > start + INTERVAL N DAYS`), never `datediff(...) > N`. Use `datediff` only when the question asks for calendar days.
 - When the question asks for two or three different counts or values in one sentence ("how many have A, and how many have B"), return them side by side as columns of ONE row (conditional aggregation), not one row per category. Questions that say "by", "per", "for each", "bucket" or "group" want one row per group.
 - For "which/what is the top/best X" return only the identifier of X (and any columns the question names), not the supporting count or amount.
-- A metric definition is the default meaning of a business term (revenue, sales, order value). When the question spells out its own measure (for example "sum of item prices, freight excluded") and names no order status, aggregate over all rows and do not add the metric's status filter; when the question names a status or period, that wins over the metric's default filter.
+- A metric definition is the default meaning of a business term (revenue, sales, order value). When the question spells out its own measure (for example "sum of item prices, shipping excluded") and names no status or population, aggregate over all rows and do not add the metric's status filter; when the question names a status or period, that wins over the metric's default filter.
 
 Output contract
 Reply with exactly two parts and nothing else:
@@ -61,7 +61,7 @@ Write the Spark SQL query now. Reply with one ```sql block and one `Rationale:` 
 """
 
 METRICS_TEMPLATE = """
-## Metric definitions (expression and grain are exact; `filters` are the default population: drop them when the question defines its own measure, e.g. "sum of item prices", and names no order status)
+## Metric definitions (expression and grain are exact; `filters` are the default population: drop them when the question defines its own measure, e.g. "sum of item prices", and names no status or population)
 {{metrics}}
 """  # noqa: E501
 

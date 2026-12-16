@@ -14,7 +14,7 @@ Security model (document, then enforce below the prompt):
 from __future__ import annotations
 
 import re
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 from pydantic import BaseModel, Field, SecretStr
 
@@ -34,10 +34,19 @@ class JdbcSource(BaseModel):
     password: SecretStr
     schema_name: str = "public"
     tables: list[str] | None = None  # None: discover via information_schema
-    driver: str = "org.postgresql.Driver"
+    dialect: Literal["postgresql", "mysql"] = "postgresql"
+    driver: str | None = None  # default by dialect
     fetch_size: int = 10_000
     query_timeout_s: int = 120  # driver-side statement timeout, on top of job-group timeout
     extra_options: dict[str, str] = Field(default_factory=dict)
+
+
+_DRIVERS = {"postgresql": "org.postgresql.Driver", "mysql": "com.mysql.cj.jdbc.Driver"}
+# every JDBC session is read-only below the prompt, whatever the role may be allowed to do
+_READ_ONLY_INIT = {
+    "postgresql": "SET default_transaction_read_only = on",
+    "mysql": "SET SESSION TRANSACTION READ ONLY",
+}
 
 
 class SparkJdbcConnector(SparkConnectorBase):
@@ -66,7 +75,7 @@ class SparkJdbcConnector(SparkConnectorBase):
         self._source = source
         self._registered = False
 
-    def _reader(self, dbtable: str):
+    def reader(self, dbtable: str):
         s = self._source
         reader = (
             self.spark.read.format("jdbc")
@@ -74,13 +83,13 @@ class SparkJdbcConnector(SparkConnectorBase):
             .option("dbtable", dbtable)
             .option("user", s.user)
             .option("password", s.password.get_secret_value())
-            .option("driver", s.driver)
+            .option("driver", s.driver or _DRIVERS[s.dialect])
             .option("fetchsize", str(s.fetch_size))
             .option("queryTimeout", str(s.query_timeout_s))
             .option("pushDownPredicate", "true")
             .option("pushDownAggregate", "true")
             .option("pushDownLimit", "true")
-            .option("sessionInitStatement", "SET default_transaction_read_only = on")
+            .option("sessionInitStatement", _READ_ONLY_INIT[s.dialect])
         )
         return reader.options(**s.extra_options)
 
@@ -90,7 +99,7 @@ class SparkJdbcConnector(SparkConnectorBase):
             f"WHERE table_schema = '{self._source.schema_name}' "
             "AND table_type IN ('BASE TABLE', 'VIEW')) AS t"
         )
-        rows = self._reader(q).load().collect()
+        rows = self.reader(q).load().collect()
         return sorted(r[0] for r in rows if _IDENT.match(r[0]))
 
     def _ensure_ready(self) -> None:
@@ -99,7 +108,7 @@ class SparkJdbcConnector(SparkConnectorBase):
         try:
             tables = self._source.tables or self._discover()
             for t in tables:
-                df = self._reader(f"{self._source.schema_name}.{t}").load()
+                df = self.reader(f"{self._source.schema_name}.{t}").load()
                 self._register(t, df)
         except ConnectorError:
             raise
