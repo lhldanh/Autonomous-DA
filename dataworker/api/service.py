@@ -37,6 +37,7 @@ from dataworker.api.models import (
 )
 from dataworker.api.ratelimit import RateLimiter
 from dataworker.api.replay import ReplayHub
+from dataworker.datasources import DataSourceRegistry
 from dataworker.db.models import AnalysisRun, EventType, RunStatus
 from dataworker.events import EventRecord, EventSink, default_redact
 from dataworker.execution import ArtifactStore
@@ -78,6 +79,7 @@ class ApiDeps:
     runner: Runner | None = None  # default: `ThreadRunner`; tests pass a synchronous one
     replay: ReplayHub | None = None  # replay-only demo; default: built from settings
     agents: AgentRunRepository | None = None  # agent_run tree for GET /runs/{id}/agents
+    datasources: DataSourceRegistry | None = None  # uploaded files; None = feature off
     on_shutdown: Callable[[], None] | None = field(default=None, repr=False)
 
 

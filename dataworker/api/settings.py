@@ -42,6 +42,12 @@ class ApiSettings(BaseSettings):
     memory_admin_token: str = ""  # MEMORY_ADMIN_TOKEN; empty = the /memory review API is off (403)
     memory_rate_limit_per_minute: int = Field(default=60, ge=1)  # all /memory routes, per client
     max_request_bytes: int = Field(default=16_384, ge=256)  # request body cap (replay mode)
+    # uploaded data sources (CSV / Excel / SQLite files; never SQL scripts). Off by default; never
+    # available in replay-only mode. A non-empty token is then required in `X-Datasources-Token`.
+    datasources_enabled: bool = False
+    datasources_token: str = ""
+    datasources_dir: Path = Path(".dataworker/datasources")
+    datasources_max_upload_bytes: int = Field(default=100 * 1024 * 1024, ge=1024)
 
     @property
     def csp_connect_src_list(self) -> list[str]:

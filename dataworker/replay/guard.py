@@ -74,23 +74,27 @@ class BodyLimitMiddleware:
     """Rejects bodies over `max_bytes` with 413: by `Content-Length` up front, and by counting
     streamed bytes (chunked uploads have no length)."""
 
-    def __init__(self, app: ASGIApp, max_bytes: int) -> None:
+    def __init__(
+        self, app: ASGIApp, max_bytes: int, path_limits: dict[str, int] | None = None
+    ) -> None:
         self.app = app
         self.max_bytes = max_bytes
+        self.path_limits = path_limits or {}  # exact request path -> its own cap
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
         headers = {k.lower(): v for k, v in scope.get("headers", [])}
+        max_bytes = self.path_limits.get(scope.get("path", ""), self.max_bytes)
         declared = headers.get(b"content-length")
         if declared is not None:
             try:
-                too_big = int(declared) > self.max_bytes
+                too_big = int(declared) > max_bytes
             except ValueError:
                 too_big = True
             if too_big:
-                await _send_413(send, self.max_bytes)
+                await _send_413(send, max_bytes)
                 return
         seen = 0
         started = rejected = False
@@ -100,12 +104,12 @@ class BodyLimitMiddleware:
             message = await receive()
             if message["type"] == "http.request" and not rejected:
                 seen += len(message.get("body", b""))
-                if seen > self.max_bytes:
+                if seen > max_bytes:
                     # The app must not see (or choke on) a half body: answer now, then
                     # present a disconnected client to whatever is reading it.
                     rejected = True
                     if not started:
-                        await _send_413(send, self.max_bytes)
+                        await _send_413(send, max_bytes)
                     return {"type": "http.disconnect"}
             return message
 
