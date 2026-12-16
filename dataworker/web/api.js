@@ -12,6 +12,7 @@
 //   GET  /runs/{id}/artifacts          -> {run_id, artifacts: [{artifact_id, row_count, truncated, tables}]}
 //   GET  /runs/{id}/artifacts/{aid}    -> {artifact_id, run_id, row_count, truncated, sql, tables, elapsed_ms,
 //                                          preview: {columns, rows, preview_rows, preview_truncated}}
+//   GET/POST/DELETE /datasources       -> uploaded data sources (only when the server enables them)
 //   errors                             -> {error: {code, message}}
 import { createMock } from "./mock.js";
 import { ApiError } from "./errors.js";
@@ -44,9 +45,35 @@ export function createClient({ base = "", mock = false, speed = 1 } = {}) {
     return data;
   }
 
+  // Uploaded data sources. `X-Datasources-Token` is kept for this tab only (sessionStorage).
+  const TOKEN_KEY = "dw-datasources-token";
+  const dsToken = () => { try { return sessionStorage.getItem(TOKEN_KEY) || ""; } catch { return ""; } };
+  async function dsHttp(method, path, form) {
+    const headers = { Accept: "application/json" };
+    if (dsToken()) headers["X-Datasources-Token"] = dsToken();
+    let res;
+    try { res = await fetch(root + path, { method, headers, body: form }); }
+    catch { throw new ApiError(`Cannot reach the API at ${root || location.origin}.`, { code: "unreachable" }); }
+    let data = null;
+    try { data = await res.json(); } catch { /* 204 or empty */ }
+    if (!res.ok) {
+      const e = data?.error;
+      throw new ApiError(e?.message || `Request failed (HTTP ${res.status})`, { code: e?.code || "http_error", status: res.status });
+    }
+    return data;
+  }
+  const datasources = {
+    list: async () => (await dsHttp("GET", "/datasources")).items,
+    upload: (file) => { const f = new FormData(); f.append("file", file, file.name); return dsHttp("POST", "/datasources", f); },
+    remove: (id) => dsHttp("DELETE", `/datasources/${encodeURIComponent(id)}`),
+    hasToken: () => Boolean(dsToken()),
+    setToken: (t) => { try { t ? sessionStorage.setItem(TOKEN_KEY, t) : sessionStorage.removeItem(TOKEN_KEY); } catch { /* storage blocked */ } },
+  };
+
   return {
     kind: "live",
     label: root || location.origin,
+    datasources,
     createRun: (objective, options = {}) => http("POST", "/runs", { objective, options }),
     getRun: (id) => http("GET", `/runs/${encodeURIComponent(id)}`),
     cancel: (id) => http("POST", `/runs/${encodeURIComponent(id)}/cancel`),

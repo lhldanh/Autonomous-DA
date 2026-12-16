@@ -164,6 +164,14 @@ a { color: inherit; }
 .switch b { font-weight: 500; font-size: 15px; }
 .switch small { font-size: 14px; color: var(--muted); }
 
+/* ---------- data source picker ---------- */
+.source { display: grid; gap: var(--s-2); padding-bottom: var(--s-3); border-bottom: 1px solid var(--line); }
+.source[hidden], .source__token[hidden] { display: none; }
+.source__row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-3); }
+.source__row select { flex: 1 1 220px; width: auto; }
+.source__token { display: flex; gap: var(--s-3); }
+.field--select { padding-block: var(--s-2); }
+
 /* ---------- composer ---------- */
 .page--compose { max-width: 800px; padding-top: var(--s-6); gap: var(--s-6); }
 .hero { display: grid; gap: var(--s-3); }

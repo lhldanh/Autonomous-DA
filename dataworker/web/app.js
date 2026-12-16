@@ -171,8 +171,66 @@ const EXAMPLES = [
   "How did monthly order volume develop in 2017, and which categories drove it?",
 ];
 
+// Data source picker: the built-in dataset or an uploaded file. Hidden when the server has the
+// feature off (404) or on a mock backend; asks for the token when the server wants one (403).
+function sourcePicker(onChange) {
+  const ds = client.datasources;
+  const root = h("section", { class: "source", "aria-labelledby": "source-h", hidden: true });
+  if (!ds) return { root, value: () => null };
+  const select = h("select", { id: "source-select", class: "field field--select", "aria-label": "Data source" });
+  const info = h("div", { class: "source__tables muted small", "aria-live": "polite" });
+  const msg = h("p", { class: "form-error", role: "alert", hidden: true });
+  const file = h("input", { type: "file", id: "source-file", class: "sr-only", accept: ".sqlite,.sqlite3,.db,.csv,.tsv,.xlsx" });
+  const del = h("button", { type: "button", class: "btn btn--ghost", text: "Remove" });
+  const token = h("input", { type: "password", class: "field", placeholder: "Data source token", autocomplete: "off", "aria-label": "Data source token" });
+  const tokenRow = h("form", { class: "source__token", hidden: true }, token, h("button", { class: "btn btn--secondary btn--sm", type: "submit", text: "Unlock" }));
+  let sources = [];
+  const fail = (ex) => { msg.hidden = false; msg.textContent = ex.message; };
+  const draw = (selected = select.value) => {
+    select.replaceChildren(h("option", { value: "", text: "Built-in dataset (Olist)" }),
+      ...sources.map((s) => h("option", { value: s.id, text: `${s.name} (${s.tables.length} table${s.tables.length === 1 ? "" : "s"})` })));
+    select.value = sources.some((s) => s.id === selected) ? selected : "";
+    const cur = sources.find((s) => s.id === select.value);
+    info.textContent = cur ? cur.tables.map((t) => `${t.name} (${t.rows.toLocaleString()} rows)`).join(", ") : "";
+    del.hidden = !cur;
+    onChange(cur ?? null);
+  };
+  const load = async () => {
+    try { sources = await ds.list(); tokenRow.hidden = true; root.hidden = false; draw(); }
+    catch (ex) {
+      if (ex.status === 403) { root.hidden = false; tokenRow.hidden = false; select.disabled = true; msg.hidden = true; }
+      else if (ex.status !== 404) { root.hidden = false; fail(ex); }
+    }
+  };
+  tokenRow.addEventListener("submit", (e) => { e.preventDefault(); ds.setToken(token.value.trim()); select.disabled = false; load(); });
+  select.addEventListener("change", () => draw());
+  file.addEventListener("change", async () => {
+    const f = file.files?.[0]; file.value = "";
+    if (!f) return;
+    msg.hidden = true; upload.disabled = true; upload.setAttribute("aria-busy", "true");
+    try { const made = await ds.upload(f); sources = [made, ...sources]; draw(made.id); }
+    catch (ex) { fail(ex); } finally { upload.disabled = false; upload.removeAttribute("aria-busy"); }
+  });
+  del.addEventListener("click", async () => {
+    const id = select.value; if (!id) return;
+    try { await ds.remove(id); sources = sources.filter((s) => s.id !== id); draw(""); } catch (ex) { fail(ex); }
+  });
+  const upload = h("button", { type: "button", class: "btn btn--secondary btn--sm", onclick: () => file.click() }, h("span", { text: "Upload file" }), ic("upload", 16));
+  root.append(
+    h("div", { class: "source__row" },
+      h("label", { id: "source-h", class: "label", for: "source-select", text: "Data source" }), select, upload, del, file),
+    h("p", { class: "muted small", text: "Upload a .sqlite/.db, .csv or .xlsx file. It is read as data only; SQL scripts are refused and nothing in the file is executed." }),
+    info, tokenRow, msg);
+  load();
+  return { root, value: () => select.value || null };
+}
+
 function viewComposer() {
   document.title = "New run · DataWorker";
+  let chips = null;
+  const picker = sourcePicker((src) => {
+    if (chips) chips.hidden = Boolean(src); // the example questions are about the built-in dataset
+  });
   const ta = h("textarea", { id: "objective", class: "field field--area", rows: "4", maxlength: "2000", placeholder: "Ask a question about the data, for example: Which sellers have the slowest deliveries?", "aria-describedby": "objective-hint", required: true });
   const auto = h("input", { type: "checkbox", id: "opt-auto", role: "switch" });
   const err = h("p", { class: "form-error", role: "alert", hidden: true });
@@ -183,7 +241,8 @@ function viewComposer() {
     if (!objective) { err.hidden = false; err.textContent = "Write a question first."; ta.focus(); return; }
     err.hidden = true; go.disabled = true; go.setAttribute("aria-busy", "true");
     try {
-      const { run_id: id } = await client.createRun(objective);
+      const sourceId = picker.value();
+      const { run_id: id } = await client.createRun(objective, sourceId ? { datasource_id: sourceId } : {});
       store.upsert({ id, objective, ts: Date.now(), status: "running", auto: auto.checked });
       location.hash = `#/run/${encodeURIComponent(id)}`;
     } catch (ex) {
@@ -201,8 +260,9 @@ function viewComposer() {
     h("form", { class: "card composer", onsubmit: submit, novalidate: true },
       h("label", { class: "sr-only", for: "objective", text: "Objective" }), ta,
       h("p", { id: "objective-hint", class: "muted small", text: "Press Ctrl or Cmd + Enter to start. A run spends model tokens." }),
-      h("div", { class: "chips", role: "group", "aria-label": "Example questions" },
-        EXAMPLES.map((t) => h("button", { type: "button", class: "chip-btn", text: t, onclick: () => { ta.value = t; ta.focus(); } }))),
+      picker.root,
+      (chips = h("div", { class: "chips", role: "group", "aria-label": "Example questions" },
+        EXAMPLES.map((t) => h("button", { type: "button", class: "chip-btn", text: t, onclick: () => { ta.value = t; ta.focus(); } })))),
       h("div", { class: "composer__foot" },
         h("label", { class: "switch", for: "opt-auto" }, auto, h("i", { class: "switch__ui", "aria-hidden": "true" }),
           h("span", {}, h("b", { text: "Auto-answer clarifications" }), h("small", { text: "When the run asks, this page replies with the suggested option for you." }))),
