@@ -80,8 +80,12 @@ def test_null_and_nan_handling() -> None:
     ]
 
 
-def test_numeric_string_is_not_a_number() -> None:
-    assert not compare_answer(["v"], [["3"]], ScalarAnswer(value=3), ComparisonRules())[0]
+def test_canonical_numeric_string_matches_a_number_but_zip_prefix_does_not() -> None:
+    # a YYYYMM month returned as text is the same value as the expected number ...
+    assert compare_answer(["v"], [["201701"]], ScalarAnswer(value=201701), ComparisonRules())[0]
+    # ... but a leading zero (zip prefix, id) is a different value, never coerced
+    assert not compare_answer(["v"], [["01310"]], ScalarAnswer(value=1310), ComparisonRules())[0]
+    assert not compare_answer(["v"], [["abc"]], ScalarAnswer(value=3), ComparisonRules())[0]
 
 
 def test_comparable_rows_converts_only_decimal_columns() -> None:

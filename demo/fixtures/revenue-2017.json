@@ -52,17 +52,17 @@
             "options": [
               {
                 "id": "a",
-                "label": "gross_merchandise_value: Item merchandise value of orders that were not canceled, freight excluded.",
+                "label": "gross_merchandise_value: Item merchandise value of delivered orders, freight excluded.",
                 "metric": "gross_merchandise_value"
               },
               {
                 "id": "b",
-                "label": "revenue_incl_freight: Item price plus freight of non-canceled orders (what the customer is charged …",
+                "label": "revenue_incl_freight: Item price plus freight of delivered orders (what the customer is charged for…",
                 "metric": "revenue_incl_freight"
               },
               {
                 "id": "c",
-                "label": "payment_value: Money actually paid by customers, summed over payment rows.",
+                "label": "payment_value: Money actually paid by customers, summed over payment rows (whatever the later statu…",
                 "metric": "payment_value"
               }
             ],
@@ -131,7 +131,7 @@
           "original_objective": "What was the total revenue in 2017?",
           "objective": "What was the total revenue in 2017?\n\nClarifications:\n- revenue = gross_merchandise_value",
           "metric_definitions": [
-            "- gross_merchandise_value: Item merchandise value of orders that were not canceled, freight excluded.\n  expression: SUM(oi.price)\n  from: order_items oi JOIN orders o ON oi.order_id = o.order_id\n  filters: o.order_status NOT IN ('canceled', 'unavailable')\n  grain: one row per order item; aggregate order_items.price directly\n  pitfall: Do not join order_payments: it fans out items and double counts price.\n  pitfall: Time-bucket by o.order_purchase_timestamp unless the question says delivery date."
+            "- gross_merchandise_value: Item merchandise value of delivered orders, freight excluded.\n  expression: SUM(oi.price)\n  from: order_items oi JOIN orders o ON oi.order_id = o.order_id\n  filters: o.order_status = 'delivered'\n  grain: one row per order item; aggregate order_items.price directly\n  pitfall: Do not join order_payments: it fans out items and double counts price.\n  pitfall: Time-bucket by o.order_purchase_timestamp unless the question says delivery date."
           ],
           "metrics": [
             "gross_merchandise_value"
@@ -506,7 +506,7 @@
               "original_objective": "What was the total revenue in 2017?",
               "objective": "What was the total revenue in 2017?\n\nClarifications:\n- revenue = revenue_incl_freight",
               "metric_definitions": [
-                "- revenue_incl_freight: Item price plus freight of non-canceled orders (what the customer is charged for items).\n  expression: SUM(oi.price + oi.freight_value)\n  from: order_items oi JOIN orders o ON oi.order_id = o.order_id\n  filters: o.order_status NOT IN ('canceled', 'unavailable')\n  grain: one row per order item\n  pitfall: Do not join order_payments (fan-out).\n  pitfall: Differs from payment_value, which also reflects vouchers and installment interest."
+                "- revenue_incl_freight: Item price plus freight of delivered orders (what the customer is charged for items).\n  expression: SUM(oi.price + oi.freight_value)\n  from: order_items oi JOIN orders o ON oi.order_id = o.order_id\n  filters: o.order_status = 'delivered'\n  grain: one row per order item\n  pitfall: Do not join order_payments (fan-out).\n  pitfall: Differs from payment_value, which also reflects vouchers and installment interest."
               ],
               "metrics": [
                 "revenue_incl_freight"
@@ -881,7 +881,7 @@
               "original_objective": "What was the total revenue in 2017?",
               "objective": "What was the total revenue in 2017?\n\nClarifications:\n- revenue = payment_value",
               "metric_definitions": [
-                "- payment_value: Money actually paid by customers, summed over payment rows.\n  expression: SUM(op.payment_value)\n  from: order_payments op JOIN orders o ON op.order_id = o.order_id\n  filters: o.order_status NOT IN ('canceled', 'unavailable')\n  grain: one row per payment (an order can have several: split payments, vouchers)\n  pitfall: Joining order_payments with order_items multiplies rows: aggregate each side per order_id first.\n  pitfall: payment_value includes freight."
+                "- payment_value: Money actually paid by customers, summed over payment rows (whatever the later status of the order).\n  expression: SUM(op.payment_value)\n  from: order_payments op\n  grain: one row per payment (an order can have several: split payments, vouchers)\n  pitfall: Joining order_payments with order_items multiplies rows: aggregate each side per order_id first.\n  pitfall: payment_value includes freight.\n  pitfall: No order-status filter: join orders only when the question restricts by order status or date."
               ],
               "metrics": [
                 "payment_value"

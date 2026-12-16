@@ -123,8 +123,8 @@ All numbers at K=4 (seed tables; v2 adds at most 2 bridge tables like v1).
 |---|---|---|---|---|---|---|---|
 | v1 (olist synonyms) | 1.00 | 0.52 | 1.00 | 0.17 | 3.4 | 13.4 | 638 |
 | v1 (no synonyms) | 0.96 | 0.55 | 0.98 | 0.18 | 3.4 | 13.4 | 623 |
-| v2 (generic synonyms) | 0.96 | 0.86 | 0.98 | 0.43 | 1.9 | 5.9 | 328 |
-| v2 (+ olist synonyms) | 1.00 | 0.83 | 1.00 | 0.37 | 2.0 | 6.4 | 364 |
+| v2 (generic synonyms) | 0.96 | 0.90 | 0.98 | 0.44 | 1.8 | 5.7 | 314 |
+| v2 (+ olist synonyms) | 1.00 | 0.86 | 1.00 | 0.39 | 1.9 | 6.2 | 350 |
 
 ### gold (15, tuning set)
 
@@ -132,7 +132,7 @@ All numbers at K=4 (seed tables; v2 adds at most 2 bridge tables like v1).
 |---|---|---|---|---|---|---|---|
 | v1 (olist synonyms) | 1.00 | 0.55 | 1.00 | 0.20 | 3.4 | 13.5 | 640 |
 | v1 (no synonyms) | 1.00 | 0.49 | 0.91 | 0.18 | 3.7 | 13.8 | 667 |
-| v2 (generic synonyms) | 1.00 | 0.84 | 1.00 | 0.40 | 2.1 | 6.7 | 391 |
+| v2 (generic synonyms) | 1.00 | 0.84 | 1.00 | 0.40 | 2.1 | 6.7 | 388 |
 | v2 (+ olist synonyms) | 1.00 | 0.82 | 1.00 | 0.38 | 2.1 | 7.1 | 411 |
 
 ### gold t16-t43 (28, tuning set 2)
@@ -141,8 +141,8 @@ All numbers at K=4 (seed tables; v2 adds at most 2 bridge tables like v1).
 |---|---|---|---|---|---|---|---|
 | v1 (olist synonyms) | 0.99 | 0.54 | 0.91 | 0.18 | 3.6 | 15.3 | 724 |
 | v1 (no synonyms) | 0.99 | 0.56 | 0.88 | 0.19 | 3.5 | 14.6 | 695 |
-| v2 (generic synonyms) | 1.00 | 0.74 | 0.99 | 0.34 | 2.7 | 9.3 | 544 |
-| v2 (+ olist synonyms) | 1.00 | 0.76 | 0.99 | 0.35 | 2.6 | 9.3 | 537 |
+| v2 (generic synonyms) | 1.00 | 0.76 | 0.99 | 0.36 | 2.6 | 9.1 | 534 |
+| v2 (+ olist synonyms) | 1.00 | 0.78 | 0.99 | 0.36 | 2.6 | 9.1 | 528 |
 
 ### toy retail/HR dev (8)
 

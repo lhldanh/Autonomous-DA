@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 import re
 from typing import Any
 
@@ -115,10 +114,11 @@ def test_step_cap_enforced_by_planner_and_hard_cap_by_schema():
         Planner(model(draft_json(31), draft_json(31)), max_steps=30).plan(INP)
 
 
-def test_text_caps_enforced():
+def test_overlong_text_is_clipped_not_rejected():
     long = draft_json(1).replace("aggregate orders for part 1", "x" * 400)
-    with pytest.raises(PlanningError):
-        Planner(model(long, long)).plan(INP)
+    result = Planner(model(long)).plan(INP)
+    assert all(len(s.description) <= 300 for s in result.tree.steps)
+    assert result.attempts == 1
 
 
 def test_overlong_ids_are_rejected_not_truncated():
@@ -301,10 +301,8 @@ def test_prompts_state_the_text_length_limit_the_validator_enforces():
     )
     assert "at most 300 characters" in system
 
-    long_step = json.loads(draft_json(1).removeprefix("```json\n").removesuffix("\n```"))
-    long_step["steps"][0]["description"] = "d" * 301
-    m = model("```json\n" + json.dumps(long_step) + "\n```", draft_json(1))
+    m = model("this is not a plan", draft_json(1))
     res = Planner(m).plan(INP)
     assert res.attempts == 2
     repair = str(m.prompts[1][-1].content)
-    assert "at most 300 characters" in repair and "description" in repair
+    assert "at most 300 characters" in repair

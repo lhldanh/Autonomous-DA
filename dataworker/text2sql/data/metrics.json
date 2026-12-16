@@ -4,7 +4,7 @@
   "metrics": [
     {
       "name": "gross_merchandise_value",
-      "description": "Item merchandise value of orders that were not canceled, freight excluded.",
+      "description": "Item merchandise value of delivered orders, freight excluded.",
       "aliases": [
         "gmv",
         "gross merchandise value",
@@ -22,7 +22,7 @@
         "order_items oi JOIN orders o ON oi.order_id = o.order_id"
       ],
       "filters": [
-        "o.order_status NOT IN ('canceled', 'unavailable')"
+        "o.order_status = 'delivered'"
       ],
       "grain": "one row per order item; aggregate order_items.price directly",
       "pitfalls": [
@@ -33,7 +33,7 @@
     },
     {
       "name": "revenue_incl_freight",
-      "description": "Item price plus freight of non-canceled orders (what the customer is charged for items).",
+      "description": "Item price plus freight of delivered orders (what the customer is charged for items).",
       "aliases": [
         "revenue including freight",
         "revenue incl freight",
@@ -51,7 +51,7 @@
         "order_items oi JOIN orders o ON oi.order_id = o.order_id"
       ],
       "filters": [
-        "o.order_status NOT IN ('canceled', 'unavailable')"
+        "o.order_status = 'delivered'"
       ],
       "grain": "one row per order item",
       "pitfalls": [
@@ -62,7 +62,7 @@
     },
     {
       "name": "payment_value",
-      "description": "Money actually paid by customers, summed over payment rows.",
+      "description": "Money actually paid by customers, summed over payment rows (whatever the later status of the order).",
       "aliases": [
         "payment value",
         "total paid",
@@ -73,19 +73,17 @@
       ],
       "expression": "SUM(op.payment_value)",
       "tables": [
-        "order_payments",
-        "orders"
+        "order_payments"
       ],
       "joins": [
-        "order_payments op JOIN orders o ON op.order_id = o.order_id"
+        "order_payments op"
       ],
-      "filters": [
-        "o.order_status NOT IN ('canceled', 'unavailable')"
-      ],
+      "filters": [],
       "grain": "one row per payment (an order can have several: split payments, vouchers)",
       "pitfalls": [
         "Joining order_payments with order_items multiplies rows: aggregate each side per order_id first.",
-        "payment_value includes freight."
+        "payment_value includes freight.",
+        "No order-status filter: join orders only when the question restricts by order status or date."
       ],
       "unit": "BRL"
     },
@@ -233,7 +231,7 @@
         "order to delivery days",
         "time to deliver"
       ],
-      "expression": "AVG(datediff(o.order_delivered_customer_date, o.order_purchase_timestamp))",
+      "expression": "AVG((unix_timestamp(o.order_delivered_customer_date) - unix_timestamp(o.order_purchase_timestamp)) / 86400.0)",
       "tables": [
         "orders"
       ],
@@ -244,7 +242,7 @@
         "o.order_status = 'delivered'",
         "o.order_delivered_customer_date IS NOT NULL"
       ],
-      "grain": "one row per order; datediff counts calendar days (use unix_timestamp for fractional days)",
+      "grain": "one row per order; fractional days (use datediff only when the question asks for full/calendar days)",
       "pitfalls": [
         "Delivered orders with NULL delivery date must be excluded."
       ],
@@ -304,6 +302,34 @@
         "Excludes seller handling time before handover."
       ],
       "unit": "days"
+    },
+    {
+      "name": "average_order_value",
+      "description": "Mean value of a delivered order: per-order item price plus freight, then averaged over orders.",
+      "aliases": [
+        "average order value",
+        "avg order value",
+        "mean order value",
+        "aov",
+        "order value"
+      ],
+      "expression": "AVG(t.total) over per-order totals t = (SELECT o.order_id, SUM(oi.price + oi.freight_value) AS total FROM orders o JOIN order_items oi ON oi.order_id = o.order_id WHERE o.order_status = 'delivered' GROUP BY o.order_id)",
+      "tables": [
+        "orders",
+        "order_items"
+      ],
+      "joins": [
+        "order_items oi JOIN orders o ON oi.order_id = o.order_id"
+      ],
+      "filters": [
+        "o.order_status = 'delivered'"
+      ],
+      "grain": "one row per order: sum item price + freight per order_id first, then average those totals",
+      "pitfalls": [
+        "Averaging order_items rows gives the average item value, not the average order value.",
+        "Do not join order_payments (fan-out)."
+      ],
+      "unit": "BRL"
     }
   ],
   "ambiguous_terms": [

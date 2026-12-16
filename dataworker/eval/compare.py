@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import itertools
 import math
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 from decimal import Decimal
@@ -64,7 +65,17 @@ def _equal(a: Any, b: Any, rules: ComparisonRules) -> bool:
     if isinstance(a, bool) or isinstance(b, bool):
         # bool vs 0/1 integers from engines that return tinyint
         return float(a) == float(b) if _is_number(a) or _is_number(b) else a == b
+    if isinstance(a, str) and isinstance(b, float):
+        return _is_canonical_number(a) and abs(float(a) - b) <= max(
+            rules.abs_tol, rules.rel_tol * abs(b)
+        )
     return a == b
+
+
+def _is_canonical_number(s: str) -> bool:
+    """A plain integer or decimal with no leading zero, so ``'201701'`` equals 201701 but a zip
+    prefix such as ``'01310'`` never equals 1310."""
+    return re.fullmatch(r"-?(0|[1-9]\d*)(\.\d+)?", s) is not None
 
 
 def _rows_equal(got: Sequence[Any], exp: Sequence[Any], rules: ComparisonRules) -> bool:

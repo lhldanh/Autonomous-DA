@@ -93,3 +93,13 @@ def test_compare_prefers_best_overlapping_column() -> None:
     wins = {"delivered": w("2018-01-01", "2019-01-01"), "purchased": claim}
     sev, msg = compare_windows(claim, wins)
     assert sev.value == "info" and "purchased" in msg
+
+
+def test_sql_windows_of_two_selects_are_combined_not_intersected() -> None:
+    sql = (
+        "WITH a AS (SELECT 1 FROM o WHERE o.ts >= DATE'2017-01-01' AND o.ts < DATE'2018-01-01'), "
+        "b AS (SELECT 1 FROM o WHERE o.ts >= DATE'2018-01-01' AND o.ts < DATE'2019-01-01') "
+        "SELECT COUNT(*) FROM a JOIN b ON 1 = 1"
+    )
+    got = sql_windows(sql)
+    assert got["o.ts"].start.year == 2017 and got["o.ts"].end.year == 2019

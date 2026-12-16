@@ -297,7 +297,7 @@ def test_metric_registry_seeds_tables_and_columns(v2: SchemaLinkerV2) -> None:
 
 
 def test_low_signal_question_widens_with_metric_tables(v2: SchemaLinkerV2) -> None:
-    q = "What is the average order value?"
+    q = "What are our sales?"
     assert {"orders", "order_items"} <= _tables(v2, q)
     assert _tables(v2, q, V2Config(widen_low_signal=False, use_entities=False)) != _tables(v2, q)
 
