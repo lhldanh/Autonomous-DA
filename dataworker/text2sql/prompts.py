@@ -20,7 +20,7 @@ from dataworker.text2sql.fewshot import FewShotExample
 from dataworker.text2sql.linking import SchemaSlice
 from dataworker.text2sql.semantic import MetricDef
 
-PROMPT_VERSION = "t2s-spark-v2"
+PROMPT_VERSION = "t2s-spark-v4"
 
 _PLACEHOLDER = re.compile(r"\{\{(\w+)\}\}")
 
@@ -40,6 +40,10 @@ Rules
 - Name output columns with clear aliases. Round money and ratios sensibly (`ROUND(x, 2)`).
 - Select exactly the columns the question asks for, in the order it lists them: no helper columns (supporting counts, ids, intermediate values) it did not ask for. Use CTEs for intermediate values.
 - Follow the metric definitions given in the context exactly; do not substitute your own definition.
+- Day differences: `datediff(end, start)` counts calendar-date boundaries, not elapsed time. For "full days between two timestamps" use `floor((unix_timestamp(end) - unix_timestamp(start)) / 86400)`; for "delivered more than N days after X" compare timestamps (`end > start + INTERVAL N DAYS`), never `datediff(...) > N`. Use `datediff` only when the question asks for calendar days.
+- When the question asks for two or three different counts or values in one sentence ("how many have A, and how many have B"), return them side by side as columns of ONE row (conditional aggregation), not one row per category. Questions that say "by", "per", "for each", "bucket" or "group" want one row per group.
+- For "which/what is the top/best X" return only the identifier of X (and any columns the question names), not the supporting count or amount.
+- A metric definition is the default meaning of a business term (revenue, sales, order value). When the question spells out its own measure (for example "sum of item prices, freight excluded") and names no order status, aggregate over all rows and do not add the metric's status filter; when the question names a status or period, that wins over the metric's default filter.
 
 Output contract
 Reply with exactly two parts and nothing else:
@@ -57,9 +61,9 @@ Write the Spark SQL query now. Reply with one ```sql block and one `Rationale:` 
 """
 
 METRICS_TEMPLATE = """
-## Metric definitions (follow exactly)
+## Metric definitions (expression and grain are exact; `filters` are the default population: drop them when the question defines its own measure, e.g. "sum of item prices", and names no order status)
 {{metrics}}
-"""
+"""  # noqa: E501
 
 EXAMPLES_TEMPLATE = """
 ## Examples of correct Spark SQL for similar questions

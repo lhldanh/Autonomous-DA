@@ -193,22 +193,29 @@ _CMP = (exp.GT, exp.GTE, exp.LT, exp.LTE, exp.EQ)
 
 
 def sql_windows(sql: str, dialect: str | None = None) -> dict[str, Window]:
-    """Per-column intersection of all understood time predicates in the statement."""
+    """Per-column time window of the statement.
+
+    Predicates of one SELECT intersect (``ts >= a AND ts < b``). A statement with several SELECTs
+    (CTEs for 2017 and for 2018, a UNION) restricts the same column in each of them, and their
+    intersection would be empty, so the windows of different SELECTs are combined by hull.
+    """
     try:
         tree = sqlglot.parse_one(sql, read=dialect)
     except SqlglotError:
         return {}
-    bounds: dict[str, tuple[datetime, datetime]] = {}
+    scoped: dict[tuple[int, str], tuple[datetime, datetime]] = {}
 
-    def add(col: str, lo: datetime, hi: datetime) -> None:
-        cur_lo, cur_hi = bounds.get(col, (NEG_INF, POS_INF))
-        bounds[col] = (max(cur_lo, lo), min(cur_hi, hi))
+    def add(node: exp.Expr, col: str, lo: datetime, hi: datetime) -> None:
+        scope = node.find_ancestor(exp.Select)
+        key = (id(scope), col)
+        cur_lo, cur_hi = scoped.get(key, (NEG_INF, POS_INF))
+        scoped[key] = (max(cur_lo, lo), min(cur_hi, hi))
 
     for node in tree.find_all(*_CMP):
         for col_left in (True, False):
             b = _bound(node, type(node), col_left)
             if b is not None:
-                add(*b)
+                add(node, *b)
                 break
     for node in tree.find_all(exp.Between):
         col = _col_key(node.this)
@@ -217,7 +224,14 @@ def sql_windows(sql: str, dialect: str | None = None) -> dict[str, Window]:
         hi_p = _parse_dt(hi_s) if hi_s else None
         if col and lo_p and hi_p:
             hi = hi_p[0] + (timedelta(days=1) if hi_p[1] else timedelta(microseconds=1))
-            add(col, lo_p[0], hi)
+            add(node, col, lo_p[0], hi)
+    bounds: dict[str, tuple[datetime, datetime]] = {}
+    for (_, col), (lo, hi) in scoped.items():
+        if col in bounds:
+            cur_lo, cur_hi = bounds[col]
+            bounds[col] = (min(cur_lo, lo), max(cur_hi, hi))
+        else:
+            bounds[col] = (lo, hi)
     return {c: Window(lo, hi) for c, (lo, hi) in bounds.items() if (lo, hi) != (NEG_INF, POS_INF)}
 
 

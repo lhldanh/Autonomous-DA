@@ -117,3 +117,12 @@ def test_default_must_be_a_candidate() -> None:
     bad = AmbiguousTerm(term="t", triggers=["t"], candidates=["a"], clarification="?", default="b")
     with pytest.raises(ValueError, match="not a candidate"):
         SemanticLayer([m], [bad])
+
+
+def test_question_that_defines_its_own_measure_drops_the_default_status_filter() -> None:
+    layer = default_layer()
+    q = "Who are the top sellers by total item sales (sum of item prices, freight excluded)?"
+    got = layer.resolve_metrics(q)
+    assert got and all(m.filters == [] for m in got)
+    with_status = layer.resolve_metrics("Total item sales (sum of item prices) of delivered orders")
+    assert with_status and all(m.filters for m in with_status)

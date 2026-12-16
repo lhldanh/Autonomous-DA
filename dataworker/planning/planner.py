@@ -179,6 +179,45 @@ def _format_errors(exc: ValidationError) -> list[str]:
     return out[:10]
 
 
+def _clip(text: Any, limit: int) -> Any:
+    if isinstance(text, str) and len(text) > limit:
+        return text[: limit - 1].rstrip() + "\u2026"
+    return text
+
+
+def _clip_long_texts(data: Any) -> Any:
+    """Shorten over-long free-text fields instead of rejecting a plan that is otherwise valid.
+
+    A one-line description that runs a few characters past the limit carries the same plan;
+    failing the whole run for it (two attempts, then ``PlanningError``) turned good plans into
+    errors. Only the three free-text fields are clipped; structure, ids and types stay strict.
+    """
+    if not isinstance(data, dict):
+        return data
+    out = dict(data)
+    hyps = out.get("hypotheses")
+    if isinstance(hyps, list):
+        out["hypotheses"] = [
+            {**h, "statement": _clip(h.get("statement"), MAX_STATEMENT)}
+            if isinstance(h, dict)
+            else h
+            for h in hyps
+        ]
+    steps = out.get("steps")
+    if isinstance(steps, list):
+        out["steps"] = [
+            {
+                **st,
+                "description": _clip(st.get("description"), MAX_DESCRIPTION),
+                "expected_evidence": _clip(st.get("expected_evidence"), MAX_EVIDENCE),
+            }
+            if isinstance(st, dict)
+            else st
+            for st in steps
+        ]
+    return out
+
+
 class Planner:
     """`structured_output=True` asks the provider for the `PlanDraft` schema directly
     (`with_structured_output`); a failure there falls back to the same repair turn as the JSON
@@ -252,7 +291,7 @@ class Planner:
         except ValueError as exc:
             return None, [str(exc)]
         try:
-            draft = PlanDraft.model_validate(data)
+            draft = PlanDraft.model_validate(_clip_long_texts(data))
         except ValidationError as exc:
             return None, _format_errors(exc)
         return self._build(draft, rev)
