@@ -821,9 +821,14 @@ class FanOut:
         tokens and time then, from what the finished ones left over. Returns the settled runs and
         the steps never started (the pool ran too low)."""
         cfg = self.config
-        executor = ThreadPoolExecutor(
-            max_workers=cfg.max_parallel, thread_name_prefix=f"fanout-{self.run_id[:12]}"
-        )
+
+        def new_pool() -> ThreadPoolExecutor:
+            return ThreadPoolExecutor(
+                max_workers=cfg.max_parallel, thread_name_prefix=f"fanout-{self.run_id[:12]}"
+            )
+
+        executor = new_pool()
+        pools = [executor]  # a pool whose worker was abandoned is replaced, never reused
         tokens = _TokenPool(sub.pool_tokens, sub.pool_usd)
         deadline = self._clock() + sub.pool_seconds
         queue: list[tuple[int, PlanStep]] = list(enumerate(steps))
@@ -957,9 +962,12 @@ class FanOut:
                         and not t.ctx.token.cancelled
                         and now - t.started_at > t.timeout_s
                     ):
-                        t.timed_out = True
                         t.stop_requested_at = now
-                        t.ctx.token.cancel(CancelReason.TIMEOUT, f"after {t.timeout_s:g}s")
+                        # first reason wins: an orchestrator cancel that got in between is not
+                        # a timeout
+                        t.timed_out = t.ctx.token.cancel(
+                            CancelReason.TIMEOUT, f"after {t.timeout_s:g}s"
+                        )
                     elif (
                         t.started_at is not None and not t.ctx.token.cancelled and now > deadline
                     ):  # the wave's time pool is spent: nothing it draws from is left
@@ -973,6 +981,10 @@ class FanOut:
                     ):  # does not honour stop: give up on the thread (documented limitation)
                         pending.discard(f)
                         abandoned = True
+                        # its worker is stuck for good: later submits get a pool of their own,
+                        # or they would queue behind it with no timeout ever applying
+                        executor = new_pool()
+                        pools.append(executor)
                         settle(t, _Done(started=True), gone=True)
         finally:
             with self._active_lock:
@@ -982,7 +994,8 @@ class FanOut:
             for f in pending:  # only reachable on an unexpected error in the loop above
                 f.cancel()
                 futures[f].ctx.token.cancel(CancelReason.USER)
-            executor.shutdown(wait=not abandoned, cancel_futures=True)
+            for pool in pools:
+                pool.shutdown(wait=not abandoned, cancel_futures=True)
         return settled, unlaunched
 
     def _settle(self, t: _Ticket, done: _Done, *, abandoned: bool = False) -> _Settled:

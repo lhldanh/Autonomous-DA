@@ -51,6 +51,7 @@ log = logging.getLogger(__name__)
 
 DEFAULT_IMAGE = "dataworker-sandbox:latest"
 PIDS_LIMIT = 64
+KILL_RETRY_S = 0.25
 SCRATCH_MB = 64
 _CPU_SIGNAL_EXIT = 128 + signal.SIGXCPU
 _KILL_EXIT = 128 + signal.SIGKILL
@@ -204,9 +205,18 @@ class DockerSandbox:
                 detail = f"output files exceed {limits.max_output_files} files / "
                 detail += f"{limits.max_output_bytes} bytes"
             if kill_reason is not None:
-                kill_container()
-                with contextlib.suppress(subprocess.TimeoutExpired):
-                    proc.wait(timeout=20)
+                # `docker kill` fails until the daemon has created the container (the client
+                # may still be starting it), so repeat it until the client exits, within the
+                # same bound the single attempt had.
+                give_up = time.monotonic() + 20
+                while True:
+                    kill_container()
+                    try:
+                        proc.wait(timeout=KILL_RETRY_S)
+                        break
+                    except subprocess.TimeoutExpired:
+                        if time.monotonic() >= give_up:
+                            break
                 break
             time.sleep(POLL_S)
         tracked.close()
