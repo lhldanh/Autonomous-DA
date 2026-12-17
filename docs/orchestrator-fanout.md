@@ -155,6 +155,115 @@ stop") and its thread exits whenever the call returns. The default runner honour
 Each cancelled or timed-out investigator emits `investigator_cancelled` (see Events) with the
 reason and what was interrupted.
 
+## Orchestrator agent (`PIPELINE_ORCHESTRATOR_TOOLS`, default off)
+
+By default the orchestrator is plain code: `FanOut.execute` runs the ready steps in waves. With
+`PipelineConfig(fanout=True, orchestrator_tools=True)` (`PIPELINE_ORCHESTRATOR_TOOLS=1`) an
+orchestrator **agent** takes the scheduling decisions instead: which ready steps to spawn and with
+what sub-budget, when to cancel a stuck or low-value investigator, when to ask the user and when
+to stop. Everything below the decision is unchanged: the same `InvestigatorBrief` builder, the same
+`AgentBudget` in the brief and the `agent_run` row, the same runner, cancel token, settle and
+collect code (`FanOut._ticket`, `_work`, `_settle`, `_collect`). With the flag off none of this
+runs and `execute` is the code described above (`FanOut.orchestrator_loop is None`).
+
+```mermaid
+flowchart TB
+    subgraph execute [FanOut.execute with orchestrator_loop]
+        direction TB
+        turn["turn: reap, context + status, model"] --> calls["tool calls through the PolicyGateway"]
+        calls --> sess["OrchestratorSession: spawn / collect / cancel / clarify"]
+        sess --> fan["FanOut ticket, pool, cancel token, settle, collect"]
+        calls --> turn
+        turn -->|"plain text reply"| stop([stop])
+        turn -->|"failed call or turn cap"| fb["deterministic waves for the rest"]
+    end
+```
+
+Code: `dataworker/orchestrator/agent.py` (loop), `session.py` (tool backend),
+`dataworker/tools/orchestrator_tools.py` (specs, see [tools.md](tools.md#orchestrator-tools-orchestration-toolbox-pipeline_orchestrator_tools)).
+Tests: `tests/orchestrator/test_orchestrator_agent.py`, `tests/tools/test_orchestrator_tools.py`.
+
+### What the agent sees
+
+The model is built from `chat_model_factory("orchestrator")`, so `LLM_MODEL_ORCHESTRATOR` tiering
+applies, and every call is an `llm_call` event. Each turn's prompt is
+`build_orchestrator_context(...)`: rules, objective, the plan outline and the findings ledger
+(claims, evidence ids, caveats), under the usual context budgets, plus a status block: slots in
+use, spawns left, tokens unassigned in the pool, seconds left, the ready steps and the handles with
+their state. It never sees SQL, rows, schema, briefs or an investigator's messages;
+`collect_findings` returns claim, status, evidence ids and caveat only. The last
+`history_turns` (4) turns of its own calls and results stay in the prompt.
+
+### Guards (not left to the model)
+
+| guard | where | what happens beyond it |
+| --- | --- | --- |
+| `orchestrator_max_turns` (12) model calls per pass | loop | stops; the deterministic waves run the steps still pending |
+| `max_calls_per_turn` (4) tool calls per reply | loop | the extra calls get a `too_many_calls` error |
+| `max_parallel` running investigators | `spawn` | `parallelism_limit` error (collect or cancel to free a slot) |
+| `max_investigators * max_waves` (at most 30) spawns per pass, one per step | `spawn` | `spawn_limit` / `not_ready` error |
+| token pool: `(run budget left) * (1 - reserve_fraction)` minus the grants of the running ones | `spawn` | `budget_exceeded`: below `min_agent_tokens`, or a `sub_budget_tokens` above the pool or `per_agent_max_tokens` |
+| time: `(seconds left) * (1 - reserve_fraction)` | `spawn` | `budget_exceeded`; the per-investigator timeout is its share, as in a wave |
+| the loop's own model calls | loop | charged to the run like an investigator's (`tokens_used`), so they shrink the pool; below `min_agent_tokens` of run budget the loop stops |
+| tool call budgets (`ORCHESTRATOR_CALL_LIMITS`) | gateway | `budget_exceeded` |
+
+So the sum of grants never exceeds the spendable part of the run budget whatever the model asks
+for; verify and report keep their reserve.
+
+### Settling, timeouts, cancel
+
+One thread drives everything: the investigators run on the session's pool, but they are settled
+(agent run finished, step done / failed, findings merged into the run ledger, tokens charged) on
+the loop thread, by `reap()`, which every tool call and the wait inside `collect_findings` run.
+`reap()` applies the same rules as a wave: per-investigator timeout (`TIMEOUT` token), `stop_grace_s`
+abandonment, and the run's cancel signal (`USER` on every token). A timeout is therefore enforced
+between tool calls and while `collect_findings` waits, not during a model call.
+`collect_findings(wait=any|all)` waits at most `collect_wait_s` (30 s).
+
+`cancel_investigation` is `FanOut.cancel_investigation(step_id, REPLAN, reason)`: that
+investigator's token only (running query cancelled at the connector, sandbox process killed, queued
+LLM calls dropped). The step returns to `pending` and the orchestrator does not re-run it; the
+fallback scheduler skips steps the agent cancelled (`OrchestratorOutcome.skip`). A user cancel
+cancels all tokens, settles them, closes the pool and raises `RunCancelled` as before.
+
+### Stopping and falling back
+
+| the loop ends because | fallback to the waves | what remains |
+| --- | --- | --- |
+| the model replies without a tool call after spawning at least once ("finished") | no | unspawned steps stay `pending` (a decision) |
+| the model replies without a tool call and spawned nothing while steps are ready (`no_progress`) | yes | |
+| nothing is ready and nothing runs (`complete`), or no budget to start (`budget`) | no | |
+| `orchestrator_max_turns` used (`turn_cap`) | yes | |
+| the model call raised, or the loop hit a bug (`failed`) | yes | |
+
+Before any of this the running investigators are drained (settled; their timeouts bound the wait).
+A fallback adds an `errors` entry ("orchestrator: turn_cap; the deterministic scheduler runs the
+remaining steps") and runs the wave loop above with the tokens already spent counted.
+
+### Events and the agent tree
+
+`orchestrator_started` (tools, limits, pool), one `orchestrator_decision` per tool call, and
+`orchestrator_stopped` (reason, turns, spawned, refusals, own tokens, fallback, error), all
+`tool_result` events of node `execute` tagged with the orchestrator's agent run. A decision is
+`{turn, tool, args, reason, ok, code, message}`: `reason` is the text the model wrote with the call
+(clipped to 300 chars), `args` are clipped, `code` / `message` are set for a refusal. The gateway
+additionally records its usual `tool_call` / `tool_result` pair per call (node `orchestrator`).
+`orchestrator_clarification` records a `request_clarification` (see the limitation below). The
+orchestrator row (role `orchestrator`, root of the tree) now also carries the loop's own tokens and
+steps; investigators are its children as before.
+
+### Limitations
+
+- `request_clarification` cannot pause the graph during Execute: the only pause node sits behind
+  Clarify and Execute has no edge to it, and re-entering Understand would redo explore and plan.
+  The tool records the question and answers `deferred`, so the agent proceeds on its stated
+  assumption; the question is listed in the node's `errors`. A `clarification_port` returning an
+  answer (tests, a non-interactive policy) makes it `asked`. A real pause needs a graph edge.
+- One investigation per plan step per pass; a retry is a new pass (verify's `retry_execute`).
+- Settling happens on the loop thread, so a timeout is noticed when the loop next runs `reap()`
+  (at the latest after one model call plus `poll_interval_s`).
+- The prompts and the rules text are not tuned against a real model; no eval has been run.
+
 ## Replan
 
 `FanOut.wrap_verify(inner)` runs the real verify, and when it returned PASS looks at steps left
@@ -192,7 +301,8 @@ pipeline the planner sees its generic reason for `hypothesis_refuted` and
 All use `EventType.TOOL_RESULT`, node `execute`, and a payload `kind` (no new enum values):
 `fan_out_started` and `fan_out_collected` (tagged with the orchestrator agent run),
 `investigator_started`, `investigator_finished` and `investigator_cancelled` (tagged with the
-investigator's agent run). `investigator_cancelled` is emitted just before `investigator_finished`
+investigator's agent run). With the orchestrator agent also `orchestrator_started`, `orchestrator_decision`, `orchestrator_stopped` and `orchestrator_clarification` (see above).
+`investigator_cancelled` is emitted just before `investigator_finished`
 for an investigator stopped by its token: `reason` (`user|timeout|budget|replan`), `status`,
 `started` (false when it never left the queue), `interrupted` (the operations the token reached:
 `[{kind: sql|python, target: query id or sandbox id, ok}]`) and `abandoned` (the thread ignored

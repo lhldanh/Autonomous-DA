@@ -10,6 +10,10 @@ that calls tools is off.
 
   fanout                      off     parallel investigators for the Execute phase
   max_parallel_investigators  3       thread pool size of the fan-out
+  orchestrator_tools          off     an orchestrator agent (model + 4 dispatch tools) schedules
+                              the fan-out instead of fixed waves (needs `fanout`)
+  orchestrator_max_turns      12      model calls of that agent per Execute pass, then the
+                              deterministic scheduler takes over
   max_sql_calls               12      data queries per investigator (0: no cap)
   shared_cache                on      run-scoped cache of identical SQL (fan-out only)
   scan_budget_bytes           50 GiB  estimated scan per run for investigator SQL (0: off)
@@ -51,6 +55,12 @@ class PipelineConfig(BaseSettings):
     # -- fan-out ---------------------------------------------------------------------------
     fanout: bool = Field(default=False, description="Run the Execute phase with investigators.")
     max_parallel_investigators: int = Field(default=3, ge=1, le=30)
+    orchestrator_tools: bool = Field(
+        default=False,
+        description="Let an orchestrator agent decide what to spawn, cancel and when to stop "
+        "(needs fanout); off keeps the deterministic wave scheduler.",
+    )
+    orchestrator_max_turns: int = Field(default=12, ge=1, le=50)
     max_investigators_per_wave: int = Field(default=6, ge=1, le=30)
     investigator_timeout_s: float = Field(default=120.0, gt=0)
     max_sql_calls: int = Field(

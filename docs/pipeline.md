@@ -119,6 +119,7 @@ that calls tools is off.
 |---|---|---|---|
 | `fanout` | **off** | `--fanout` / `--no-fanout` | Execute phase runs one investigator per ready plan step instead of the sequential SQL loop |
 | `max_parallel_investigators` | 3 | `--max-parallel N` | thread-pool size of the fan-out (also `max_investigators_per_wave`, `investigator_timeout_s`) |
+| `orchestrator_tools` / `orchestrator_max_turns` | **off** / 12 | env only (`PIPELINE_ORCHESTRATOR_TOOLS`, `PIPELINE_ORCHESTRATOR_MAX_TURNS`) | with `fanout`, an orchestrator agent (caller `orchestrator`) spawns, collects and cancels investigators through four dispatch tools instead of the fixed waves; a failed or capped loop falls back to the waves (`docs/orchestrator-fanout.md`) |
 | `max_sql_calls` | 12 (on) | `--max-sql-calls N` | data queries (`execute_sql`, `sample_table`, `count_rows_where`, `distinct_values`) per investigator; 0 = no cap |
 | `shared_cache` | on (fan-out only) | `--cache` / `--no-cache` | identical SQL of one run runs and is stored once (below) |
 | `tool_retrieval` / `tool_retrieval_k` | off / 8 | env only (`PIPELINE_TOOL_RETRIEVAL`, `PIPELINE_TOOL_RETRIEVAL_K`) | investigators see allowlist ∩ top-K tools for their task plus `record_finding` (see docs/tools.md) |
@@ -146,6 +147,7 @@ What the config switches on, and what stays a separate decision:
 | `max_sql_calls` (ADA-191) | enforced in the investigator (`InvestigatorConfig.max_sql_calls`, a gateway hook), so it also holds outside the fan-out; `InvestigatorResult.sql_calls` and `agent_run.usage.sql_calls` report it |
 | Per-tool call budgets | `toolset.TOOL_CALL_LIMITS` apply per investigator (own `RunContext`) and across the run's investigators (`RunCallBudgetHook`) |
 | Fan-out (ADA-183/187/191) | **opt-in** (`fanout`); single-agent stays the default |
+| Orchestrator agent | **opt-in** (`orchestrator_tools`, needs `fanout`); the deterministic wave scheduler stays the default |
 | Toolset registry (ADA-150) | used by fan-out investigators (`build_registry` per investigator, `record_finding` into the investigator's private ledger). `execute_python` answers "unavailable" unless `sandbox=` is passed; neither runtime passes one |
 | Memory, Reflect | **opt-in** (`memory`, `reflect`) |
 | Verification | L1, L3 on by default, L2 only with `critic=` / `critic`; each level has an ablation flag; the verifier agent is opt-in (`verifier_agent`) |
