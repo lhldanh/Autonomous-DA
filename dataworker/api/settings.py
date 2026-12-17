@@ -42,6 +42,10 @@ class ApiSettings(BaseSettings):
     s3_access_key: str = ""
     s3_secret_key: SecretStr = SecretStr("")
     s3_create_bucket: bool = False
+    # code execution: "none" leaves execute_python off; "docker" runs each call in a throwaway
+    # container (build the image: docker build -t dataworker-sandbox infra/sandbox)
+    sandbox_backend: Literal["none", "docker"] = "none"
+    sandbox_image: str = "dataworker-sandbox:latest"
     max_concurrent_runs: int = Field(default=4, ge=1)
     # replay demo (DEMO_REPLAY_ONLY=1), see docs/replay.md
     replay_fixtures_dir: Path = Path("demo/fixtures")

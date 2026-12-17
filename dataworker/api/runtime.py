@@ -34,6 +34,7 @@ from dataworker.pipeline import Pipeline, RunEvidenceChecker, build_pipeline
 from dataworker.pipeline.config import PipelineConfig
 from dataworker.planning import PostgresPlanRepository
 from dataworker.runs import RunManager, postgres_checkpointer
+from dataworker.sandbox import DockerSandbox, Sandbox
 from dataworker.sql import SchemaCatalog
 from dataworker.text2sql import CatalogDescriptions, FewShotStore, SchemaIndex, SchemaLinker
 from dataworker.text2sql.semantic import SemanticLayer, default_layer
@@ -129,12 +130,20 @@ def build_artifact_store(api: ApiSettings) -> ArtifactStore:
     )
 
 
+def build_sandbox(api: ApiSettings, store: ArtifactStore) -> Sandbox | None:
+    """No code execution by default; ``SANDBOX_BACKEND=docker`` runs each call in a container."""
+    if api.sandbox_backend == "docker":
+        return DockerSandbox(store, image=api.sandbox_image)
+    return None
+
+
 def build_default_deps(api: ApiSettings, core: Settings | None = None) -> ApiDeps:
     core = core or get_settings()
     sf = make_session_factory(make_engine(core.database_url))  # lazy: no connection yet
     sink = PostgresEventSink(sf)
     runs = RunManager(sf, sink)
     artifacts = build_artifact_store(api)
+    sandbox = build_sandbox(api, artifacts)
     shared = _Shared()
     recorder = InMemoryUsageRecorder()
     agents = PostgresAgentRunRepository(sf)
@@ -192,6 +201,7 @@ def build_default_deps(api: ApiSettings, core: Settings | None = None) -> ApiDep
             memory=memory,
             memory_workspace_id=workspace,
             agent_repo=agents,
+            sandbox=sandbox,
         )
 
     return ApiDeps(
