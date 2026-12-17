@@ -92,3 +92,18 @@ def test_make_hybrid_ranker_plugs_into_a_linker() -> None:
     h = make_hybrid(embedder=FakeEmbedder(dim=512, aliases=ALIASES), index=InMemoryVectorIndex())
     linker = SchemaLinker(SchemaIndex(CatalogDescriptions.olist()), hybrid=h.schema)
     assert "order_payments" in linker.link(QUESTION).table_names
+
+
+def test_a_ranker_resyncs_when_another_one_rewrote_the_shared_scope() -> None:
+    """Two datasources share the default `schema` scope and a table name. The first ranker must
+    not trust its own 'already synced' note after the second one replaced the rows."""
+    emb = FakeEmbedder(dim=128, aliases={"zorp": "payment", "gizmo": "seller"})
+    index = InMemoryVectorIndex()
+    a = SchemaVectorRanker(VectorRanker(emb, index))
+    b = SchemaVectorRanker(VectorRanker(emb, index))
+    docs_a = {"t": "payment amounts", "u": "customer address"}
+    docs_b = {"t": "seller warehouse stock", "v": "shipping"}
+    assert a.rank("table", docs_a, "zorp")[:1] == ["t"]
+    b.rank("table", docs_b, "gizmo")  # replaces the scope: `t` now holds b's text, `u` is gone
+    assert a.rank("table", docs_a, "zorp")[:1] == ["t"]  # a's own text again, not b's
+    assert a.rank("table", docs_a, "customer address")[:1] == ["u"]
