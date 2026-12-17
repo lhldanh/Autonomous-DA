@@ -39,6 +39,7 @@ artifacts and the event log.
 | `final_answer` | the model replied without a tool call | - |
 | `tool_errors` | N consecutive failed tool calls (a success resets the count) | 3 |
 | `token_budget` | tokens used (in + out, from the provider's usage) reach the cap | 60 000 |
+| `cost_budget` | the run's dollars, or this investigator's share of them, are used up (only with `max_cost_usd`) | off |
 | `step_cap` | model calls reach the cap | 12 |
 | `stuck` | the stuck-detection ladder ran out (see below); only with `stuck_detection` | off |
 
