@@ -17,3 +17,17 @@ Checked on arm64 in an isolated project: both services healthy, `java -version` 
 PySpark 4.3.0 counts 1000 rows in the container, a file written to `/data` is still there after
 `restart`. The code-execution sandbox has its own image (`infra/sandbox/Dockerfile`, see
 `sandbox.md`).
+
+## S3-compatible artifact storage (ADA-357)
+
+```bash
+docker compose -f infra/compose.yaml -f infra/compose.s3.yaml up -d --build
+```
+
+`ARTIFACT_BACKEND=s3` makes the API keep artifacts in a bucket instead of `/data/artifacts`
+(`S3_ENDPOINT_URL`, `S3_BUCKET`, `S3_PREFIX`, `S3_REGION`, `S3_ACCESS_KEY`, `S3_SECRET_KEY`,
+`S3_CREATE_BUCKET`; the secret key is never printed). `dataworker/execution/s3_store.py` has the
+same contract and id scheme as the local store and needs the `s3` extra (included in the image).
+The overlay runs SeaweedFS as the S3 server because MinIO no longer publishes public images; any
+S3 endpoint works. Checked: 8 tests against moto and a real SeaweedFS, and a put/read round trip
+from the API container through the overlay (3 of 3 rows back).

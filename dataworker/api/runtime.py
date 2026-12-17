@@ -25,7 +25,7 @@ from dataworker.datasources.live import SecretBox
 from dataworker.datasources.relations import infer
 from dataworker.db.engine import make_engine, make_session_factory
 from dataworker.events import PostgresEventSink
-from dataworker.execution import LocalArtifactStore
+from dataworker.execution import ArtifactStore, LocalArtifactStore, S3ArtifactStore
 from dataworker.investigator.ledger import InMemoryFindingsLedger
 from dataworker.llm import InMemoryUsageRecorder, get_chat_model
 from dataworker.memory import MemoryManager, PostgresMemoryStore
@@ -114,12 +114,27 @@ class _Shared:
         self._stack.close()
 
 
+def build_artifact_store(api: ApiSettings) -> ArtifactStore:
+    """Local files by default; an S3-compatible bucket when ``ARTIFACT_BACKEND=s3``."""
+    if api.artifact_backend == "local":
+        return LocalArtifactStore(api.artifacts_dir)
+    return S3ArtifactStore.from_settings(
+        bucket=api.s3_bucket,
+        endpoint_url=api.s3_endpoint_url,
+        access_key=api.s3_access_key,
+        secret_key=api.s3_secret_key.get_secret_value(),
+        region=api.s3_region,
+        prefix=api.s3_prefix,
+        create_bucket=api.s3_create_bucket,
+    )
+
+
 def build_default_deps(api: ApiSettings, core: Settings | None = None) -> ApiDeps:
     core = core or get_settings()
     sf = make_session_factory(make_engine(core.database_url))  # lazy: no connection yet
     sink = PostgresEventSink(sf)
     runs = RunManager(sf, sink)
-    artifacts = LocalArtifactStore(api.artifacts_dir)
+    artifacts = build_artifact_store(api)
     shared = _Shared()
     recorder = InMemoryUsageRecorder()
     agents = PostgresAgentRunRepository(sf)
