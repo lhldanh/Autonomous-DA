@@ -218,6 +218,7 @@ budget; a wrong price makes the budget wrong in the same proportion.
 
 Limits: the meter and agent shares are in memory; between a resume and the first graph step the
 meter only knows this process's spend (the fan-out rebases it from graph state when Execute starts).
-In orchestrator-loop mode the spawn tool grants tokens only, so a spawned investigator is bounded by
-the run-level dollars, not by a per-agent share (`session.py` does not carve dollars yet).
+In orchestrator-loop mode `spawn_investigation` also grants a dollar share (`budget_usd`, the
+investigator's `AgentBudget.max_cost_usd`) from the same pool and with the wave rules; see
+docs/orchestrator-fanout.md.
 Cost is not charged by the eval harness paths that build models outside `build_pipeline`.

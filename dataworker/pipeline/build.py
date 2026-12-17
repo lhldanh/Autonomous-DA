@@ -360,6 +360,7 @@ def build_pipeline(
         artifact_store,
         limits,
         result_cache=cache,
+        event_sink=sink,
     )
     ctx_budgets = (config or PipelineConfig()).context_budgets()
     planner = (

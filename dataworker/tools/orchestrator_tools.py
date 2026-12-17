@@ -67,11 +67,13 @@ class SpawnInvestigationResult(BaseModel):
     hypothesis_id: str
     budget_tokens: int
     budget_steps: int
+    budget_usd: float | None = None  # dollar share (only with a dollar budget)
     timeout_s: float
     running: int  # investigators running now, including this one
     max_parallel: int
     spawns_left: int
     pool_tokens_left: int  # spendable tokens still unassigned after this grant
+    pool_usd_left: float | None = None  # same, in dollars (None: no dollar budget)
 
 
 class CollectFindingsArgs(StrictArgs):
@@ -118,6 +120,7 @@ class CollectFindingsResult(BaseModel):
     investigations: list[InvestigationReport]
     still_running: int
     pool_tokens_left: int
+    pool_usd_left: float | None = None  # dollars still unassigned (None: no dollar budget)
     waited_s: float
 
 

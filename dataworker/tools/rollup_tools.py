@@ -104,6 +104,7 @@ def register_rollup_tools(registry: ToolRegistry, executor: SafeExecutor) -> Non
             limits,
             cost_gate=executor.cost_gate,
             result_cache=executor.result_cache,
+            event_sink=executor.event_sink,
         )
         was_cached = scoped.is_cached(args.sql)
         try:

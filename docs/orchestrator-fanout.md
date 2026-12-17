@@ -217,6 +217,7 @@ their state. It never sees SQL, rows, schema, briefs or an investigator's messag
 | `max_parallel` running investigators | `spawn` | `parallelism_limit` error (collect or cancel to free a slot) |
 | `max_investigators * max_waves` (at most 30) spawns per pass, one per step | `spawn` | `spawn_limit` / `not_ready` error |
 | token pool: `(run budget left) * (1 - reserve_fraction)` minus the grants of the running ones | `spawn` | `budget_exceeded`: below `min_agent_tokens`, or a `sub_budget_tokens` above the pool or `per_agent_max_tokens` |
+| dollar pool (only with `max_cost_usd`): `(dollars left) * (1 - reserve_fraction)` minus the grants of the running ones, split like the tokens | `spawn` | `budget_exceeded` (not repairable) when the share is below `min_agent_cost_usd`; the grant is the investigator's `AgentBudget.max_cost_usd` (`budget_usd` in the result). Dollars it did not spend are back in the pool once it settles; `spawn` and `collect_findings` return `pool_usd_left` |
 | time: `(seconds left) * (1 - reserve_fraction)` | `spawn` | `budget_exceeded`; the per-investigator timeout is its share, as in a wave |
 | the loop's own model calls | loop | charged to the run like an investigator's (`tokens_used`), so they shrink the pool; below `min_agent_tokens` of run budget the loop stops |
 | tool call budgets (`ORCHESTRATOR_CALL_LIMITS`) | gateway | `budget_exceeded` |

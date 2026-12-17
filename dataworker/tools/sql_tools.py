@@ -134,6 +134,7 @@ def register_sql_tools(registry: ToolRegistry, executor: SafeExecutor) -> None:
             limits,
             cost_gate=executor.cost_gate,
             result_cache=executor.result_cache,
+            event_sink=executor.event_sink,
         )
         try:
             return scoped.execute(

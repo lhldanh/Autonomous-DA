@@ -10,8 +10,11 @@ time, through `spawn_investigation`, `collect_findings`, `cancel_investigation` 
   `FanOut._work`, so the investigator, its cancel token and its events are the ones of a wave;
 * a spawn is refused (a `ToolHandlerError` the agent reads) beyond `max_parallel` running
   investigators, beyond the per-pass spawn cap, or when the token pool (what is left of the run
-  budget minus the verify / report reserve minus the grants of the running ones) or the time
-  left cannot cover the grant. The agent cannot exceed the global budget, whatever it asks;
+  budget minus the verify / report reserve minus the grants of the running ones), the dollar
+  pool (with `BudgetConfig.max_cost_usd`: same rules, a spawn needs `min_agent_cost_usd`; the
+  grant is the investigator's `AgentBudget.max_cost_usd` and what it does not spend is back in
+  the pool once it settles) or the time left cannot cover the grant. The agent cannot exceed
+  the global budget, whatever it asks;
 * `collect` settles finished investigators on the calling thread (`FanOut._settle` and
   `_collect`: findings go into the run ledger, steps become done / failed, tokens are charged)
   and returns structured findings (claim, status, evidence ids, caveat), never a transcript;
@@ -38,6 +41,7 @@ from dataworker.execution.cancel import CancelReason
 from dataworker.investigator.ledger import Finding, finding_id
 from dataworker.orchestrator.budget import BudgetUsage
 from dataworker.orchestrator.fanout import (
+    _EPS_USD,
     _MAX_WAVES,
     EVENT_ORCH_CLARIFICATION,
     MAX_WAVE_SLOTS,
@@ -46,6 +50,7 @@ from dataworker.orchestrator.fanout import (
     _Done,
     _Settled,
     _Ticket,
+    _usd_left,
     share_timeout,
 )
 from dataworker.orchestrator.state import GraphState
@@ -124,11 +129,44 @@ class OrchestratorSession:
         return int(self.tokens_left() * (1.0 - self.fan.config.reserve_fraction))
 
     def committed(self) -> int:
-        return sum(h.ticket.grant for h in self._handles.values() if h.settled is None)
+        return sum(h.ticket.grant for h in self.active())
 
     def available(self) -> int:
         """Unassigned part of the pool: spendable minus the grants of the running investigators."""
         return max(0, self.spendable() - self.committed())
+
+    # Dollars follow the token rules (only with `BudgetConfig.max_cost_usd` and a known cost):
+    # the reserve is held back, running investigators hold their grant, and what a settled one
+    # did not spend is simply back in the pool (it is no longer committed).
+    def _running_usd_spent(self) -> float:
+        m = self.fan.cost_meter
+        if m is None:
+            return 0.0
+        return sum(m.agent_spent(h.ticket.agent_id) for h in self.active())
+
+    def usd_left(self) -> float | None:
+        """Dollars left of the run budget, not counting what the running investigators have
+        spent of their grants (that is still inside `committed_usd`). None: no dollar budget, or
+        the cost is unknown."""
+        fan = self.fan
+        if fan.budgets.max_cost_usd is None:
+            return None
+        usage = self.usage.model_copy(update=fan._cost_update(self.usage))
+        left = _usd_left(fan.budgets, usage)
+        if left is None:
+            return None
+        return left + self._running_usd_spent()
+
+    def committed_usd(self) -> float:
+        return sum(h.ticket.grant_usd for h in self.active())
+
+    def available_usd(self) -> float | None:
+        """Unassigned dollars: left minus the reserve minus the grants of the running ones."""
+        left = self.usd_left()
+        if left is None:
+            return None
+        spendable = left * (1.0 - self.fan.config.reserve_fraction)
+        return max(0.0, spendable - self.committed_usd())
 
     def seconds_left(self) -> float:
         used = self.usage.elapsed_s + (self.fan._clock() - self.t_node)
@@ -168,11 +206,16 @@ class OrchestratorSession:
 
     def can_start_more(self) -> bool:
         """Is another spawn possible at all (not: is one ready)?"""
+        usd = self.available_usd()
         return (
             self.counters.spawned < self.max_spawns
             and self.available() >= self.fan.config.min_agent_tokens
+            and (usd is None or usd >= self._min_usd())
             and self.seconds_left() > 0
         )
+
+    def _min_usd(self) -> float:
+        return max(self.fan.config.min_agent_cost_usd, _EPS_USD)
 
     # -- settle / limits ------------------------------------------------------------------
     def reap(self) -> None:
@@ -345,6 +388,20 @@ class OrchestratorSession:
                 "reserve are held back).",
                 f"Ask for at most {available}, or free budget with cancel_investigation.",
             )
+        pool_usd = self.available_usd()
+        grant_usd: float | None = None
+        if pool_usd is not None:
+            grant_usd = pool_usd / max(1, min(len(ready), cfg.max_parallel - running))
+            if grant_usd < self._min_usd():
+                raise self._refuse(
+                    "budget_exceeded",
+                    f"Not enough dollars to start an investigator: ${pool_usd:.4f} are "
+                    f"unassigned in the pool, the minimum grant is ${cfg.min_agent_cost_usd:.4f}.",
+                    "Collect and finish with what you have; cancel_investigation frees the "
+                    "dollars of a running one. The rest is reserved for verification and the "
+                    "report.",
+                    repairable=False,
+                )
         seconds = self.seconds_left()
         if seconds <= 0:
             raise self._refuse(
@@ -358,12 +415,13 @@ class OrchestratorSession:
             step,
             tree,
             self.state,
-            AgentBudget(max_tokens=grant, max_steps=steps_cap),
+            AgentBudget(max_tokens=grant, max_steps=steps_cap, max_cost_usd=grant_usd),
             self.base,
             _MAX_WAVES,  # slots base + 900 + n: never collide with the waves' wave * 30 + index
             self.counters.spawned,
         )
         t.grant = grant
+        t.grant_usd = grant_usd or 0.0
         t.timeout_s = share_timeout(seconds, 1, cfg)
         with fan._active_lock:
             fan._active[t.agent_id] = t
@@ -377,11 +435,13 @@ class OrchestratorSession:
             hypothesis_id=step.hypothesis_id,
             budget_tokens=grant,
             budget_steps=steps_cap,
+            budget_usd=None if grant_usd is None else round(grant_usd, 6),
             timeout_s=round(t.timeout_s, 3),
             running=running + 1,
             max_parallel=cfg.max_parallel,
             spawns_left=self.max_spawns - self.counters.spawned,
             pool_tokens_left=self.available(),
+            pool_usd_left=_round_usd(self.available_usd()),
         )
 
     def _handle(self, name: str) -> _Handle:
@@ -455,6 +515,7 @@ class OrchestratorSession:
             investigations=reports,
             still_running=sum(r.status == "running" for r in reports),
             pool_tokens_left=self.available(),
+            pool_usd_left=_round_usd(self.available_usd()),
             waited_s=round(self.fan._clock() - t0, 3),
         )
 
@@ -550,6 +611,10 @@ class OrchestratorSession:
             note="Nobody can answer now (the run is not interactive). The question is recorded "
             "as an assumption and shown with the report; continue on the assumption you stated.",
         )
+
+
+def _round_usd(usd: float | None) -> float | None:
+    return None if usd is None else round(usd, 6)
 
 
 def _status(tree: PlanTree | None, step_id: str) -> StepStatus | None:
