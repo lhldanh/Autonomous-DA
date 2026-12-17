@@ -108,9 +108,8 @@ class OrchestratorSession:
     def __post_init__(self) -> None:
         cfg = self.fan.config
         self.max_spawns = min(MAX_WAVE_SLOTS, cfg.max_investigators * cfg.max_waves)
-        self._executor = ThreadPoolExecutor(
-            max_workers=cfg.max_parallel, thread_name_prefix=f"fanout-{self.fan.run_id[:12]}"
-        )
+        self._executor = self._new_pool()
+        self._pools = [self._executor]
         self._handles: dict[str, _Handle] = {}
         self.spawned_steps: set[str] = set()
         self.cancelled_steps: set[str] = set()  # dropped by the orchestrator: never re-run
@@ -118,6 +117,12 @@ class OrchestratorSession:
         # then Execute hands the question to the graph (`OrchestratorOutcome.pause_question`).
         self.pause_question: str | None = None
         self._abandoned = False
+
+    def _new_pool(self) -> ThreadPoolExecutor:
+        return ThreadPoolExecutor(
+            max_workers=self.fan.config.max_parallel,
+            thread_name_prefix=f"fanout-{self.fan.run_id[:12]}",
+        )
 
     # -- budget ---------------------------------------------------------------------------
     def tokens_left(self) -> int:
@@ -245,6 +250,10 @@ class OrchestratorSession:
                 self._settle(h, h.future.result())
             elif t.stop_requested_at is not None and now - t.stop_requested_at > cfg.stop_grace_s:
                 self._abandoned = True  # does not honour stop: give up on the thread
+                # its worker is stuck for good: later spawns get a pool of their own, or they
+                # would queue behind it and never start (nothing times out before it starts)
+                self._executor = self._new_pool()
+                self._pools.append(self._executor)
                 self._settle(h, _Done(started=True), gone=True)
 
     def _settle(self, h: _Handle, done: _Done, *, gone: bool = False) -> None:
@@ -269,7 +278,8 @@ class OrchestratorSession:
             h.ticket.ctx.token.cancel(reason, detail)
 
     def close(self) -> None:
-        self._executor.shutdown(wait=not self._abandoned, cancel_futures=True)
+        for pool in self._pools:
+            pool.shutdown(wait=not self._abandoned, cancel_futures=True)
 
     # -- tools ----------------------------------------------------------------------------
     def _refuse(
