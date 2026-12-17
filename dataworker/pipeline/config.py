@@ -26,6 +26,7 @@ that calls tools is off.
   critic                      off     build the L2 LLM critic (caller `critic`, verifier tier)
   verifier_agent              off     isolated verifier agent re-derives each finding (caller
                               `verifier`, read-only tools through the policy gateway)
+  context_*_tokens            see below  per-section token budgets of the prompts (planner, report)
 """
 
 from __future__ import annotations
@@ -36,6 +37,7 @@ from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from dataworker.config import Settings, get_settings
+from dataworker.context.budgets import ContextBudgets
 
 GIB = 1024**3
 
@@ -93,6 +95,19 @@ class PipelineConfig(BaseSettings):
     verifier_agent: bool = Field(
         default=False, description="Build the isolated verifier agent (needs `verify_finding`)."
     )
+    # -- context budgets (tokens; defaults never shrink a prompt the legacy clips let through) --
+    context_total_tokens: int = Field(default=40_000, gt=0)
+    context_system_tokens: int = Field(default=4_000, gt=0)
+    context_objective_tokens: int = Field(default=2_000, gt=0)
+    context_metrics_tokens: int = Field(default=3_000, gt=0)
+    context_schema_tokens: int = Field(default=10_000, gt=0)
+    context_plan_tokens: int = Field(default=3_000, gt=0)
+    context_plan_node_tokens: int = Field(default=1_000, gt=0)
+    context_findings_tokens: int = Field(default=8_000, gt=0)
+    context_tool_results_tokens: int = Field(default=6_000, gt=0)
+    context_memory_tokens: int = Field(default=8_000, gt=0)
+    context_reason_tokens: int = Field(default=600, gt=0)
+    context_last_k_tool_results: int = Field(default=5, gt=0)
 
     @classmethod
     def from_settings(cls, settings: Settings | None = None, **overrides: Any) -> PipelineConfig:
@@ -109,6 +124,23 @@ class PipelineConfig(BaseSettings):
         env_set = cls().model_fields_set
         base = {k: v for k, v in base.items() if k not in env_set}
         return cls(**{**base, **overrides})
+
+    def context_budgets(self) -> ContextBudgets:
+        """The `context_*` fields as the Context Builder's per-section budgets."""
+        return ContextBudgets(
+            total=self.context_total_tokens,
+            system=self.context_system_tokens,
+            objective=self.context_objective_tokens,
+            metrics=self.context_metrics_tokens,
+            schema=self.context_schema_tokens,
+            plan=self.context_plan_tokens,
+            plan_node=self.context_plan_node_tokens,
+            findings=self.context_findings_tokens,
+            tool_results=self.context_tool_results_tokens,
+            memory=self.context_memory_tokens,
+            reason=self.context_reason_tokens,
+            last_k_tool_results=self.context_last_k_tool_results,
+        )
 
     def describe(self) -> dict[str, Any]:
         """The effective switches, as recorded in the run's `pipeline_configured` event."""

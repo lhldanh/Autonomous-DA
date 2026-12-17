@@ -243,8 +243,8 @@ def test_plan_node_returns_step_ids_and_persists_first_revision():
     cur = repo.get_current("r1")
     assert cur is not None and cur.step_ids == out.plan_step_ids
     assert repo.list_revisions("r1")[0].prompt_version == PROMPT_VERSION
-    [ev] = sink.list_events("r1")
-    assert ev.payload["kind"] == "plan_saved" and ev.payload["rev"] == 1
+    [ev] = [e for e in sink.list_events("r1") if e.payload["kind"] == "plan_saved"]
+    assert ev.payload["rev"] == 1
 
 
 def test_plan_node_replans_when_a_plan_exists_and_keeps_history():

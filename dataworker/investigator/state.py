@@ -35,6 +35,9 @@ class InvestigatorConfig(BaseModel):
     # Compaction: once the message list is over the budget, older tool results become digests.
     compaction_budget_tokens: int = Field(default=6_000, gt=0)
     keep_last_messages: int = Field(default=6, ge=1)
+    keep_last_turns: int | None = Field(
+        default=None, ge=1, description="Verbatim tail in assistant turns; None uses messages."
+    )
     max_task_chars: int = Field(default=4_000, gt=0)
     # Data-reading tool calls (execute_sql, sample_table, count_rows_where, distinct_values) per
     # investigation; the gateway refuses the next one (`sql_call_limit`). None: no cap.

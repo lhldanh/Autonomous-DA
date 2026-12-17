@@ -1,0 +1,163 @@
+"""Section builders for the orchestrator, the verifier and the final report prompt.
+
+Each takes plain text or ledger entries (no pipeline objects) and returns a `BuiltContext` made
+through `build_isolated`, so an agent never gets a section outside its whitelist and every
+section is under the budget from `ContextBudgets`.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+
+from dataworker.context.budgets import DEFAULT_BUDGETS, ContextBudgets
+from dataworker.context.builder import BuiltContext, ContextBuilder
+from dataworker.context.compaction import LedgerEntry, Observation
+from dataworker.context.isolation import AgentType, build_isolated
+from dataworker.context.layout import (
+    CLAIM,
+    EVIDENCE,
+    FINDINGS,
+    INSTRUCTION,
+    METRICS,
+    OBJECTIVE,
+    PLAN_NODE,
+    PLAN_OUTLINE,
+    SYSTEM_RULES,
+    TOOL_RESULTS,
+)
+from dataworker.context.sections import Section, Strategy
+from dataworker.context.tokens import DEFAULT_COUNTER, TokenCounter
+
+
+def _system(text: str, cap: int) -> Section:
+    return Section(
+        SYSTEM_RULES, text=text, role="system", priority=100, max_tokens=cap, mandatory=True
+    )
+
+
+def _text(
+    name: str,
+    title: str,
+    text: str,
+    priority: int,
+    cap: int,
+    *,
+    mandatory: bool = False,
+) -> Section:
+    return Section(
+        name,
+        text=text,
+        title=title,
+        priority=priority,
+        max_tokens=cap,
+        mandatory=mandatory,
+        strategy=Strategy.ELIDE_MIDDLE,
+    )
+
+
+def _ledger(findings: Sequence[LedgerEntry], cap: int) -> Section:
+    return Section(
+        FINDINGS,
+        items=tuple(e.as_item(score=float(i)) for i, e in enumerate(findings)),
+        title="Findings so far",
+        priority=70,
+        max_tokens=cap,
+        strategy=Strategy.SHRINK_OLDEST_FIRST,
+        omitted_noun="older findings",
+    )
+
+
+def _tail(observations: Sequence[Observation], k: int, cap: int) -> Section:
+    last = list(observations)[-k:] if k > 0 else []
+    return Section(
+        TOOL_RESULTS,
+        items=tuple(o.as_item(score=float(i)) for i, o in enumerate(last)),
+        title="Recent tool results",
+        priority=60,
+        max_tokens=cap,
+        strategy=Strategy.SHRINK_OLDEST_FIRST,
+        omitted_noun="older results",
+    )
+
+
+def build_orchestrator_context(
+    *,
+    system_rules: str,
+    objective: str,
+    plan_outline: str = "",
+    findings: Sequence[LedgerEntry] = (),
+    metrics: str = "",
+    budgets: ContextBudgets = DEFAULT_BUDGETS,
+    counter: TokenCounter = DEFAULT_COUNTER,
+) -> BuiltContext:
+    """Objective, plan tree and findings ledger. Raw tool results and schema are not offered."""
+    sections = [
+        _system(system_rules, budgets.system),
+        _text(OBJECTIVE, "Objective", objective, 90, budgets.objective, mandatory=True),
+        _text(METRICS, "Metric definitions", metrics, 80, budgets.metrics),
+        _text(PLAN_OUTLINE, "Plan", plan_outline, 40, budgets.plan),
+        _ledger(findings, budgets.findings),
+    ]
+    return build_isolated(
+        ContextBuilder(budgets.total, counter=counter), AgentType.ORCHESTRATOR, sections
+    )
+
+
+def build_report_context(
+    *,
+    system_rules: str,
+    objective: str,
+    instruction: str,
+    plan_outline: str = "",
+    plan_node: str = "",
+    findings: Sequence[LedgerEntry] = (),
+    tool_results: Sequence[Observation] = (),
+    metrics: str = "",
+    budgets: ContextBudgets = DEFAULT_BUDGETS,
+    counter: TokenCounter = DEFAULT_COUNTER,
+) -> BuiltContext:
+    """The final report prompt: objective, plan, the step being written up, the ledger and the
+    last K tool results (K = ``budgets.last_k_tool_results``), each under its own budget."""
+    sections = [
+        _system(system_rules, budgets.system),
+        _text(OBJECTIVE, "Objective", objective, 90, budgets.objective, mandatory=True),
+        _text(METRICS, "Metric definitions", metrics, 80, budgets.metrics),
+        _text(PLAN_OUTLINE, "Plan", plan_outline, 40, budgets.plan),
+        _text(PLAN_NODE, "Current plan step", plan_node, 65, budgets.plan_node),
+        _ledger(findings, budgets.findings),
+        _tail(tool_results, budgets.last_k_tool_results, budgets.tool_results),
+        Section(INSTRUCTION, text=instruction, priority=100, mandatory=True),
+    ]
+    return build_isolated(
+        ContextBuilder(budgets.total, counter=counter), AgentType.REPORTER, sections
+    )
+
+
+def build_verifier_context(
+    *,
+    system_rules: str,
+    claim: str,
+    evidence: Sequence[Observation] = (),
+    budgets: ContextBudgets = DEFAULT_BUDGETS,
+    counter: TokenCounter = DEFAULT_COUNTER,
+) -> BuiltContext:
+    """The claim and its evidence only: no objective, plan, ledger or other agents' output."""
+    sections = [
+        _system(system_rules, budgets.system),
+        _text(CLAIM, "Claim to verify", claim, 90, budgets.findings, mandatory=True),
+        Section(
+            EVIDENCE,
+            items=tuple(o.as_item(score=float(i)) for i, o in enumerate(evidence)),
+            title="Evidence",
+            priority=80,
+            max_tokens=budgets.tool_results,
+            strategy=Strategy.SHRINK_OLDEST_FIRST,
+            omitted_noun="older evidence items",
+        ),
+    ]
+    return build_isolated(
+        ContextBuilder(budgets.total, counter=counter), AgentType.VERIFIER, sections
+    )
+
+
+__all__ = ["build_orchestrator_context", "build_report_context", "build_verifier_context"]

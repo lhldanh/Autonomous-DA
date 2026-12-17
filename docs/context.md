@@ -2,8 +2,8 @@
 
 `dataworker/context/` assembles a prompt from named sections under a hard token budget and
 compacts tool results and history into small, citable records. It is self-contained: nothing in
-the pipeline or the investigator imports it yet. `adapters.py` shows how the existing text2sql
-objects plug in.
+the pipeline imports it except through the entry points listed under "Who uses it". `adapters.py`
+shows how the existing text2sql objects plug in.
 
 ## Token estimation
 
@@ -82,3 +82,62 @@ reply = model.invoke(built.as_langchain_messages())
 ```
 
 Custom layouts: build `Section`s yourself (`text` for prose, `items` of `Item`s for lists).
+
+## Who uses it, budgets, isolation and events
+
+* **Planner** (`planning/context.py`): `Planner.plan` builds its prompt through the builder, one
+  section per block (system rules, objective, metrics, memory, schema slice, findings ledger,
+  previous plan, replan reason, instruction), each wrapped in its tag with `Section.tag`.
+  With the default budgets the messages are byte-identical to `planning.prompts.build_messages`
+  (kept as the reference; a test compares them): the legacy character clips still run first and
+  every default budget in tokens equals the clip in characters, and an estimated token never
+  exceeds a character.
+* **Investigator brief** (`agents/brief.py`): `build_investigator_context` goes through
+  `build_isolated` for the investigator whitelist.
+* **Orchestrator, verifier, final report**: `context/agent_contexts.py` has
+  `build_orchestrator_context`, `build_verifier_context` and `build_report_context`
+  (objective, plan, current plan step, findings ledger, last K tool results). The report that
+  `pipeline/report.py` writes is deterministic and has no LLM prompt; `build_report_context` is
+  the entry point for a model-written narrative, and no node calls it yet.
+* **Message history** (`investigator/compaction.py`): see below.
+
+### Budgets
+
+`ContextBudgets` (`context/budgets.py`) holds the per-section limits in tokens: `total`,
+`system`, `objective`, `metrics`, `schema`, `plan`, `plan_node`, `findings`, `tool_results`,
+`memory`, `reason` and `last_k_tool_results`. `PipelineConfig` exposes each as
+`context_<name>_tokens` (env `PIPELINE_CONTEXT_<NAME>_TOKENS`) and `context_budgets()` converts
+them. Pass the result as `Planner(..., budgets=cfg.context_budgets())`.
+
+### Per-agent isolation
+
+`context/isolation.py` keeps a whitelist of section names per agent type and `build_isolated`
+removes every other section before the builder runs (default deny: an unknown name is removed
+too). The removed names are in `BuiltContext.excluded`.
+
+| Agent | Sections it may get |
+|---|---|
+| orchestrator | system_rules, objective, metrics, plan_outline, findings, instruction |
+| planner | orchestrator's plus schema, memory, replan_reason |
+| investigator | system_rules, brief, schema (the brief's slice), findings (the run's ledger), tool_results (its own) |
+| verifier | system_rules, claim, evidence |
+| reporter | system_rules, objective, metrics, plan_outline, plan_node, findings, tool_results, instruction |
+
+### Message history compaction
+
+`compact_messages` shrinks messages older than the verbatim tail (the last `keep_last` messages,
+or the last `keep_last_turns` assistant turns when `InvestigatorConfig.keep_last_turns` is set).
+Tool results are digested first, oldest first; only if the history is still over budget are
+old assistant messages collapsed: content becomes `[digest] assistant called <tool>#<call id>;
+said: ...` and string arguments are clipped to 60 characters. Every tool call keeps its id, name
+and argument keys, so each tool message still has its call. A collapse that would not be smaller
+is skipped. Both steps are idempotent. `compact_messages_with_stats` also returns a
+`CompactionStats` (tokens before and after, which calls and messages were digested).
+
+### The `context_built` event
+
+Every build emits a `tool_result` event with `payload.kind == "context_built"`: `agent`, `source`
+(`prompt` or `history`), `budget`, `total_tokens`, per section `tokens`, `original_tokens`,
+`max_tokens`, `status` and the actions taken, plus `compacted`, `dropped`, `truncated` and
+`excluded`. The planner node, the investigator brief (with a sink and run id) and the investigator
+model node (only when history was compacted) emit it. Emission never raises.

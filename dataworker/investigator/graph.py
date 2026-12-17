@@ -36,6 +36,7 @@ from langchain_core.runnables.config import merge_configs
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.message import add_messages
 
+from dataworker.context.events import history_context_payload
 from dataworker.db.models import EventType
 from dataworker.events import (
     EventCallbackHandler,
@@ -44,7 +45,11 @@ from dataworker.events import (
     instrument_node,
     run_id_from_config,
 )
-from dataworker.investigator.compaction import TokenCounter, compact_messages, estimate_tokens
+from dataworker.investigator.compaction import (
+    TokenCounter,
+    compact_messages_with_stats,
+    estimate_tokens,
+)
 from dataworker.investigator.limits import SqlCallLimit
 from dataworker.investigator.prompts import PROMPT_VERSION, render_system_prompt
 from dataworker.investigator.state import (
@@ -215,12 +220,21 @@ def build_investigator(
 
     def model_node(state: InvestigatorState, config: RunnableConfig) -> dict[str, Any]:
         history = state.get("messages", [])
-        compacted = compact_messages(
+        compacted, stats = compact_messages_with_stats(
             history,
             budget_tokens=cfg.compaction_budget_tokens,
             keep_last=cfg.keep_last_messages,
+            keep_last_turns=cfg.keep_last_turns,
             count_tokens=count_tokens,
         )
+        if stats.changed:
+            with suppress(Exception):  # telemetry never breaks a run
+                sink.emit(
+                    run_id_from_config(config),
+                    EventType.TOOL_RESULT,
+                    node=MODEL_NODE,
+                    payload=history_context_payload(stats, agent=agent),
+                )
         # Same id => add_messages replaces the stored message, so state shrinks too.
         replaced = [new for old, new in zip(history, compacted, strict=True) if new is not old]
         sent: list[Any] = [system, *compacted]

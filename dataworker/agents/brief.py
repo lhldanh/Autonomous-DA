@@ -24,7 +24,9 @@ from dataworker.agents.models import AgentBudget
 from dataworker.context.adapters import schema_items
 from dataworker.context.builder import BuiltContext, ContextBuilder
 from dataworker.context.compaction import LedgerEntry, Observation, compact_tool_result
-from dataworker.context.layout import FINDINGS, SCHEMA, TOOL_RESULTS
+from dataworker.context.events import emit_context_built
+from dataworker.context.isolation import AgentType, build_isolated
+from dataworker.context.layout import BRIEF, FINDINGS, SCHEMA, TOOL_RESULTS
 from dataworker.context.sections import Section, Strategy
 from dataworker.context.tokens import DEFAULT_COUNTER, TokenCounter
 from dataworker.investigator.ledger import FindingsLedger
@@ -35,7 +37,6 @@ if TYPE_CHECKING:
     from dataworker.investigator.graph import Investigator
 
 BRIEF_PROMPT_VERSION = "investigator-brief-v1"
-BRIEF = "brief"
 
 Str40 = Annotated[str, Field(min_length=1, max_length=40)]
 Str128 = Annotated[str, Field(min_length=1, max_length=128)]
@@ -182,13 +183,16 @@ def build_investigator_context(
     schema: SchemaSlice | None = None,
     budget: BriefContextBudget | None = None,
     counter: TokenCounter = DEFAULT_COUNTER,
+    sink: Any = None,
 ) -> BuiltContext:
     """Messages (one user message) for an investigator started from `brief`.
 
     Sections, in order: the brief (mandatory), the schema slice restricted to the brief's table
     ids, findings so far from `ledger` for `run_id` (older ones shrink first), and `tools`, recent
     tool results already compacted to observations (strings and mappings are compacted here).
-    Raises `ContextOverflow` when the brief itself does not fit its budget."""
+    Raises `ContextOverflow` when the brief itself does not fit its budget. Only the sections the
+    investigator whitelist allows are built, and with a `sink` and `run_id` a `context_built`
+    event is emitted."""
     b = budget or BriefContextBudget()
     findings: list[LedgerEntry] = []
     if ledger is not None and run_id is not None:
@@ -232,7 +236,11 @@ def build_investigator_context(
             omitted_noun="older results",
         ),
     ]
-    return ContextBuilder(b.total, counter=counter).build(sections)
+    built = build_isolated(
+        ContextBuilder(b.total, counter=counter), AgentType.INVESTIGATOR, sections
+    )
+    emit_context_built(sink, run_id, built, node="investigator.context", agent="investigator")
+    return built
 
 
 def run_with_brief(

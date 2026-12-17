@@ -20,6 +20,15 @@ SCHEMA = "schema"
 FEW_SHOT = "few_shot"
 TOOL_RESULTS = "tool_results"
 ERROR_CONTEXT = "error_context"
+# Sections outside the text2sql layout; used by the planner, report, orchestrator and verifier.
+METRICS = "metrics"
+MEMORY = "memory"
+PLAN_NODE = "plan_node"
+REPLAN_REASON = "replan_reason"
+INSTRUCTION = "instruction"
+BRIEF = "brief"
+CLAIM = "claim"
+EVIDENCE = "evidence"
 
 SECTION_ORDER = (
     SYSTEM_RULES,

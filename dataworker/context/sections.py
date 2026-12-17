@@ -62,6 +62,8 @@ class Section:
     strategy: Strategy = Strategy.NONE
     min_items: int = 0
     omitted_noun: str = "items"
+    tag: str | None = None  # wrap the body as <tag>\nbody\n</tag> (kept when the body is elided)
+    preamble: str = ""  # first line of an item section, always kept (e.g. a pre-omitted count)
     meta: dict[str, str] = field(default_factory=dict, compare=False)
 
     def __post_init__(self) -> None:
