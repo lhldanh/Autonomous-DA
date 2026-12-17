@@ -1,4 +1,4 @@
-"""Code-execution sandbox: interface, a scripted fake, and a development-only local backend."""
+"""Code-execution sandbox: interface, fake, local dev backend and the Docker backend."""
 
 from dataworker.sandbox.base import (
     INPUT_NAME,
@@ -9,12 +9,14 @@ from dataworker.sandbox.base import (
     SandboxResult,
     SandboxStatus,
 )
+from dataworker.sandbox.docker import DockerSandbox
 from dataworker.sandbox.fake import FakeCall, FakeResponse, FakeSandbox
 from dataworker.sandbox.local import ENV_FLAG, LocalSubprocessSandbox, UnsafeBackendDisabledError
 
 __all__ = [
     "ENV_FLAG",
     "INPUT_NAME",
+    "DockerSandbox",
     "ErrorKind",
     "FakeCall",
     "FakeResponse",

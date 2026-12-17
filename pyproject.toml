@@ -65,5 +65,6 @@ testpaths = ["tests"]
 asyncio_mode = "auto"
 markers = [
     "integration: needs Postgres or Spark (deselect with -m 'not integration')",
+    "docker_sandbox: needs a Docker daemon and the dataworker-sandbox image; skipped when absent",
     "olist: needs the full Olist dataset loaded in Postgres and/or the CSVs; local only, CI excludes it",
 ]

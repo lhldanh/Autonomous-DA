@@ -375,4 +375,7 @@ class SandboxContract:
                 assert f"{flag} False" in r2.stdout, r2.stdout
             assert "OUTPUTS []" in r2.stdout
             cwd2 = next(ln for ln in r2.stdout.splitlines() if ln.startswith("CWD "))
-        assert cwd1 != cwd2 or cwd1 == "CWD /work"  # fresh dir, or a fixed in-container path
+        assert cwd1 != cwd2 or cwd1 in (
+            "CWD /work",
+            "CWD /sbx/work",
+        )  # fresh dir or a container path
