@@ -24,7 +24,7 @@ import hashlib
 import json
 import re
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -111,13 +111,44 @@ SYSTEM_PROMPT_STATS = (
 # -- sanitising what the model sees -------------------------------------------------------------
 
 
+_QUOTED = re.compile(r"""(?P<q>['"`])(?P<body>(?:(?!(?P=q))[^\n]){0,200})(?P=q)""")
+_IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_.]{0,63}")
+# A quoted token is a name (kept: a fix needs it) after these words, or when it is a column of
+# the input schema; any other quoted text may be a cell value and is hidden.
+_NAME_CONTEXT = re.compile(
+    r"(?:\b(?:name|attribute|named|columns?|dtype|type|from|to|field|object)|"
+    r"(?:Attribute|Type|Name|Import|ModuleNotFound)Error:)\s+$|(?:Error:)\s*$",
+    re.IGNORECASE,
+)
+_VALUE_ERRORS = re.compile(r"(?:Value|Key|Index|Decimal|InvalidOperation)\w*Error:\s*$|decimal")
+
+
+def _hide_quoted_values(text: str, columns: Collection[str]) -> str:
+    def sub(m: re.Match[str]) -> str:
+        body, before = m.group("body"), m.string[max(0, m.start() - 40) : m.start()]
+        keep = body in columns or (
+            _IDENTIFIER.fullmatch(body) is not None
+            and _NAME_CONTEXT.search(before) is not None
+            and _VALUE_ERRORS.search(before) is None
+        )
+        return m.group() if keep else f"{m.group('q')}hidden{m.group('q')}"
+
+    return _QUOTED.sub(sub, text)
+
+
 def clean_traceback(
-    text: str, masker: Masker = DEFAULT_MASKER, limit: int = MAX_TRACE_CHARS
+    text: str,
+    masker: Masker = DEFAULT_MASKER,
+    limit: int = MAX_TRACE_CHARS,
+    columns: Collection[str] = (),
 ) -> str:
-    """Trim an error to what a fix needs: no host paths, no secrets, no quoted data values."""
+    """Trim an error to what a fix needs: no host paths, no secrets, no quoted data values
+    (quoted text stays only when it is a column of the input schema or a name after words like
+    "attribute", "name" or "column")."""
     out = _WIN_PATH.sub("<path>", _UNIX_PATH.sub("<path>", text))
     out = _VALUE_LIST.sub(r"\1[hidden]", out)
     out = _VALUE_QUOTED.sub(r"\1\2hidden\2", out)
+    out = _hide_quoted_values(out, columns)
     out = masker.mask_text(str(default_redact(out))).strip()
     if len(out) <= limit:
         return out
@@ -125,12 +156,19 @@ def clean_traceback(
     return out[:head] + "\n...[trimmed]...\n" + out[-(limit - head) :]
 
 
+def _name_text(name: str, limit: int = 64) -> str:
+    """A column name as inert prompt text: one line, no markup, bounded (it is data)."""
+    one = " ".join(str(name).split())
+    one = one.replace("`", "'").replace("<", "&lt;").replace(">", "&gt;")
+    return one if len(one) <= limit else one[: limit - 1] + "…"
+
+
 def _schema_text(schemas: Mapping[str, list[tuple[str, str]]]) -> str:
     if not schemas:
         return "(no input artifacts)"
     lines = []
     for name, cols in schemas.items():
-        shown = ", ".join(f"{c}: {t}" for c, t in cols[:MAX_COLUMNS_PER_INPUT])
+        shown = ", ".join(f"{_name_text(c)}: {t}" for c, t in cols[:MAX_COLUMNS_PER_INPUT])
         more = (
             f", ... (+{len(cols) - MAX_COLUMNS_PER_INPUT} more)"
             if len(cols) > MAX_COLUMNS_PER_INPUT
@@ -350,7 +388,10 @@ class PythonRepairer:
         schemas: Mapping[str, list[tuple[str, str]]],
         history: list[str],
     ) -> list[BaseMessage]:
-        trace = clean_traceback(f"{error.message}\n{error.hint or ''}".strip(), self.masker)
+        known = {c for cols in schemas.values() for c, _ in cols}
+        trace = clean_traceback(
+            f"{error.message}\n{error.hint or ''}".strip(), self.masker, columns=known
+        )
         parts = [
             f"Error class: {cls.failure.value} (tool error code: {error.code})",
             f"What to do: {cls.strategy}",
