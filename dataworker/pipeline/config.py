@@ -86,6 +86,12 @@ class PipelineConfig(BaseSettings):
     scan_budget_bytes: int = Field(
         default=50 * GIB, ge=0, description="Estimated scan per run (investigator SQL); 0 is off."
     )
+    max_cost_usd: float | None = Field(
+        default=None,
+        gt=0,
+        description="Dollar budget for the run (PIPELINE_MAX_COST_USD); an explicit "
+        "`BudgetConfig.max_cost_usd` wins. None: no dollar budget.",
+    )
     llm_max_concurrency: int = Field(
         default=4, ge=0, description="In-flight LLM requests through the shared queue; 0 is off."
     )

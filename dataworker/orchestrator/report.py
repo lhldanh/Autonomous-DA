@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataworker.orchestrator.budget import BudgetReason
+from dataworker.orchestrator.budget import BudgetReason, BudgetUsage
 from dataworker.orchestrator.phases import Phase
 from dataworker.orchestrator.state import GraphState
 
@@ -10,8 +10,19 @@ _WHY = {
     BudgetReason.STEPS: "the step budget was used up",
     BudgetReason.TIME: "the wall-clock budget was used up",
     BudgetReason.TOKENS: "the token budget was used up",
+    BudgetReason.COST: "the dollar budget was used up (cost_budget_exhausted)",
     BudgetReason.RETRIES: "verification kept failing and the retry budget was used up",
 }
+
+
+def cost_line(usage: BudgetUsage) -> str | None:
+    """Dollars spent, for a run with a cost meter: the sum when every model was priced, else a
+    note that it is unknown (never a made-up figure)."""
+    if not usage.cost_metered:
+        return None
+    if usage.cost_unpriced:
+        return "cost: unknown (a model has no price; the token budget applied)"
+    return f"cost: ${usage.cost_usd:.4f}"
 
 
 def _findings_lines(state: GraphState) -> list[str]:
@@ -50,6 +61,8 @@ def build_partial_report(state: GraphState, reason: BudgetReason | None) -> str:
         f"- steps: {state.budget.steps}, seconds: {state.budget.elapsed_s:.1f}, "
         f"tokens: {state.budget.tokens}, retries: {state.budget.retries_total}",
     ]
+    if (cost := cost_line(state.budget)) is not None:
+        lines.append(f"- {cost}")
     if state.errors:
         lines += ["", "## Errors", *(f"- {e}" for e in state.errors[-5:])]
     return "\n".join(lines)

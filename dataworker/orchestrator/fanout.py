@@ -57,6 +57,7 @@ from dataworker.investigator.ledger import (
 )
 from dataworker.investigator.pg_ledger import StepScopedLedger
 from dataworker.investigator.state import InvestigatorConfig, InvestigatorResult
+from dataworker.llm.cost import CostMeter, cost_scope
 from dataworker.orchestrator.budget import BudgetConfig, BudgetUsage
 from dataworker.orchestrator.nodes import Node, OrchestratorNodes
 from dataworker.orchestrator.state import MAX_CLAIM, FindingRef, GraphState, NodeResult, Verdict
@@ -114,6 +115,7 @@ class FanOutConfig:
     per_agent_max_tokens: int = 60_000  # hard cap per investigator, whatever the run has left
     per_agent_max_steps: int = 12  # hard cap on model calls per investigator
     min_agent_tokens: int = 2_000  # below this an investigator cannot do useful work: do not start
+    min_agent_cost_usd: float = 0.005  # same, in dollars (only with `BudgetConfig.max_cost_usd`)
     poll_interval_s: float = 0.05
     stop_grace_s: float = 5.0  # how long a stopped (timed out / cancelled) agent may take to exit
 
@@ -147,6 +149,7 @@ class SubBudgets:
     note: str | None = None
     pool_tokens: int = 0
     pool_seconds: float = 0.0
+    pool_usd: float | None = None  # dollars the wave may spend; None: no dollar budget
 
 
 def share_timeout(remaining_s: float, unstarted: int, config: FanOutConfig) -> float:
@@ -178,39 +181,77 @@ def carve_sub_budgets(
     `min_agent_tokens`, fewer start and the others wait. The sum of grants never exceeds the
     spendable part, so parallel agents cannot overspend the run in aggregate. `usage` must
     include what earlier waves spent: tokens they did not use are back in the pool.
+
+    With `budgets.max_cost_usd` the remaining dollars are split the same way (reserve, equal
+    share, `min_agent_cost_usd` floor on how many start); dollars an investigator did not spend
+    go back to the pool. Unknown cost (`usage.cost_unpriced`): tokens only.
     """
     left = max(0, budgets.max_tokens - usage.tokens)
     spendable = int(left * (1.0 - config.reserve_fraction))
     seconds = max(0.0, budgets.max_seconds - usage.elapsed_s) * (1.0 - config.reserve_fraction)
+    usd_left = _usd_left(budgets, usage)
+    spend_usd = None if usd_left is None else usd_left * (1.0 - config.reserve_fraction)
     if ready <= 0:
         return SubBudgets(0)
+    if spend_usd is not None and spend_usd < max(config.min_agent_cost_usd, _EPS_USD):
+        return SubBudgets(
+            0, note=f"cost budget too low for investigators (${spend_usd:.4f} spendable)"
+        )
     if spendable < config.min_agent_tokens:
         return SubBudgets(0, note=f"token budget too low for investigators ({spendable} spendable)")
     if seconds <= 0:
         return SubBudgets(0, note="time budget used up")
     launch = min(ready, config.max_investigators, spendable // config.min_agent_tokens)
+    if spend_usd is not None and config.min_agent_cost_usd > 0:
+        launch = max(1, min(launch, int(spend_usd // config.min_agent_cost_usd)))
     if release_reserve:  # whether to start was decided with the reserve held back, grants are not
         spendable = left
         seconds = max(0.0, budgets.max_seconds - usage.elapsed_s)
+        spend_usd = usd_left
     per_tokens = min(config.per_agent_max_tokens, spendable // launch)
     return SubBudgets(
         launch=launch,
-        per_agent=AgentBudget(max_tokens=per_tokens, max_steps=config.per_agent_max_steps),
+        per_agent=AgentBudget(
+            max_tokens=per_tokens,
+            max_steps=config.per_agent_max_steps,
+            max_cost_usd=None if spend_usd is None else spend_usd / launch,
+        ),
         timeout_s=share_timeout(seconds, launch, config),
         note=f"{ready - launch} ready step(s) deferred" if launch < ready else None,
         pool_tokens=spendable,
         pool_seconds=seconds,
+        pool_usd=spend_usd,
     )
+
+
+_EPS_USD = 1e-9
+
+
+def _usd_left(budgets: BudgetConfig, usage: BudgetUsage) -> float | None:
+    """Dollars left of the run budget; None when there is none or the cost is unknown."""
+    if budgets.max_cost_usd is None or usage.cost_unpriced:
+        return None
+    return max(0.0, budgets.max_cost_usd - usage.cost_usd)
 
 
 class _TokenPool:
     """Tokens one wave may spend. Grants are made as investigators start; what a finished
     investigator did not use becomes available again."""
 
-    def __init__(self, tokens: int) -> None:
+    def __init__(self, tokens: int, usd: float | None = None) -> None:
         self.total = tokens
         self.committed = 0  # grants of the investigators running now
         self.spent = 0  # actually used by the finished ones
+        self.total_usd = usd  # None: no dollar budget
+        self.committed_usd = 0.0
+        self.spent_usd = 0.0
+
+    def grant_usd_for(self, waiting: int) -> float | None:
+        """An equal share of the dollars available over the `waiting` investigators."""
+        if self.total_usd is None:
+            return None
+        free = max(0.0, self.total_usd - self.spent_usd - self.committed_usd)
+        return free / max(1, waiting)
 
     def available(self) -> int:
         return max(0, self.total - self.spent - self.committed)
@@ -219,12 +260,15 @@ class _TokenPool:
         """An equal share of what is available over the `waiting` investigators, capped."""
         return min(config.per_agent_max_tokens, self.available() // max(1, waiting))
 
-    def take(self, grant: int) -> None:
+    def take(self, grant: int, usd: float = 0.0) -> None:
         self.committed += grant
+        self.committed_usd += usd
 
-    def give_back(self, grant: int, used: int) -> None:
+    def give_back(self, grant: int, used: int, usd: float = 0.0, used_usd: float = 0.0) -> None:
         self.committed = max(0, self.committed - grant)
         self.spent += used
+        self.committed_usd = max(0.0, self.committed_usd - usd)
+        self.spent_usd += used_usd
 
 
 # -- brief ----------------------------------------------------------------------------------
@@ -365,6 +409,7 @@ class _Ticket:
     ctx: AgentContext
     timeout_s: float = 0.0
     grant: int = 0  # tokens taken from the wave's pool
+    grant_usd: float = 0.0  # dollars taken from the wave's pool
     started_at: float | None = None
     timed_out: bool = False
     stop_requested_at: float | None = None
@@ -425,8 +470,10 @@ class FanOut:
         replan_policy: ReplanPolicy | None = None,
         clock: Callable[[], float] = time.monotonic,
         orchestrator_loop: OrchestratorLoop | None = None,
+        cost_meter: CostMeter | None = None,
     ) -> None:
         self.run_id = run_id
+        self.cost_meter = cost_meter  # dollars: None without `BudgetConfig.max_cost_usd`
         self.plans = plans
         self.agents = agents
         self.ledger = ledger
@@ -517,6 +564,8 @@ class FanOut:
 
         base = state.budget.steps * 1000
         usage = state.budget
+        if self.cost_meter is not None:
+            self.cost_meter.rebase(usage.cost_usd)  # a resumed run continues from its stored spend
         t_node = self._clock()
         attempted: set[str] = set()
         acc = _Acc()
@@ -538,6 +587,7 @@ class FanOut:
                 update={
                     "tokens": usage.tokens + acc.tokens,
                     "elapsed_s": usage.elapsed_s + (self._clock() - t_node),
+                    **self._cost_update(usage),
                 }
             )
             more = [
@@ -561,12 +611,26 @@ class FanOut:
             attempted.difference_update(s.id for s in unlaunched)
             if unlaunched:
                 acc.errors.append(
-                    f"fan-out: token budget ran low, {len(unlaunched)} step(s) not started"
+                    f"fan-out: token or cost budget ran low, {len(unlaunched)} step(s) not started"
                 )
             self._collect(settled, acc)
             if self._cancelled_flag or (unlaunched and not settled):
                 break
         return self._finish(state, acc)
+
+    def _cost_update(self, usage: BudgetUsage) -> dict[str, Any]:
+        """Dollars spent so far, including what earlier waves of this node cost (graph state
+        only learns of it when the node returns)."""
+        m = self.cost_meter
+        if m is None:
+            return {}
+        return {
+            "cost_usd": max(usage.cost_usd, m.spent()),
+            "cost_unpriced": usage.cost_unpriced or m.unknown,
+        }
+
+    def _agent_cost(self, t: _Ticket) -> float:
+        return self.cost_meter.agent_spent(t.agent_id) if self.cost_meter is not None else 0.0
 
     def _recover_interrupted(self, tree: PlanTree) -> PlanTree:
         """A step left `running` by a crashed process would never be offered again. One whose
@@ -648,7 +712,9 @@ class FanOut:
             return _Done(started=False)
         t.started_at = self._clock()
         try:
-            with agent_scope(t.agent_id), cancel_scope(t.ctx.token):
+            with agent_scope(t.agent_id), cancel_scope(t.ctx.token), cost_scope(self.cost_meter):
+                if self.cost_meter is not None:  # the investigator's share of the dollars
+                    self.cost_meter.set_agent_cap(t.agent_id, t.brief.budget.max_cost_usd)
                 self.agents.start(t.agent_id)
                 self.plans.update_step(
                     self.run_id, t.step.id, StepStatus.RUNNING, assigned_to=t.agent_id
@@ -686,7 +752,7 @@ class FanOut:
         executor = ThreadPoolExecutor(
             max_workers=cfg.max_parallel, thread_name_prefix=f"fanout-{self.run_id[:12]}"
         )
-        tokens = _TokenPool(sub.pool_tokens)
+        tokens = _TokenPool(sub.pool_tokens, sub.pool_usd)
         deadline = self._clock() + sub.pool_seconds
         queue: list[tuple[int, PlanStep]] = list(enumerate(steps))
         unlaunched: list[PlanStep] = []
@@ -700,7 +766,12 @@ class FanOut:
             with self._active_lock:
                 self._active.pop(t.agent_id, None)
             s = self._settle(t, done, abandoned=gone)
-            tokens.give_back(t.grant, s.result.tokens_used if s.result else 0)
+            tokens.give_back(
+                t.grant,
+                s.result.tokens_used if s.result else 0,
+                t.grant_usd,
+                self._agent_cost(t),
+            )
             settled.append(s)
 
         def launch() -> None:
@@ -708,7 +779,10 @@ class FanOut:
             batch: list[_Ticket] = []
             while queue and len(pending) + len(batch) < cfg.max_parallel:
                 grant = tokens.grant_for(len(queue), cfg)
-                if grant < cfg.min_agent_tokens:
+                usd = tokens.grant_usd_for(len(queue))
+                if grant < cfg.min_agent_tokens or (
+                    usd is not None and usd < max(cfg.min_agent_cost_usd, _EPS_USD)
+                ):
                     if not pending and not batch:  # nothing will give tokens back
                         unlaunched.extend(st for _, st in queue)
                         queue.clear()
@@ -718,16 +792,19 @@ class FanOut:
                     step,
                     tree,
                     state,
-                    AgentBudget(max_tokens=grant, max_steps=cfg.per_agent_max_steps),
+                    AgentBudget(
+                        max_tokens=grant, max_steps=cfg.per_agent_max_steps, max_cost_usd=usd
+                    ),
                     base,
                     wave,
                     i,
                 )
                 t.grant = grant
+                t.grant_usd = usd or 0.0
                 with self._active_lock:
                     self._active[t.agent_id] = t
                 t.timeout_s = share_timeout(deadline - self._clock(), len(queue) + 1, cfg)
-                tokens.take(grant)
+                tokens.take(grant, t.grant_usd)
                 batch.append(t)
             if not batch:
                 return

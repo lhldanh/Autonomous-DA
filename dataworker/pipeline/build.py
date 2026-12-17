@@ -35,7 +35,7 @@ from dataworker.db.models import AgentStatus, EventType
 from dataworker.events import EventCallbackHandler, EventSink, InMemoryEventSink
 from dataworker.execution import ArtifactStore, ExecutionLimits, SafeExecutor, SqlResultCache
 from dataworker.investigator.ledger import FindingsLedger, InMemoryFindingsLedger
-from dataworker.llm import LlmCallQueue
+from dataworker.llm import LlmCallQueue, PriceTable, cost_scope
 from dataworker.memory import InMemoryMemoryStore, MemoryManager, Reflector
 from dataworker.orchestrator import (
     BudgetConfig,
@@ -53,6 +53,12 @@ from dataworker.orchestrator.agent import (
 )
 from dataworker.orchestrator.fanout import FanOut
 from dataworker.pipeline.config import PipelineConfig
+from dataworker.pipeline.cost_wiring import (
+    effective_budgets,
+    guard_nodes,
+    make_meter,
+    with_cost_meter,
+)
 from dataworker.pipeline.events import (
     EVENT_PIPELINE_CONFIGURED,
     EVENT_RUN_STARTED,
@@ -258,6 +264,7 @@ def build_pipeline(
     sandbox: Sandbox | None = None,
     llm_queue: LlmCallQueue | None = None,
     retrieval: HybridRetrieval | None = None,
+    prices: PriceTable | None = None,
 ) -> Pipeline:
     """Wire understand -> (clarify) -> explore -> plan -> execute -> verify -> report.
 
@@ -303,9 +310,12 @@ def build_pipeline(
     sink = sink if sink is not None else InMemoryEventSink()
     repo = plan_repo if plan_repo is not None else InMemoryPlanRepository()
     queue = llm_queue if llm_queue is not None else queue_for(cfg)
+    budgets = effective_budgets(budgets, cfg)
+    meter = make_meter(budgets, prices, sink, run_id)  # None without a dollar budget
 
     def model_factory(caller: str) -> BaseChatModel:
-        return with_queue(chat_model_factory(caller), queue)  # a no-op without a queue
+        model = with_queue(chat_model_factory(caller), queue)  # a no-op without a queue
+        return with_cost_meter(model, meter)  # likewise without a dollar budget
 
     ledger = ledger if ledger is not None else InMemoryFindingsLedger()
     agents = agent_repo if agent_repo is not None else InMemoryAgentRunRepository()
@@ -430,6 +440,7 @@ def build_pipeline(
             cancel_check=cancelled if cancel_check is not None else None,
             queue=queue,
             sandbox=sandbox,
+            cost_meter=meter,
         )
         parts.replan_source = fan.replan_decision  # the fan-out's replan trigger and reason
         if cfg.orchestrator_tools:
@@ -448,14 +459,17 @@ def build_pipeline(
             layer=semantic,
         )
         nodes = flow.nodes(nodes)
-    graph = build_graph(
-        nodes,
-        budgets,
-        checkpointer if checkpointer is not None else memory_checkpointer(),
-        sink=sink,
-        cancel_check=cancelled if cancel_check is not None else None,
-        clarification_payload=flow.pause_payload if flow is not None else None,
-    )
+    if meter is not None:
+        nodes = guard_nodes(nodes, meter, sink, run_id)
+    with cost_scope(meter):  # the graph's budget tracker charges the meter's dollars
+        graph = build_graph(
+            nodes,
+            budgets,
+            checkpointer if checkpointer is not None else memory_checkpointer(),
+            sink=sink,
+            cancel_check=cancelled if cancel_check is not None else None,
+            clarification_payload=flow.pause_payload if flow is not None else None,
+        )
     return Pipeline(
         run_id=run_id,
         graph=graph,

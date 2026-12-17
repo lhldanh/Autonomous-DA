@@ -19,7 +19,7 @@ from dataworker.db.engine import make_engine, make_session_factory
 from dataworker.events import EventRecord, PostgresEventSink
 from dataworker.execution import LocalArtifactStore
 from dataworker.investigator.ledger import InMemoryFindingsLedger
-from dataworker.llm import InMemoryUsageRecorder, get_chat_model
+from dataworker.llm import InMemoryUsageRecorder, PriceTable, get_chat_model
 from dataworker.memory import MemoryManager, PostgresMemoryStore
 from dataworker.orchestrator import BudgetConfig
 from dataworker.pipeline import Pipeline, PipelineResult, build_pipeline
@@ -113,6 +113,7 @@ class PostgresRuntime:
                         memory=memory,
                         memory_workspace_id="olist",
                         agent_repo=PostgresAgentRunRepository(self._sf),
+                        prices=PriceTable.from_settings(self.settings),
                     ),
                     manager,
                 )

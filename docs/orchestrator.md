@@ -56,6 +56,10 @@ between nodes, so a node is never cut midway; the budget is exceeded by at most 
 paused (clarification) or crashed is not charged. Exhausting any budget, or verify failing after
 its retries, goes to `partial`: findings so far, phases and plan steps not done, and why.
 
+`max_cost_usd` (default none) adds a dollar budget: `BudgetUsage.cost_usd` is charged from the run's
+cost meter after every node and exhaustion is `BudgetReason.COST` (`cost_budget_exhausted`). With no
+dollar budget nothing changes. Details: docs/llm-queue-and-cost.md.
+
 ## Clarify: pause and resume
 
 `clarify` runs the injected node, then `await_clarification` calls LangGraph `interrupt()`. The run

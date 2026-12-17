@@ -168,6 +168,8 @@ def _budget_line(b: AgentBudget) -> str:
         )
         if v is not None
     ]
+    if b.max_cost_usd is not None:
+        parts.append(f"cost: ${b.max_cost_usd:.4f}")
     return ", ".join(parts)
 
 

@@ -1,4 +1,5 @@
-from dataworker.llm.errors import LLMConfigError, LLMError, LLMRetryExhausted
+from dataworker.llm.cost import CostMeter, CostSnapshot, cost_scope, current_cost_meter
+from dataworker.llm.errors import CostBudgetExceeded, LLMConfigError, LLMError, LLMRetryExhausted
 from dataworker.llm.factory import get_chat_model
 from dataworker.llm.queue import (
     LlmCallQueue,
@@ -23,6 +24,9 @@ from dataworker.llm.usage import InMemoryUsageRecorder, UsageEvent, UsageRecorde
 from dataworker.llm.wrapper import ManagedChatModel
 
 __all__ = [
+    "CostBudgetExceeded",
+    "CostMeter",
+    "CostSnapshot",
     "InMemoryUsageRecorder",
     "LLMConfigError",
     "LLMError",
@@ -42,6 +46,8 @@ __all__ = [
     "UsageRecorder",
     "UsageRow",
     "UsageTotals",
+    "cost_scope",
+    "current_cost_meter",
     "get_chat_model",
     "shared_queue",
     "summarize_by_tier",

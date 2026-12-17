@@ -13,7 +13,11 @@ def status_for(result: InvestigatorResult) -> AgentStatus:
     carries on with whatever was found); repeated tool errors fail the agent."""
     if result.stop_reason.completed:
         return AgentStatus.SUCCEEDED
-    if result.stop_reason in (StopReason.STEP_CAP, StopReason.TOKEN_BUDGET):
+    if result.stop_reason in (
+        StopReason.STEP_CAP,
+        StopReason.TOKEN_BUDGET,
+        StopReason.COST_BUDGET,
+    ):
         return AgentStatus.BUDGET_EXHAUSTED
     return AgentStatus.FAILED
 
