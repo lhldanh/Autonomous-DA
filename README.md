@@ -109,8 +109,9 @@ flowchart LR
     EX --> DB[(Spark: files / JDBC, read-only)]
 ```
 
-The full data-flow diagram and a description of each component are in
-[docs/architecture.md](docs/architecture.md); the map of all design notes is
+How the phases, agent roles, `PIPELINE_*` flags and run events fit together is in
+[docs/core-agent.md](docs/core-agent.md). The full data-flow diagram and a description of each
+component are in [docs/architecture.md](docs/architecture.md); the map of all design notes is
 [docs/index.md](docs/index.md).
 
 ## Project layout
