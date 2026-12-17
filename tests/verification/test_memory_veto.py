@@ -161,12 +161,20 @@ def test_deprecation_goes_through_the_manager_which_decides_when_to_retire(
     assert row.status is MemoryStatus.APPROVED  # one rejection is not enough to retire it
     [ev] = [e for e in sink.list_events("run_9") if e.payload.get("kind") == EVENT_KIND_DEPRECATION]
     assert ev.payload["memory_id"] == d.memory_id and "content" not in ev.payload
+    assert ev.payload["feedback_recorded"] is True  # Reflect must not count this veto again
     # repeated vetoes reach the manager's threshold and it retires the memory itself
     for i in range(5):
         propose_deprecation(
             [d.memory_id], run_id="run_9", finding_id=f"f-{i}", manager=mgr, workspace_id=WS
         )
     assert mgr.get(WS, d.memory_id, actor="alice").status is MemoryStatus.STALE
+
+
+def test_veto_event_without_a_manager_does_not_claim_feedback() -> None:
+    sink = InMemoryEventSink()
+    propose_deprecation(["m1"], run_id="r", finding_id="f", sink=sink)
+    [ev] = [e for e in sink.list_events("r") if e.payload.get("kind") == EVENT_KIND_DEPRECATION]
+    assert "feedback_recorded" not in ev.payload
 
 
 def test_deprecation_never_raises_for_unknown_memories() -> None:

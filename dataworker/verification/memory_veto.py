@@ -69,6 +69,7 @@ def propose_deprecation(
     raises: a memory that is already stale, unknown or not feedback-able is skipped."""
     done: list[str] = []
     for mid in dict.fromkeys(memory_ids):
+        recorded = False
         if manager is not None and workspace_id is not None:
             with contextlib.suppress(Exception):
                 manager.record_negative_feedback(
@@ -82,6 +83,7 @@ def propose_deprecation(
                     ),
                     run_id=run_id,
                 )
+                recorded = True
         if sink is not None:
             payload: dict[str, Any] = {
                 "kind": EVENT_KIND_DEPRECATION,
@@ -90,6 +92,8 @@ def propose_deprecation(
                 "reason": MEMORY_VETO,
                 "workspace_id": workspace_id,
             }
+            if recorded:  # Reflect must not count the same veto a second time
+                payload["feedback_recorded"] = True
             with contextlib.suppress(Exception):
                 sink.emit(
                     run_id,

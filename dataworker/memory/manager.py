@@ -43,6 +43,7 @@ from dataworker.memory.gate import (
 from dataworker.memory.models import (
     FEEDBACK_KEY,
     LIVE_STATUSES,
+    OCCURRENCES_KEY,
     Candidate,
     Decision,
     IllegalMemoryTransition,
@@ -521,6 +522,40 @@ class MemoryManager:
                 self._review_event("mark_stale", out, Reason.NEGATIVE_FEEDBACK, who.name, run_id)
         return out
 
+    def record_recurrence(
+        self,
+        workspace_id: str,
+        memory_id: str,
+        *,
+        actor: ActorArg,
+        run_id: str | None = None,
+    ) -> Memory:
+        """A later run proposed the same lesson again: count it on the live row instead of storing
+        a duplicate. No status change, no new version; a rejected, stale-and-gone or superseded
+        row is not counted. The caller needs the right to PROPOSE that kind."""
+        with self._lock:
+            m = self._get(workspace_id, memory_id)
+            who = self._authorize(
+                actor, MemoryAction.PROPOSE, workspace_id, kind=m.kind, run_id=run_id
+            )
+            if m.status not in LIVE_STATUSES:
+                raise IllegalMemoryTransition(f"recurrence on a {m.status.value} memory")
+            out = self._store.bump_occurrence(workspace_id, memory_id)
+        self._emit(
+            run_id,
+            workspace_id,
+            "recur",
+            out.status.value,
+            Reason.DUPLICATE,
+            key=out.key,
+            kind=out.kind,
+            sha=out.content_sha256,
+            memory_id=out.id,
+            actor=who.role.value,
+            agent_run_id=who.agent_run_id,
+        )
+        return out
+
     def revalidate(
         self,
         workspace_id: str,
@@ -816,4 +851,4 @@ class MemoryManager:
 
 def _clean(structured: Mapping[str, Any]) -> dict[str, Any]:
     """Drop the manager-owned counter key: proposals and edits cannot set or carry it."""
-    return {k: v for k, v in structured.items() if k != FEEDBACK_KEY}
+    return {k: v for k, v in structured.items() if k not in (FEEDBACK_KEY, OCCURRENCES_KEY)}

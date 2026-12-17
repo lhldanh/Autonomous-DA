@@ -206,3 +206,15 @@ def test_bump_feedback_counts_without_changing_status_or_version(store, ws):
         store.bump_feedback(ws, "nope")
     with pytest.raises(MemoryNotFound):
         store.bump_feedback(ws + "_other", "a")
+
+
+def test_bump_occurrence_counts_without_changing_status_or_version(store, ws):
+    store.insert(mem(ws, "a", status=MemoryStatus.APPROVED))
+    one = store.bump_occurrence(ws, "a")
+    two = store.bump_occurrence(ws, "a")
+    assert one.structured["occurrences"] == 1 and two.structured["occurrences"] == 2
+    got = store.get(ws, "a")
+    assert got is not None and got.status is MemoryStatus.APPROVED and got.version == 1
+    assert got.structured["a"] == [1, {"b": "c"}]
+    with pytest.raises(MemoryNotFound):
+        store.bump_occurrence(ws + "_other", "a")
