@@ -40,11 +40,55 @@ artifacts and the event log.
 | `tool_errors` | N consecutive failed tool calls (a success resets the count) | 3 |
 | `token_budget` | tokens used (in + out, from the provider's usage) reach the cap | 60 000 |
 | `step_cap` | model calls reach the cap | 12 |
+| `stuck` | the stuck-detection ladder ran out (see below); only with `stuck_detection` | off |
 
 Limits are checked after each tool round, so a started round always finishes and every tool call
 has its answer in the history. Cancellation (`cancel_check`) raises `RunCancelled` at the next
 node boundary. The orchestrator's own budgets still apply between its nodes; the investigator's
 tokens are reported through `NodeResult.tokens_used`.
+
+## Stuck detection (`PIPELINE_STUCK_DETECTION`, default off)
+
+The caps above stop a loop that spends too much; they do not notice one that spends it on the same
+moves. With `stuck_detection` (`InvestigatorConfig.stuck_detection`, set by the pipeline flag) the
+tools node keeps a small call log in the graph state (one record per call: tool, normalized
+signature, result fingerprint, error class; compaction cannot erase it) and runs four
+deterministic detectors on its newest records (`investigator/stuck.py`):
+
+| Detector | Fires when | Threshold (`InvestigatorConfig`) |
+|----------|------------|----------------------------------|
+| `repeat` | the same tool with normalized-identical arguments, and the same result, N times in a row | `stuck_repeat_n` = 3 |
+| `error_loop` | N failures of one error class with no successful call since | `stuck_error_n` = 2 |
+| `oscillation` | the calls alternate A, B, A, B between two states whose results do not change | `stuck_oscillation_len` = 4 |
+| `no_progress` | K results in a row add no new result content and no finding is recorded | `stuck_no_progress_k` = 4 |
+
+Arguments are normalized before comparing: JSON keys sorted, whitespace collapsed, SQL and table
+names case-folded, SQL comments, a trailing `;` and the spacing around punctuation ignored, and
+explanatory fields (`purpose` ...) dropped, so two SQL texts that differ only in layout are one
+call. A repeat after the data changed is not a loop: `repeat` and `oscillation` need the result
+fingerprint (the result without artifact ids, provenance and timings) to match too. Artifact ids
+are per call, so "new" for `no_progress` means new content behind the artifact (rows, row count,
+columns), not a new id.
+
+Each firing climbs one rung of a ladder that never goes down, and is logged as a `tool_result`
+event with payload `kind: "investigator_stuck"` (detector, rung, evidence call ids, tool, pattern):
+
+1. **Hint.** One corrective block listing what was already tried and requiring a different
+   approach, built as an investigator-whitelisted `system_rules` section through the Context
+   Builder's isolation rules and appended to the system prompt for the rest of the investigation.
+2. **Narrow.** The repeating tool is taken away for the next model turn (`record_finding` never
+   is, so the investigator can still conclude); it comes back after that turn.
+3. **Stop.** `StopReason.STUCK`. The result carries `stuck_caveat`, the pattern and what was
+   tried, built from the call log only. `agents.lifecycle.status_for` maps it to
+   `budget_exhausted`; the fan-out records an `inconclusive` finding (no evidence ids) whose caveat
+   is that text, and the report's caveats include it.
+
+A detector looks at the newest records only, so a model that changes course after the hint
+never reaches rung 2. A hard cap hit in the same round is reported instead of `stuck`. While a
+detector fires, the investigator is listed in `STUCK` (a small registry); the orchestrator loop's
+status block adds one `Stuck: N investigator(s) ...` line from it so the orchestrator can
+`cancel_investigation`. With the flag off none of this runs: no extra state, events or prompt
+text.
 
 ## Compaction
 

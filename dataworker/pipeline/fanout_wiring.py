@@ -48,7 +48,7 @@ from dataworker.investigator import (
     build_investigator,
     register_finding_tools,
 )
-from dataworker.investigator.state import InvestigatorResult
+from dataworker.investigator.state import InvestigatorConfig, InvestigatorResult
 from dataworker.llm import CostMeter, LlmCallQueue, ManagedChatModel
 from dataworker.llm.queue import QueueConfig
 from dataworker.llm.retry import RetryPolicy
@@ -456,7 +456,9 @@ class PipelineInvestigatorRunner:
             lambda _config: agent_ctx,
             sink=p.sink,
             agent=Agent.INVESTIGATOR,
-            config=brief.investigator_config(),
+            config=brief.investigator_config(
+                InvestigatorConfig(stuck_detection=True) if self.config.stuck_detection else None
+            ),
             cancel_check=lambda _run_id: ctx.should_stop(),
             tool_retrieval_k=(self.config.tool_retrieval_k if self.config.tool_retrieval else None),
             checkpointer=self.checkpointer,

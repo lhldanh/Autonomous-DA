@@ -36,7 +36,8 @@ def to_node_result(state: GraphState, result: InvestigatorResult) -> NodeResult:
     investigator finished cleanly with something recorded (the verifier decides what is good)."""
     errors: list[str] = []
     if not result.stop_reason.completed:
-        errors.append(f"investigator stopped early: {result.stop_reason.value}")
+        detail = f" - {result.stuck_caveat}" if result.stuck_caveat else ""
+        errors.append(f"investigator stopped early: {result.stop_reason.value}{detail}")
     if not result.findings:
         errors.append("investigator recorded no findings")
     done = (

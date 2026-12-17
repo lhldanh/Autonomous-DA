@@ -10,13 +10,15 @@ from dataworker.investigator.state import InvestigatorResult, StopReason
 
 def status_for(result: InvestigatorResult) -> AgentStatus:
     """A clean finish succeeds; running out of steps or tokens is `budget_exhausted` (the run
-    carries on with whatever was found); repeated tool errors fail the agent."""
+    carries on with whatever was found); so is a loop that kept repeating itself (`stuck`, an
+    inconclusive outcome with a caveat); repeated tool errors fail the agent."""
     if result.stop_reason.completed:
         return AgentStatus.SUCCEEDED
     if result.stop_reason in (
         StopReason.STEP_CAP,
         StopReason.TOKEN_BUDGET,
         StopReason.COST_BUDGET,
+        StopReason.STUCK,
     ):
         return AgentStatus.BUDGET_EXHAUSTED
     return AgentStatus.FAILED

@@ -48,8 +48,10 @@ from dataworker.events import (
     instrument_node,
     run_id_from_config,
 )
+from dataworker.events.tagging import current_agent_run_id
 from dataworker.execution.cancel import checkpoint as cancel_checkpoint
 from dataworker.execution.cancel import current_token
+from dataworker.investigator import stuck as stuck_mod
 from dataworker.investigator.compaction import (
     TokenCounter,
     compact_messages_with_stats,
@@ -115,6 +117,14 @@ class InvestigatorState(TypedDict, total=False):
     tool_errors: int
     stop_reason: str | None
     final_answer: str | None
+    # Stuck detection (only present with `InvestigatorConfig.stuck_detection`): the call log the
+    # detectors read, the ladder rung reached, the hint (rung 1), the tools taken away for the
+    # next turn (rung 2) and the caveat of the stop (rung 3).
+    stuck_log: list[dict[str, Any]]
+    stuck_rung: int
+    stuck_hint: str | None
+    stuck_narrow: list[str]
+    stuck_caveat: str | None
 
 
 def _invocation(config: RunnableConfig) -> int:
@@ -194,14 +204,18 @@ class Investigator:
             if initial_messages is not None
             else [HumanMessage(task[: self.config.max_task_chars])]
         )
-        with agent_scope(agent_run_id) if agent_run_id is not None else nullcontext():
-            if self._saver is None:
-                out = self.graph.invoke({"messages": first}, cfg)
-            else:
-                thread = checkpoint_thread(run_id, agent_run_id or f"inv{invocation}")
-                cfg["configurable"]["thread_id"] = thread
-                cfg["configurable"][RUN_ID_KEY] = run_id  # events and cancel checks key on it
-                out = self._invoke_resumable(first, cfg, thread, run_id)
+        try:
+            with agent_scope(agent_run_id) if agent_run_id is not None else nullcontext():
+                if self._saver is None:
+                    out = self.graph.invoke({"messages": first}, cfg)
+                else:
+                    thread = checkpoint_thread(run_id, agent_run_id or f"inv{invocation}")
+                    cfg["configurable"]["thread_id"] = thread
+                    cfg["configurable"][RUN_ID_KEY] = run_id  # events and cancel checks key on it
+                    out = self._invoke_resumable(first, cfg, thread, run_id)
+        finally:
+            if self.config.stuck_detection:
+                stuck_mod.STUCK.clear(run_id, agent_run_id or "")
         return InvestigatorResult(
             findings=out.get("findings", []),
             stop_reason=StopReason(out["stop_reason"]),
@@ -211,6 +225,7 @@ class Investigator:
             sql_calls=self._sql.used,
             final_answer=out.get("final_answer"),
             prompt_version=PROMPT_VERSION,
+            stuck_caveat=out.get("stuck_caveat"),
         )
 
     def _invoke_resumable(
@@ -289,12 +304,13 @@ def build_investigator(
     all_tools = to_structured_tools(gateway, agent, phase, ctx_for)
     bound = model.bind_tools(all_tools)
     retriever = ToolRetriever(gateway.visible_tools(agent, phase)) if tool_retrieval_k else None
-    narrowed: dict[tuple[str, int, str], Any] = {}
+    narrowed: dict[tuple[str, int, str], tuple[Any, set[str]]] = {}
 
-    def model_for(state: InvestigatorState, config: RunnableConfig) -> Any:
-        """The chat model bound to the allowlist, or to allowlist ∩ top-k for this task."""
+    def current(state: InvestigatorState, config: RunnableConfig) -> tuple[Any, set[str] | None]:
+        """The chat model bound to the allowlist, or to allowlist ∩ top-k for this task, and the
+        names it is bound to (None: all of them)."""
         if not tool_retrieval_k or retriever is None:
-            return bound
+            return bound, None
         first = next((m for m in state.get("messages", []) if isinstance(m, HumanMessage)), None)
         content = first.content if first is not None else ""
         query = content if isinstance(content, str) else json.dumps(content)
@@ -306,7 +322,7 @@ def build_investigator(
                 allowed, query, tool_retrieval_k, core=tool_core, retriever=retriever
             )
             keep = set(result.names)
-            narrowed[key] = model.bind_tools([t for t in all_tools if t.name in keep])
+            narrowed[key] = (model.bind_tools([t for t in all_tools if t.name in keep]), keep)
             with suppress(Exception):  # telemetry never breaks a run
                 sink.emit(
                     run_id,
@@ -316,6 +332,15 @@ def build_investigator(
                     idempotency_key=f"{run_id}:inv{_invocation(config)}:{EVENT_TOOL_NARROWING}",
                 )
         return narrowed[key]
+
+    def model_for(state: InvestigatorState, config: RunnableConfig) -> Any:
+        base, names = current(state, config)
+        away = set(state.get("stuck_narrow") or ())  # rung 2: one turn without these tools
+        if not away:
+            return base
+        keep = [t for t in all_tools if (names is None or t.name in names) and t.name not in away]
+        # record_finding is never taken away, so the investigator can always conclude
+        return model.bind_tools(keep) if keep else base
 
     run_tools = make_tool_node(gateway, agent, phase, ctx_for)
 
@@ -339,7 +364,11 @@ def build_investigator(
                 )
         # Same id => add_messages replaces the stored message, so state shrinks too.
         replaced = [new for old, new in zip(history, compacted, strict=True) if new is not old]
-        sent: list[Any] = [system, *compacted]
+        hint = state.get("stuck_hint")
+        sent: list[Any] = [
+            SystemMessage(f"{system.content}\n\n{hint}") if hint else system,
+            *compacted,
+        ]
         handler = EventCallbackHandler(
             sink,
             run_id_from_config(config),
@@ -356,6 +385,8 @@ def build_investigator(
             "steps": state.get("steps", 0) + 1,
             "tokens_used": state.get("tokens_used", 0) + _reply_tokens(reply, sent, count_tokens),
         }
+        if state.get("stuck_narrow"):
+            update["stuck_narrow"] = []  # the tools come back after this one turn
         if not (reply.tool_calls or reply.invalid_tool_calls):
             update["stop_reason"] = StopReason.FINAL_ANSWER.value
             update["final_answer"] = _text(reply)
@@ -402,13 +433,76 @@ def build_investigator(
             consecutive_errors=consecutive,
             config=cfg,
         )
+        extra: dict[str, Any] = {}
+        if cfg.stuck_detection:
+            extra = stuck_round(state, last, out, config, hard_stop=reason is not None)
+            if extra.get("stuck_rung") == stuck_mod.MAX_RUNG and reason is None:
+                reason = decide_stop(
+                    steps=state.get("steps", 0),
+                    tokens_used=state.get("tokens_used", 0),
+                    consecutive_errors=consecutive,
+                    config=cfg,
+                    stuck=True,
+                )
         return {
             "messages": out,
             "findings": findings,
             "consecutive_errors": consecutive,
             "tool_errors": state.get("tool_errors", 0) + errors,
             "stop_reason": reason.value if reason else None,
+            **extra,
         }
+
+    def stuck_round(
+        state: InvestigatorState,
+        last: AIMessage,
+        out: list[ToolMessage],
+        config: RunnableConfig,
+        *,
+        hard_stop: bool,
+    ) -> dict[str, Any]:
+        """Log this round's calls, run the detectors and climb one rung of the ladder if one
+        fires (a hard cap that stops the loop anyway is left to report itself)."""
+        prior = list(state.get("stuck_log") or [])
+        log = (prior + stuck_mod.records_from_round(last, out, prior))[-stuck_mod.MAX_LOG :]
+        update: dict[str, Any] = {"stuck_log": log}
+        run_id = run_id_from_config(config)
+        who = current_agent_run_id() or ""
+        det = (
+            None
+            if hard_stop
+            else stuck_mod.detect(
+                log,
+                repeat_n=cfg.stuck_repeat_n,
+                error_n=cfg.stuck_error_n,
+                no_progress_k=cfg.stuck_no_progress_k,
+                oscillation_len=cfg.stuck_oscillation_len,
+            )
+        )
+        if det is None:
+            stuck_mod.STUCK.clear(run_id, who)
+            return update
+        rung = min(state.get("stuck_rung", 0) + 1, stuck_mod.MAX_RUNG)
+        update["stuck_rung"] = rung
+        narrowed_away: list[str] = []
+        if rung == 1:
+            update["stuck_hint"] = stuck_mod.corrective_hint(log, det)
+        elif rung == 2:
+            narrowed_away = [det.tool] if det.tool != RECORD_FINDING else []
+            update["stuck_narrow"] = narrowed_away
+        else:
+            update["stuck_caveat"] = stuck_mod.stuck_caveat(log, det)
+        stuck_mod.STUCK.mark(run_id, who, det.detector, rung)
+        with suppress(Exception):  # telemetry never breaks a run
+            sink.emit(
+                run_id,
+                EventType.TOOL_RESULT,
+                node=TOOLS_NODE,
+                payload=stuck_mod.event_payload(det, rung, narrowed=narrowed_away),
+                idempotency_key=f"{run_id}:{who}:inv{_invocation(config)}:"
+                f"{stuck_mod.EVENT_STUCK}:{rung}",
+            )
+        return update
 
     def after_model(state: InvestigatorState) -> str:
         return END if state.get("stop_reason") else TOOLS_NODE
