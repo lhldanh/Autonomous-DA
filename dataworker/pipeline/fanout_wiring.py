@@ -40,6 +40,7 @@ from dataworker.investigator.state import InvestigatorResult
 from dataworker.llm import LlmCallQueue, ManagedChatModel
 from dataworker.llm.queue import QueueConfig
 from dataworker.llm.retry import RetryPolicy
+from dataworker.observability import span
 from dataworker.orchestrator.budget import BudgetConfig
 from dataworker.orchestrator.fanout import (
     AgentContext,
@@ -230,14 +231,30 @@ class PipelineInvestigatorRunner:
             config=brief.investigator_config(),
             cancel_check=lambda _run_id: ctx.should_stop(),
         )
-        return run_with_brief(
-            investigator,
-            brief,
+        with span(
+            "agent_run",
             run_id=ctx.run_id,
-            ledger=ctx.run_ledger,
-            invocation=ctx.invocation,
             agent_run_id=ctx.agent_run_id,
-        )
+            agent=Agent.INVESTIGATOR,
+            invocation=ctx.invocation,
+        ) as sp:
+            result = run_with_brief(
+                investigator,
+                brief,
+                run_id=ctx.run_id,
+                ledger=ctx.run_ledger,
+                invocation=ctx.invocation,
+                agent_run_id=ctx.agent_run_id,
+            )
+            sp.set(
+                stop_reason=result.stop_reason.value,
+                steps=result.steps,
+                tokens=result.tokens_used,
+                tool_errors=result.tool_errors,
+                findings=len(result.findings),
+            )
+            sp.status(result.stop_reason.completed)
+            return result
 
 
 def build_fanout(

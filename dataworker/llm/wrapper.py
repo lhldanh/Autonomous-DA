@@ -22,6 +22,7 @@ from dataworker.llm.errors import LLMRetryExhausted
 from dataworker.llm.queue import LlmCallQueue, estimate_tokens
 from dataworker.llm.retry import RetryPolicy, call_with_retry
 from dataworker.llm.usage import UsageEvent, UsageRecorder, extract_token_counts
+from dataworker.observability import span
 
 
 class ManagedChatModel(BaseChatModel):
@@ -86,20 +87,30 @@ class ManagedChatModel(BaseChatModel):
                 )
 
         start = self.clock()
-        try:
-            result = call_with_retry(
-                send,
-                self.policy,
-                sleep=self.sleep,
-                rng=self.rng,
-                on_attempt=mark,
+        with span("llm_call", run_id=self.run_id, caller=self.caller, model=self.model_name) as sp:
+            try:
+                result = call_with_retry(
+                    send,
+                    self.policy,
+                    sleep=self.sleep,
+                    rng=self.rng,
+                    on_attempt=mark,
+                )
+            except Exception as exc:
+                self._record(0, 0, self.clock() - start, attempts, False, exc)
+                sp.set(attempts=attempts, duration_s=self.clock() - start)
+                sp.status(False, type(exc).__name__)
+                raise
+            tin, tout = extract_token_counts(result)
+            self._record(tin, tout, self.clock() - start, attempts, True, None)
+            sp.set(
+                input_tokens=tin,
+                output_tokens=tout,
+                attempts=attempts,
+                duration_s=self.clock() - start,
             )
-        except Exception as exc:
-            self._record(0, 0, self.clock() - start, attempts, False, exc)
-            raise
-        tin, tout = extract_token_counts(result)
-        self._record(tin, tout, self.clock() - start, attempts, True, None)
-        return result
+            sp.status(True)
+            return result
 
     def _record(
         self,
