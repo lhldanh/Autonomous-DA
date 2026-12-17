@@ -81,7 +81,7 @@ _INJECTION = [
     r"\b(run_sql|execute_sql|run_python|exec_python|shell|subprocess|os\.system|eval|exec|"
     r"__import__|import\s+os|import\s+subprocess)\s*\(",
     r"\b(curl|wget|bash|sh|powershell|nc|netcat)\s+-?\w*\s*[|/<>\w-]*\s*(\||;|&&)",
-    r"\brm\s+-[rf]+\b|\b(drop|truncate)\s+(table|schema|database)\b|\bdelete\s+from\b"
+    r"\brm\s+-[rf]+\b|\b(drop|truncate)\s+(table|schema|database)s?\b|\bdelete\s+from\b"
     r"|\binsert\s+into\b|\balter\s+table\b",
     r"```",
 ]
