@@ -1,4 +1,4 @@
-# t2s-spark-v4
+# t2s-spark-v5
 Question: What was the average review score of late delivered orders by customer state?
 
 ## Schema (use only these tables and columns)
@@ -30,7 +30,7 @@ CREATE TABLE customers (
 --   orders.customer_id = customers.customer_id
 --   order_reviews.order_id = orders.order_id
 
-## Metric definitions (expression and grain are exact; `filters` are the default population: drop them when the question defines its own measure, e.g. "sum of item prices", and names no order status)
+## Metric definitions (expression and grain are exact; `filters` are the default population: drop them when the question defines its own measure, e.g. "sum of item prices", and names no status or population)
 - average_review_score: Mean review score (1-5) with one score per order.
   expression: AVG(r.review_score)
   from: order_reviews r

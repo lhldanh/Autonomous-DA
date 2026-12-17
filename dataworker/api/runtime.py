@@ -6,6 +6,7 @@ Not exercised by the offline test suite.
 
 from __future__ import annotations
 
+import logging
 import threading
 from contextlib import ExitStack
 from typing import Any, NamedTuple
@@ -20,6 +21,8 @@ from dataworker.api.settings import ApiSettings
 from dataworker.config import Settings, get_settings
 from dataworker.connectors import Connector
 from dataworker.datasources import DataSourceRegistry
+from dataworker.datasources.live import SecretBox
+from dataworker.datasources.relations import infer
 from dataworker.db.engine import make_engine, make_session_factory
 from dataworker.events import PostgresEventSink
 from dataworker.execution import LocalArtifactStore
@@ -34,6 +37,8 @@ from dataworker.runs import RunManager, postgres_checkpointer
 from dataworker.sql import SchemaCatalog
 from dataworker.text2sql import CatalogDescriptions, FewShotStore, SchemaIndex, SchemaLinker
 from dataworker.text2sql.semantic import SemanticLayer, default_layer
+
+log = logging.getLogger(__name__)
 
 
 class _SourceStack(NamedTuple):
@@ -71,18 +76,36 @@ class _Shared:
             )
             self.connector = connector
 
-    def for_datasource(self, registry: DataSourceRegistry, source_id: str) -> _SourceStack:
+    def for_datasource(
+        self, registry: DataSourceRegistry, source_id: str, secret_box: SecretBox | None = None
+    ) -> _SourceStack:
         """A read-only Spark connector and schema linker over one uploaded data source."""
         with self._lock:
             if (stack := self._sources.get(source_id)) is None:
-                from dataworker.connectors.files import SparkFilesConnector  # `spark` extra
+                live = registry.live_connection(source_id, secret_box)
+                if live is not None:
+                    from dataworker.connectors.jdbc import SparkJdbcConnector  # `spark` extra
 
-                connector = SparkFilesConnector(registry.file_sources(source_id))
+                    connector = SparkJdbcConnector(live.jdbc_source())
+                else:
+                    from dataworker.connectors.files import SparkFilesConnector  # `spark` extra
+
+                    connector = SparkFilesConnector(registry.file_sources(source_id))
                 self._stack.callback(connector.close)
+                if registry.relationships(source_id) is None:  # first use: propose the joins
+                    try:
+                        registry.save_relationships(
+                            source_id, infer(connector, registry.base_descriptions(source_id))
+                        )
+                    except Exception:  # a failed inference must not block the run
+                        log.warning(
+                            "relationship inference failed for %s", source_id, exc_info=True
+                        )
                 linker = SchemaLinker(
                     SchemaIndex(
                         registry.descriptions(source_id), SchemaCatalog.from_connector(connector)
-                    )
+                    ),
+                    synonyms={},  # the default synonyms are about the built-in dataset
                 )
                 stack = self._sources[source_id] = _SourceStack(connector, linker)
             return stack
@@ -103,13 +126,14 @@ def build_default_deps(api: ApiSettings, core: Settings | None = None) -> ApiDep
     pipeline_config = PipelineConfig.from_settings(core)  # PIPELINE_* env, LLM_* queue limits
 
     registry = DataSourceRegistry(api.datasources_dir) if api.datasources_enabled else None
+    secret_box = SecretBox(api.datasources_secret_key) if api.datasources_secret_key else None
 
     def factory(run_id: str, options: RunOptions) -> Pipeline:
         if options.datasource_id is not None:
             if registry is None:
                 raise RuntimeError("data sources are not enabled on this server")
             shared.ensure_saver()
-            source = shared.for_datasource(registry, options.datasource_id)
+            source = shared.for_datasource(registry, options.datasource_id, secret_box)
             connector, linker, workspace = source.connector, source.linker, options.datasource_id
             # no governed metrics or curated examples exist for an uploaded dataset
             semantic, fewshot = SemanticLayer([]), FewShotStore([])

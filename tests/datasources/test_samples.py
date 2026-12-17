@@ -21,7 +21,7 @@ def test_every_sample_ingests(tmp_path: Path, name: str) -> None:
     reg = DataSourceRegistry(tmp_path / "ds")
     ds = reg.add(SAMPLES / name, name)
     assert {t.name for t in ds.tables} == EXPECTED[name]
-    assert all(t.rows > 0 for t in ds.tables)
+    assert all((t.rows or 0) > 0 for t in ds.tables)
 
 
 def test_declared_and_undeclared_foreign_keys(tmp_path: Path) -> None:

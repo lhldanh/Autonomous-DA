@@ -184,6 +184,40 @@ function sourcePicker(onChange) {
   const del = h("button", { type: "button", class: "btn btn--ghost", text: "Remove" });
   const token = h("input", { type: "password", class: "field", placeholder: "Data source token", autocomplete: "off", "aria-label": "Data source token" });
   const tokenRow = h("form", { class: "source__token", hidden: true }, token, h("button", { class: "btn btn--secondary btn--sm", type: "submit", text: "Unlock" }));
+  // Live database form (only when the server allows it).
+  const field = (ph, type = "text", extra = {}) => h("input", { class: "field", type, placeholder: ph, "aria-label": ph, autocomplete: "off", ...extra });
+  const f = { name: field("Name"), host: field("Host"), port: field("Port", "number"), db: field("Database"), user: field("Read-only user"), pw: field("Password", "password") };
+  const dialect = h("select", { class: "field field--select", "aria-label": "Database type" }, h("option", { value: "postgresql", text: "PostgreSQL" }), h("option", { value: "mysql", text: "MySQL" }));
+  const liveErr = h("p", { class: "form-error", role: "alert", hidden: true });
+  const liveGo = h("button", { type: "submit", class: "btn btn--secondary btn--sm", text: "Connect" });
+  const liveBox = h("details", { class: "source__live", hidden: true },
+    h("summary", { text: "Connect a database" }),
+    h("form", { class: "source__form", onsubmit: async (e) => {
+      e.preventDefault(); liveErr.hidden = true; liveGo.disabled = true; liveGo.setAttribute("aria-busy", "true");
+      try {
+        const made = await ds.connectLive(f.name.value.trim() || f.db.value.trim(), {
+          dialect: dialect.value, host: f.host.value.trim(), port: f.port.value ? Number(f.port.value) : null,
+          database: f.db.value.trim(), user: f.user.value.trim(), password: f.pw.value });
+        f.pw.value = ""; sources = [made, ...sources]; draw(made.id); liveBox.open = false;
+      } catch (ex) { liveErr.hidden = false; liveErr.textContent = ex.message; }
+      finally { liveGo.disabled = false; liveGo.removeAttribute("aria-busy"); }
+    } }, dialect, f.name, f.host, f.port, f.db, f.user, f.pw, liveGo, liveErr),
+    h("p", { class: "muted small", text: "Use a read-only role. A role that can write is refused. The password is stored encrypted and never shown again." }));
+  // Joins the server inferred for the selected source, for the user to accept or reject.
+  const joins = h("div", { class: "source__joins", "aria-live": "polite" });
+  const showJoins = async (cur) => {
+    joins.replaceChildren();
+    if (!cur) return;
+    let page;
+    try { page = await ds.relationships(cur.id); } catch { return; }
+    if (select.value !== cur.id || !page.items.length) return;
+    const row = (v) => h("li", { class: "join" },
+      h("span", { class: "join__pair", text: `${v.left} → ${v.right}` }),
+      h("span", { class: "muted small", text: `${Math.round(v.confidence * 100)}% · ${v.cardinality.replace(/_/g, " ")}${v.status === "suggested" ? (v.used ? " · in use" : " · not used") : ` · ${v.status}`}` }),
+      h("button", { type: "button", class: "btn btn--ghost", text: v.status === "accepted" ? "Undo" : "Accept", onclick: async () => { await ds.decide(cur.id, v.key, v.status === "accepted" ? null : "accepted"); showJoins(cur); } }),
+      h("button", { type: "button", class: "btn btn--ghost", text: v.status === "rejected" ? "Undo" : "Reject", onclick: async () => { await ds.decide(cur.id, v.key, v.status === "rejected" ? null : "rejected"); showJoins(cur); } }));
+    joins.append(h("p", { class: "label", text: "Inferred joins" }), h("ul", { class: "joinlist" }, page.items.map(row)));
+  };
   let sources = [];
   const fail = (ex) => { msg.hidden = false; msg.textContent = ex.message; };
   const draw = (selected = select.value) => {
@@ -191,12 +225,13 @@ function sourcePicker(onChange) {
       ...sources.map((s) => h("option", { value: s.id, text: `${s.name} (${s.tables.length} table${s.tables.length === 1 ? "" : "s"})` })));
     select.value = sources.some((s) => s.id === selected) ? selected : "";
     const cur = sources.find((s) => s.id === select.value);
-    info.textContent = cur ? cur.tables.map((t) => `${t.name} (${t.rows.toLocaleString()} rows)`).join(", ") : "";
+    info.textContent = cur ? cur.tables.map((t) => (t.rows == null ? t.name : `${t.name} (${t.rows.toLocaleString()} rows)`)).join(", ") : "";
+    showJoins(cur);
     del.hidden = !cur;
     onChange(cur ?? null);
   };
   const load = async () => {
-    try { sources = await ds.list(); tokenRow.hidden = true; root.hidden = false; draw(); }
+    try { const page = await ds.list(); sources = page.items; liveBox.hidden = !page.live_enabled; tokenRow.hidden = true; root.hidden = false; draw(); }
     catch (ex) {
       if (ex.status === 403) { root.hidden = false; tokenRow.hidden = false; select.disabled = true; msg.hidden = true; }
       else if (ex.status !== 404) { root.hidden = false; fail(ex); }
@@ -220,7 +255,7 @@ function sourcePicker(onChange) {
     h("div", { class: "source__row" },
       h("label", { id: "source-h", class: "label", for: "source-select", text: "Data source" }), select, upload, del, file),
     h("p", { class: "muted small", text: "Upload a .sqlite/.db, .csv or .xlsx file. It is read as data only; SQL scripts are refused and nothing in the file is executed." }),
-    info, tokenRow, msg);
+    info, joins, liveBox, tokenRow, msg);
   load();
   return { root, value: () => select.value || null };
 }

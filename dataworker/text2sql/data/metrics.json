@@ -392,5 +392,14 @@
       ],
       "clarification": "Count people (customer_unique_id) or customer accounts (customer_id, one per order)?"
     }
+  ],
+  "population_terms": [
+    "delivered",
+    "canceled",
+    "cancelled",
+    "shipped",
+    "invoiced",
+    "approved",
+    "unavailable"
   ]
 }

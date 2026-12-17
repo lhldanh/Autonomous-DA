@@ -48,8 +48,9 @@ export function createClient({ base = "", mock = false, speed = 1 } = {}) {
   // Uploaded data sources. `X-Datasources-Token` is kept for this tab only (sessionStorage).
   const TOKEN_KEY = "dw-datasources-token";
   const dsToken = () => { try { return sessionStorage.getItem(TOKEN_KEY) || ""; } catch { return ""; } };
-  async function dsHttp(method, path, form) {
+  async function dsHttp(method, path, form, json = false) {
     const headers = { Accept: "application/json" };
+    if (json) headers["Content-Type"] = "application/json";
     if (dsToken()) headers["X-Datasources-Token"] = dsToken();
     let res;
     try { res = await fetch(root + path, { method, headers, body: form }); }
@@ -62,8 +63,15 @@ export function createClient({ base = "", mock = false, speed = 1 } = {}) {
     }
     return data;
   }
+  const dsJson = (method, path, json) => dsHttp(method, path, json, true);
   const datasources = {
-    list: async () => (await dsHttp("GET", "/datasources")).items,
+    list: () => dsHttp("GET", "/datasources"), // {items, live_enabled}
+    connectLive: (name, connection) => {
+      const f = JSON.stringify({ name, connection });
+      return dsJson("POST", "/datasources/live", f);
+    },
+    relationships: (id) => dsHttp("GET", `/datasources/${encodeURIComponent(id)}/relationships`),
+    decide: (id, key, decision) => dsJson("POST", `/datasources/${encodeURIComponent(id)}/relationships`, JSON.stringify({ key, decision })),
     upload: (file) => { const f = new FormData(); f.append("file", file, file.name); return dsHttp("POST", "/datasources", f); },
     remove: (id) => dsHttp("DELETE", `/datasources/${encodeURIComponent(id)}`),
     hasToken: () => Boolean(dsToken()),
