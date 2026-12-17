@@ -11,8 +11,9 @@ Why each list is what it is:
 * planner: what it needs to write a plan (objective, metrics, schema slice, ledger, the previous
   plan, why it is replanning, memory).
 * investigator: its brief, the schema slice the brief names, the ledger the orchestrator passes
-  for the run (the brief's "do not repeat a finding" rule needs it) and its OWN tool results. No
-  objective, no plan tree: other hypotheses belong to other investigators.
+  for the run (the brief's "do not repeat a finding" rule needs it), its OWN tool results and its
+  OWN scratchpad (working notes, pinned; no other agent may see them). No objective, no plan
+  tree: other hypotheses belong to other investigators.
 * verifier: the claim and its evidence, nothing else, so a verdict cannot lean on context the
   claim did not cite.
 * reporter: everything that appears in the final report.
@@ -37,6 +38,7 @@ from dataworker.context.layout import (
     PLAN_OUTLINE,
     REPLAN_REASON,
     SCHEMA,
+    SCRATCHPAD,
     SYSTEM_RULES,
     TOOL_RESULTS,
 )
@@ -68,7 +70,9 @@ ALLOWED_SECTIONS: dict[AgentType, frozenset[str]] = {
             INSTRUCTION,
         }
     ),
-    AgentType.INVESTIGATOR: frozenset({SYSTEM_RULES, BRIEF, SCHEMA, FINDINGS, TOOL_RESULTS}),
+    AgentType.INVESTIGATOR: frozenset(
+        {SYSTEM_RULES, BRIEF, SCHEMA, FINDINGS, TOOL_RESULTS, SCRATCHPAD}
+    ),
     AgentType.VERIFIER: frozenset({SYSTEM_RULES, CLAIM, EVIDENCE}),
     AgentType.REPORTER: frozenset(
         {

@@ -20,6 +20,9 @@ that calls tools is off.
                               token counters, instead of starting it over (needs `fanout`)
   stuck_detection             off     investigators that repeat themselves get a corrective hint,
                               then a narrowed toolset, then stop `stuck` (inconclusive)
+  scratchpad                  off     investigators get a `note` tool: working notes in a bounded
+                              scratchpad, pinned into their context, untouched by history
+                              compaction; never memory, dropped with the agent run
   max_sql_calls               12      data queries per investigator (0: no cap)
   shared_cache                on      run-scoped cache of identical SQL (fan-out only)
   scan_budget_bytes           50 GiB  estimated scan per run for investigator SQL (0: off)
@@ -80,6 +83,11 @@ class PipelineConfig(BaseSettings):
         default=False,
         description="Detect a stuck investigator (repeated calls, repeated errors, no progress, "
         "oscillation): corrective hint, then a narrowed toolset, then stop as inconclusive.",
+    )
+    scratchpad: bool = Field(
+        default=False,
+        description="Give investigators a `note` tool and a pinned, bounded scratchpad of working "
+        "notes that history compaction never digests (needs the toolset).",
     )
     max_investigators_per_wave: int = Field(default=6, ge=1, le=30)
     investigator_timeout_s: float = Field(default=120.0, gt=0)
@@ -168,6 +176,7 @@ class PipelineConfig(BaseSettings):
     )
     context_memory_tokens: int = Field(default=8_000, gt=0)
     context_reason_tokens: int = Field(default=600, gt=0)
+    context_scratchpad_tokens: int = Field(default=800, gt=0)
     context_last_k_tool_results: int = Field(default=5, gt=0)
 
     @classmethod
@@ -200,6 +209,7 @@ class PipelineConfig(BaseSettings):
             tool_results=self.context_tool_results_tokens,
             memory=self.context_memory_tokens,
             reason=self.context_reason_tokens,
+            scratchpad=self.context_scratchpad_tokens,
             last_k_tool_results=self.context_last_k_tool_results,
         )
 

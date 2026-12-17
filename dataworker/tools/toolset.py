@@ -21,6 +21,7 @@ from dataworker.catalog.profile import ProfileStore
 from dataworker.catalog.relationships import Relationships
 from dataworker.execution import SafeExecutor
 from dataworker.investigator.ledger import FindingsLedger, InMemoryFindingsLedger
+from dataworker.investigator.tools import register_note_tool
 from dataworker.orchestrator.phases import Phase
 from dataworker.sandbox.base import ErrorKind, Sandbox, SandboxResult, SandboxStatus
 from dataworker.text2sql.linking import CatalogDescriptions, SchemaIndex, SchemaLinker
@@ -99,6 +100,14 @@ ALLOWLIST: dict[str, Allow] = {
     "cite_evidence": _a((INV, VER, REP), (EXE, VFY, RPT)),
 }
 
+# Tools that exist only behind a flag, so they are not rows of the tables above (their absence
+# must not be a build error and the documented matrix stays the default one). `apply_allowlist`
+# applies a row when its tool is registered.
+OPTIONAL_ALLOWLIST: dict[str, Allow] = {
+    "note": _a((INV,), (EXE,)),  # PIPELINE_SCRATCHPAD: the investigator's working notes
+}
+OPTIONAL_CALL_LIMITS: dict[str, int] = {"note": 30}
+
 # Per-run call budgets (tool -> max calls). Tight on expensive or repetitive tools.
 TOOL_CALL_LIMITS: dict[str, int] = {
     "list_tables": 5,
@@ -156,9 +165,15 @@ class ToolsetError(ValueError):
     pass
 
 
-def toolset_budget(**overrides: object) -> ToolBudget:
-    """A ``ToolBudget`` carrying the per-tool limits above (other fields via ``overrides``)."""
-    return ToolBudget(max_calls_per_tool=dict(TOOL_CALL_LIMITS), **overrides)  # type: ignore[arg-type]
+def toolset_budget(*, optional: int = 0, **overrides: object) -> ToolBudget:
+    """A ``ToolBudget`` carrying the per-tool limits above (other fields via ``overrides``).
+
+    ``optional`` > 0 adds the limits of the flag-gated tools (``OPTIONAL_CALL_LIMITS``) times
+    ``optional`` (1 for one agent's budget, the number of agents for a run-wide one); the
+    default 0 adds none, which is what a run without those tools gets."""
+    limits = dict(TOOL_CALL_LIMITS)
+    limits.update({n: c * optional for n, c in OPTIONAL_CALL_LIMITS.items() if optional > 0})
+    return ToolBudget(max_calls_per_tool=limits, **overrides)  # type: ignore[arg-type]
 
 
 class _NoSandbox:
@@ -188,6 +203,7 @@ class ToolsetDeps:
     python_ast_gate: bool = False  # PIPELINE_PYTHON_REPAIR: static check before every run
     # memories the investigator's brief showed (what `record_finding` may cite)
     brief_memory_ids: tuple[str, ...] = ()
+    scratchpad: bool = False  # PIPELINE_SCRATCHPAD: also register the investigator's `note` tool
 
 
 def build_registry(deps: ToolsetDeps) -> ToolRegistry:
@@ -222,6 +238,8 @@ def build_registry(deps: ToolsetDeps) -> ToolRegistry:
         blob_dir=deps.blob_dir,
         ast_gate=deps.python_ast_gate,
     )
+    if deps.scratchpad:
+        register_note_tool(scratch, ex.store)
     return apply_allowlist(scratch)
 
 
@@ -230,9 +248,14 @@ def apply_allowlist(
     allowlist: dict[str, Allow] | None = None,
     limits: dict[str, int] | None = None,
 ) -> ToolRegistry:
-    allowlist = ALLOWLIST if allowlist is None else allowlist
-    limits = TOOL_CALL_LIMITS if limits is None else limits
     names = {s.name for s in scratch.list()}
+    if allowlist is None:
+        allowlist = {**ALLOWLIST, **{n: r for n, r in OPTIONAL_ALLOWLIST.items() if n in names}}
+    if limits is None:
+        limits = {
+            **TOOL_CALL_LIMITS,
+            **{n: c for n, c in OPTIONAL_CALL_LIMITS.items() if n in names},
+        }
     missing = sorted(names - set(allowlist))
     extra = sorted(set(allowlist) - names)
     no_budget = sorted(names - set(limits))

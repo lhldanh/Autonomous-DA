@@ -49,6 +49,12 @@ class InvestigatorConfig(BaseModel):
     # Stuck detection (`PIPELINE_STUCK_DETECTION`, off: the loop only stops on the caps above).
     # Detectors and the hint / narrow / stop ladder: `dataworker.investigator.stuck`.
     stuck_detection: bool = False
+    # Scratchpad (`PIPELINE_SCRATCHPAD`, off): the `note` tool and a bounded, pinned list of
+    # working notes (`dataworker.investigator.scratchpad`). Over a limit the lowest retention tier
+    # goes first, oldest first.
+    scratchpad: bool = False
+    scratchpad_max_entries: int = Field(default=12, ge=1, le=50)
+    scratchpad_max_tokens: int = Field(default=600, ge=100)
     stuck_repeat_n: int = Field(
         default=3, ge=2, description="Same tool, same normalized arguments, same result N times."
     )
@@ -78,6 +84,8 @@ class InvestigatorResult(BaseModel):
     prompt_version: str
     # Set with `StopReason.STUCK`: the stuck pattern and what was tried (the inconclusive caveat).
     stuck_caveat: str | None = None
+    # Notes written to the scratchpad (a count only: the notes die with the agent run).
+    scratchpad_notes: int = 0
 
 
 def decide_stop(

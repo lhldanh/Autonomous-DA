@@ -4,6 +4,7 @@ compaction into the findings ledger (ADA-142). See docs/context.md."""
 from dataworker.context.agent_contexts import (
     build_orchestrator_context,
     build_report_context,
+    build_scratchpad_context,
     build_verifier_context,
 )
 from dataworker.context.budgets import DEFAULT_BUDGETS, ContextBudgets
@@ -83,6 +84,7 @@ __all__ = [
     "build_isolated",
     "build_orchestrator_context",
     "build_report_context",
+    "build_scratchpad_context",
     "build_verifier_context",
     "compact_table",
     "compact_text",

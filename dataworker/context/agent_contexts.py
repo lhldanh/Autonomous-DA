@@ -22,10 +22,11 @@ from dataworker.context.layout import (
     OBJECTIVE,
     PLAN_NODE,
     PLAN_OUTLINE,
+    SCRATCHPAD,
     SYSTEM_RULES,
     TOOL_RESULTS,
 )
-from dataworker.context.sections import Section, Strategy
+from dataworker.context.sections import Item, Section, Strategy
 from dataworker.context.tokens import DEFAULT_COUNTER, TokenCounter
 
 
@@ -133,6 +134,33 @@ def build_report_context(
     )
 
 
+def build_scratchpad_context(
+    items: Sequence[Item],
+    *,
+    title: str,
+    hint: str = "",
+    budgets: ContextBudgets = DEFAULT_BUDGETS,
+    counter: TokenCounter = DEFAULT_COUNTER,
+) -> BuiltContext:
+    """The investigator's pinned working notes as one system message under their own budget
+    (``budgets.scratchpad``). Items shrink lowest score first, so if the notes are over budget the
+    least valuable one is dropped and the rest stays verbatim. Not offered to any other agent."""
+    section = Section(
+        SCRATCHPAD,
+        items=tuple(items),
+        role="system",
+        title=title,
+        preamble=hint,
+        priority=95,
+        max_tokens=budgets.scratchpad,
+        strategy=Strategy.SHRINK_LOWEST_SCORE_FIRST,
+        omitted_noun="older notes",
+    )
+    return build_isolated(
+        ContextBuilder(budgets.total, counter=counter), AgentType.INVESTIGATOR, [section]
+    )
+
+
 def build_verifier_context(
     *,
     system_rules: str,
@@ -183,4 +211,9 @@ def build_verifier_context(
     )
 
 
-__all__ = ["build_orchestrator_context", "build_report_context", "build_verifier_context"]
+__all__ = [
+    "build_orchestrator_context",
+    "build_report_context",
+    "build_scratchpad_context",
+    "build_verifier_context",
+]

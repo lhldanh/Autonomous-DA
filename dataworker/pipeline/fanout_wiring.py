@@ -421,6 +421,7 @@ class PipelineInvestigatorRunner:
                     sandbox=self.sandbox,
                     python_ast_gate=self.python_repairer is not None,
                     brief_memory_ids=shown,
+                    scratchpad=self.config.scratchpad,
                 )
             )
         else:
@@ -428,6 +429,15 @@ class PipelineInvestigatorRunner:
             register_sql_tools(registry, p.executor)
             register_finding_tools(registry, ledger, p.store, brief_memory_ids=shown)
         return without_tools(registry, RECALL_MEMORY) if shown else registry
+
+    def _investigator_config(self) -> InvestigatorConfig | None:
+        """The base config of this run's investigators; None while every switch is off."""
+        flags: dict[str, bool] = {}
+        if self.config.stuck_detection:
+            flags["stuck_detection"] = True
+        if self.config.scratchpad and self.config.toolset:
+            flags["scratchpad"] = True
+        return InvestigatorConfig(**flags) if flags else None
 
     def gateway_for(self, registry: ToolRegistry, agent_run_id: str) -> AgentScopedGateway:
         hooks: list[Any] = []
@@ -458,7 +468,11 @@ class PipelineInvestigatorRunner:
             schema_tables=tables,
         )
         gateway = self.gateway_for(registry, ctx.agent_run_id)
-        budget: ToolBudget = toolset_budget() if self.config.toolset else ToolBudget()
+        budget: ToolBudget = (
+            toolset_budget(optional=int(self.config.scratchpad))
+            if self.config.toolset
+            else ToolBudget()
+        )
         agent_ctx = RunContext(ctx.run_id, budget=budget)
         investigator = build_investigator(
             self.model,
@@ -466,13 +480,12 @@ class PipelineInvestigatorRunner:
             lambda _config: agent_ctx,
             sink=p.sink,
             agent=Agent.INVESTIGATOR,
-            config=brief.investigator_config(
-                InvestigatorConfig(stuck_detection=True) if self.config.stuck_detection else None
-            ),
+            config=brief.investigator_config(self._investigator_config()),
             cancel_check=lambda _run_id: ctx.should_stop(),
             tool_retrieval_k=(self.config.tool_retrieval_k if self.config.tool_retrieval else None),
             checkpointer=self.checkpointer,
             scratch_ledger=ctx.ledger if self.checkpointer is not None else None,
+            context_budgets=self.config.context_budgets(),
         )
         with span(
             "agent_run",
@@ -498,6 +511,8 @@ class PipelineInvestigatorRunner:
                 tool_errors=result.tool_errors,
                 findings=len(result.findings),
             )
+            if self.config.scratchpad:  # only a count survives the agent run
+                sp.set(scratchpad_notes=result.scratchpad_notes)
             sp.status(result.stop_reason.completed)
             return result
 
@@ -543,7 +558,16 @@ def build_fanout(
             ),
             tools=("execute_sql",),
         )
-    run_budget = RunContext(parts.run_id, budget=toolset_budget()) if config.toolset else None
+    run_budget = (
+        RunContext(
+            parts.run_id,
+            budget=toolset_budget(
+                optional=config.max_investigators_per_wave if config.scratchpad else 0
+            ),
+        )
+        if config.toolset
+        else None
+    )
     assembler = make_brief_builder(parts, config)
     runner = PipelineInvestigatorRunner(
         parts,

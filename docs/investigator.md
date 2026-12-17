@@ -98,6 +98,42 @@ only until it fits, by a one-line digest: `[digest] execute_sql ok: artifact=art
 The artifact id stays, so older evidence can still be cited. Message order and tool-call pairing
 are unchanged, the stored state is shrunk as well, and digesting is idempotent.
 
+## Scratchpad (`PIPELINE_SCRATCHPAD`, default off)
+
+Compaction (above) keeps the artifact ids of old results but loses what the investigator itself had
+worked out. With `scratchpad` (`InvestigatorConfig.scratchpad`, set by the pipeline flag, toolset
+on) the investigator gets a `note` tool and a scratchpad (`investigator/scratchpad.py`).
+
+* **Tool.** `note(kind, text, refs)`: `kind` is `fact`, `ruled_out`, `todo` or `number`; `text` is
+  at most 300 characters; `refs` are up to 4 artifact ids of the same run (an unknown id is refused
+  with `not_found`). Allowed for the investigator in Execute only, at most 30 calls per agent run
+  (`OPTIONAL_ALLOWLIST` / `OPTIONAL_CALL_LIMITS` in `tools/toolset.py`: rows that exist only while
+  the tool does). Absent from every registry and prompt while the flag is off.
+* **Bounds.** At most `scratchpad_max_entries` (12) notes and `scratchpad_max_tokens` (600) rendered
+  tokens. Over a limit the lowest retention tier goes first, the oldest first within a tier:
+  `todo` and `fact` (tier 0), then `ruled_out` / `number` without a ref, then `ruled_out` /
+  `number` with a ref (kept longest). The note just written is never its own victim. An identical
+  note is written once (replays are harmless). Every eviction is logged.
+* **Pinned, not compacted.** The notes live in the graph state (so they are checkpointed with it),
+  not in the message list. Every model call renders them again through the Context Builder as a
+  `scratchpad` section (own budget `ContextBudgets.scratchpad`, default 800 tokens, shrunk lowest
+  retention first) placed right after the system prompt and marked `pinned`.
+  `compact_messages` digests messages only and skips pinned ones, so the notes stay verbatim
+  however aggressively the history is compacted (the `note` calls themselves are digested like any
+  other call).
+* **Checkable numbers.** A `number` note is looked up in its `refs` when it is written: every
+  number in the text must be a cell of a cited artifact (the L1 matching of
+  `verification/numbers.py`, rounding-aware) or its row count. Otherwise (or with no ref at all)
+  the note is rendered with an explicit `(unverified)` tag. Notes are working state: nothing
+  copies them into a finding, so a claim still needs `record_finding` with artifact ids.
+* **Never memory.** The scratchpad is not an input of the Memory Manager or of Reflect, and no
+  other agent's whitelist (`context/isolation.py`) includes the section. It ends with the agent
+  run: with a checkpointer the stored state is cleared, and `InvestigatorResult.scratchpad_notes`
+  (the `scratchpad_notes` attribute of the `agent_run` span) keeps only the count.
+* **Events.** `scratchpad_note` (a `tool_result` event with `kind: scratchpad_note`): `note_kind`,
+  `size` (rendered tokens), `evicted` (ids and kinds), `unverified` and a `preview` of at most 80
+  characters. The `note` call's arguments in the event log are clipped to the same preview.
+
 ## Findings ledger
 
 `record_finding(claim, evidence_artifact_ids, caveat, confidence, status, suggested_followups, memory_ids, memory_suggestions)` is a registered tool
