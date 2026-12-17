@@ -24,6 +24,7 @@ from collections.abc import Callable, Collection
 from typing import Any
 
 from langchain_core.language_models import BaseChatModel
+from langgraph.checkpoint.base import BaseCheckpointSaver
 
 from dataworker.agents import (
     AgentBudget,
@@ -382,7 +383,9 @@ class PipelineInvestigatorRunner:
         run_budget: RunContext | None = None,
         sandbox: Sandbox | None = None,
         assembler: BriefAssembler | None = None,
+        checkpointer: BaseCheckpointSaver[Any] | None = None,
     ) -> None:
+        self.checkpointer = checkpointer  # PIPELINE_INVESTIGATOR_RESUME: None keeps it off
         self.parts = parts
         self.config = config
         self.model = model
@@ -456,6 +459,8 @@ class PipelineInvestigatorRunner:
             config=brief.investigator_config(),
             cancel_check=lambda _run_id: ctx.should_stop(),
             tool_retrieval_k=(self.config.tool_retrieval_k if self.config.tool_retrieval else None),
+            checkpointer=self.checkpointer,
+            scratch_ledger=ctx.ledger if self.checkpointer is not None else None,
         )
         with span(
             "agent_run",
@@ -496,6 +501,7 @@ def build_fanout(
     queue: LlmCallQueue | None,
     sandbox: Sandbox | None = None,
     cost_meter: CostMeter | None = None,
+    checkpointer: BaseCheckpointSaver[Any] | None = None,
 ) -> FanOut:
     model = with_queue(chat_model_factory(INVESTIGATOR_CALLER), queue)
     scan_hook: ScanBudgetHook | None = None
@@ -518,6 +524,7 @@ def build_fanout(
         run_budget=run_budget,
         sandbox=sandbox,
         assembler=assembler,
+        checkpointer=checkpointer if config.investigator_resume else None,
     )
     return FanOut(
         run_id=parts.run_id,

@@ -96,6 +96,11 @@ class CancelToken:
             return self._reason or CancelReason.USER  # set directly on the event: a user stop
 
     @property
+    def detail(self) -> str:
+        with self._lock:
+            return self._detail
+
+    @property
     def interrupted(self) -> list[Interrupted]:
         with self._lock:
             return list(self._interrupted)

@@ -33,6 +33,7 @@ from langchain_core.messages import (
 )
 from langchain_core.runnables import RunnableConfig
 from langchain_core.runnables.config import merge_configs
+from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.message import add_messages
 from pydantic import BaseModel
@@ -40,6 +41,7 @@ from pydantic import BaseModel
 from dataworker.context.events import history_context_payload
 from dataworker.db.models import EventType
 from dataworker.events import (
+    RUN_ID_KEY,
     EventCallbackHandler,
     EventSink,
     agent_scope,
@@ -53,7 +55,8 @@ from dataworker.investigator.compaction import (
     compact_messages_with_stats,
     estimate_tokens,
 )
-from dataworker.investigator.limits import SqlCallLimit
+from dataworker.investigator.ledger import FindingsLedger
+from dataworker.investigator.limits import SQL_CALL_TOOLS, SqlCallLimit
 from dataworker.investigator.prompts import PROMPT_VERSION, render_system_prompt
 from dataworker.investigator.state import (
     InvestigatorConfig,
@@ -73,6 +76,14 @@ from dataworker.tools.spec import Agent, Phase, ToolSpec
 MODEL_NODE = "investigator.model"
 TOOLS_NODE = "investigator.tools"
 INVOCATION_KEY = "investigator_invocation"
+
+
+def checkpoint_thread(run_id: str, agent_run_id: str) -> str:
+    """The checkpointer thread of one investigation: the run's own thread is `run_id`, this one
+    is the investigator's alone, so resuming or discarding it never touches the run's."""
+    return f"{run_id}:investigator:{agent_run_id}"
+
+
 EVENT_TOOL_NARROWING = "tool_narrowing"
 _STEP_STRIDE = 10_000
 CANCELLED_CODE = "investigator_cancelled"
@@ -126,7 +137,13 @@ def _reply_tokens(reply: AIMessage, sent: list[Any], count: TokenCounter) -> int
 
 
 class Investigator:
-    """A compiled investigator graph plus the way to run it."""
+    """A compiled investigator graph plus the way to run it.
+
+    With a `checkpointer` (`PIPELINE_INVESTIGATOR_RESUME`) the graph checkpoints after every
+    node on a thread of its own (`checkpoint_thread`), and `run` with the same agent run id
+    continues from the last node instead of starting over (see `run`).
+    Without one (the default) nothing is checkpointed and a re-run starts from the first message.
+    """
 
     def __init__(
         self,
@@ -134,11 +151,16 @@ class Investigator:
         config: InvestigatorConfig,
         phase: Phase,
         sql_limit: SqlCallLimit | None = None,
+        *,
+        checkpointer: BaseCheckpointSaver[Any] | None = None,
+        scratch: FindingsLedger | None = None,
     ) -> None:
         self.graph = graph
         self.config = config
         self.phase = phase
         self._sql = sql_limit or SqlCallLimit(config.max_sql_calls)
+        self._saver = checkpointer
+        self._scratch = scratch
 
     def run(
         self,
@@ -154,7 +176,14 @@ class Investigator:
 
         ``agent_run_id`` tags every event of this investigation (see ``events.agent_scope``).
         ``initial_messages`` (off by default) replaces the single task message, e.g. with a
-        context built from a brief (``dataworker.agents.brief``); ``task`` is then ignored."""
+        context built from a brief (``dataworker.agents.brief``); ``task`` is then ignored.
+
+        With a checkpointer, a run whose agent run id has a checkpoint is resumed: an
+        interrupted one continues from its last node (the model calls and tool results before it
+        are not repeated, and the step / token counters in the checkpoint keep counting, so a
+        resume cannot spend its budget twice); one that had finished returns its stored result
+        without a model call. A checkpoint whose findings are missing from the scratch ledger
+        (it lived in the dead process) is dropped and the investigation starts again."""
         self._sql.reset()  # one instance serves one investigation at a time
         cfg: RunnableConfig = {
             "configurable": {"thread_id": run_id, INVOCATION_KEY: invocation},
@@ -166,7 +195,13 @@ class Investigator:
             else [HumanMessage(task[: self.config.max_task_chars])]
         )
         with agent_scope(agent_run_id) if agent_run_id is not None else nullcontext():
-            out = self.graph.invoke({"messages": first}, cfg)
+            if self._saver is None:
+                out = self.graph.invoke({"messages": first}, cfg)
+            else:
+                thread = checkpoint_thread(run_id, agent_run_id or f"inv{invocation}")
+                cfg["configurable"]["thread_id"] = thread
+                cfg["configurable"][RUN_ID_KEY] = run_id  # events and cancel checks key on it
+                out = self._invoke_resumable(first, cfg, thread, run_id)
         return InvestigatorResult(
             findings=out.get("findings", []),
             stop_reason=StopReason(out["stop_reason"]),
@@ -177,6 +212,43 @@ class Investigator:
             final_answer=out.get("final_answer"),
             prompt_version=PROMPT_VERSION,
         )
+
+    def _invoke_resumable(
+        self, first: list[AnyMessage], cfg: RunnableConfig, thread: str, run_id: str
+    ) -> dict[str, Any]:
+        snap = self.graph.get_state(cfg)
+        stored: dict[str, Any] = dict(snap.values or {})
+        if stored and not self._recoverable(stored, run_id):
+            self._forget(thread)  # findings that cannot be rebuilt: start again, cleanly
+            stored = {}
+        if stored and snap.next:  # interrupted: continue from the node that did not finish
+            self._sql.restore(_sql_calls_made(stored.get("messages", [])))
+            out: dict[str, Any] = self.graph.invoke(None, cfg)
+            return out
+        if stored and stored.get("stop_reason"):  # finished, the caller died before collecting
+            self._sql.restore(_sql_calls_made(stored.get("messages", [])))
+            return stored
+        if stored:  # a checkpoint that is neither running nor finished: not trustworthy
+            self._forget(thread)
+        out = self.graph.invoke({"messages": first}, cfg)
+        return out
+
+    def _recoverable(self, stored: dict[str, Any], run_id: str) -> bool:
+        refs: list[FindingRef] = stored.get("findings", [])
+        if not refs:
+            return True
+        return self._scratch is not None and all(
+            self._scratch.get(run_id, r.id) is not None for r in refs
+        )
+
+    def _forget(self, thread: str) -> None:
+        assert self._saver is not None
+        self._saver.delete_thread(thread)  # the thread is this investigation's alone
+
+
+def _sql_calls_made(messages: Sequence[AnyMessage]) -> int:
+    """Data-reading tool calls in a stored history (refused ones included: the cap stays tight)."""
+    return sum(1 for m in messages if isinstance(m, ToolMessage) and m.name in SQL_CALL_TOOLS)
 
 
 def build_investigator(
@@ -192,6 +264,8 @@ def build_investigator(
     count_tokens: TokenCounter = estimate_tokens,
     tool_retrieval_k: int | None = None,
     tool_core: Collection[str] = DEFAULT_CORE,
+    checkpointer: BaseCheckpointSaver[Any] | None = None,
+    scratch_ledger: FindingsLedger | None = None,
 ) -> Investigator:
     """Compile the subgraph. ``model`` should be a ``ManagedChatModel`` (retry + usage); it only
     needs ``bind_tools``. The model is bound to the tools visible to (agent, phase) and nothing
@@ -199,7 +273,14 @@ def build_investigator(
 
     ``tool_retrieval_k`` (off when None, the default) narrows that set per investigation to the
     top-k tools for the task text (see ``dataworker.tools.retrieval``) plus ``tool_core``; the
-    result is always a subset of the allowlist, and the narrowing is logged as an event."""
+    result is always a subset of the allowlist, and the narrowing is logged as an event.
+
+    ``checkpointer`` (off when None, the default: ``checkpointer=False``, nothing is stored)
+    makes the investigation resumable: it is compiled with the run's checkpointer and runs on a
+    thread of its own, so ``Investigator.run`` continues an interrupted investigation of the same
+    agent run from its last node. ``scratch_ledger`` is where its ``record_finding`` calls went:
+    a checkpoint that holds findings missing from it (the process that wrote them is gone) is
+    not resumed."""
     cfg = config or InvestigatorConfig()
     # The SQL-call cap is per investigator: a private copy of the (possibly shared) gateway.
     sql_limit = SqlCallLimit(cfg.max_sql_calls)
@@ -351,9 +432,13 @@ def build_investigator(
     g.add_conditional_edges(MODEL_NODE, after_model, [TOOLS_NODE, END])
     g.add_conditional_edges(TOOLS_NODE, after_tools, [MODEL_NODE, END])
     # checkpointer=False: never inherit the orchestrator's checkpointer when invoked from a node.
-    # An investigation is short and is re-run from its start after a crash; its durable outputs
-    # are the ledger and the event log.
-    return Investigator(g.compile(checkpointer=False), cfg, phase, sql_limit)
+    # By default an investigation is short and is re-run from its start after a crash; its
+    # durable outputs are the ledger and the event log. With `checkpointer` (the resume flag) it
+    # is compiled with the run's saver instead.
+    compiled = g.compile(checkpointer=checkpointer if checkpointer is not None else False)
+    return Investigator(
+        compiled, cfg, phase, sql_limit, checkpointer=checkpointer, scratch=scratch_ledger
+    )
 
 
 def _finding_ref(msg: ToolMessage) -> FindingRef | None:

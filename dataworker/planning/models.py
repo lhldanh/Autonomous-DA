@@ -61,16 +61,18 @@ class StepStatus(enum.StrEnum):
     FAILED = "failed"
     SKIPPED = "skipped"
     REJECTED = "rejected"  # finished, but the verifier rejected its finding
+    CANCELLED = "cancelled"  # dropped by the orchestrator before it started; never run
 
 
 STEP_TRANSITIONS: dict[StepStatus, frozenset[StepStatus]] = {
-    StepStatus.PENDING: frozenset({StepStatus.RUNNING, StepStatus.SKIPPED}),
+    StepStatus.PENDING: frozenset({StepStatus.RUNNING, StepStatus.SKIPPED, StepStatus.CANCELLED}),
     StepStatus.RUNNING: frozenset({StepStatus.DONE, StepStatus.FAILED, StepStatus.SKIPPED}),
     # failed / rejected -> pending is a retry; the attempt counter grows when it runs again.
     StepStatus.FAILED: frozenset({StepStatus.PENDING, StepStatus.SKIPPED}),
     StepStatus.DONE: frozenset({StepStatus.REJECTED}),
     StepStatus.REJECTED: frozenset({StepStatus.PENDING, StepStatus.SKIPPED}),
     StepStatus.SKIPPED: frozenset(),
+    StepStatus.CANCELLED: frozenset(),  # terminal, like skipped: a new plan revision may redo it
 }
 
 HYPOTHESIS_TRANSITIONS: dict[HypothesisStatus, frozenset[HypothesisStatus]] = {

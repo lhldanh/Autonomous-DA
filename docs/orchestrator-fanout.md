@@ -120,7 +120,7 @@ Every investigator has one cancel token (`dataworker/execution/cancel.py`, `Agen
 | `user` | the run's cancel signal (`cancel_check`, e.g. `RunManager.is_cancel_requested`) fires |
 | `timeout` | the investigator used its time share (`share_timeout`) |
 | `budget` | the wave's time pool is spent while it still runs |
-| `replan` | the orchestrator calls `FanOut.cancel_investigation(step_id, reason)` (thread-safe; only that investigator's token is set, siblings carry on) |
+| `replan` | the orchestrator calls `FanOut.cancel_investigation(step_id, reason)` (thread-safe; only that investigator's token is set, siblings carry on); a step still waiting for a slot is dropped too, see below |
 
 While a runner runs, its token is the ambient `current_token()` (a `ContextVar`, like
 `agent_scope`), so nothing between the fan-out and the work needs a new parameter. Setting it:
@@ -154,6 +154,20 @@ stop") and its thread exits whenever the call returns. The default runner honour
 
 Each cancelled or timed-out investigator emits `investigator_cancelled` (see Events) with the
 reason and what was interrupted.
+
+### Cancelling a step that has not started
+
+`cancel_investigation` also reaches a step that is still waiting: in a wave, the steps behind the
+`max_parallel` slots have no ticket yet (they are registered in `FanOut._waiting` until one is
+made), and in the orchestrator session a ticket may not have been picked up by its pool thread.
+Such a step is never started: its agent run is finalized `cancelled` (event `investigator_cancelled`
+with `started: false`) and its plan step becomes `cancelled`, a terminal status (`planning.md`), with
+the reason as caveat. The return value lists agent run ids; a step without one is reported as
+`queued:<step id>`. Nothing later brings it back: `next_ready_steps` offers only `pending` steps
+(so neither a later wave, a retry pass nor the orchestrator fallback runs it), and steps that depend
+on it stay blocked until a replan. A run-level (`user`) cancel or a budget stop is not a drop: those
+steps stay `pending` so a resume can run them. A step that was already running keeps the older
+behaviour (token set, back to `pending`, skipped by the fallback for the rest of the pass).
 
 ## Orchestrator agent (`PIPELINE_ORCHESTRATOR_TOOLS`, default off)
 
@@ -222,8 +236,9 @@ between tool calls and while `collect_findings` waits, not during a model call.
 
 `cancel_investigation` is `FanOut.cancel_investigation(step_id, REPLAN, reason)`: that
 investigator's token only (running query cancelled at the connector, sandbox process killed, queued
-LLM calls dropped). The step returns to `pending` and the orchestrator does not re-run it; the
-fallback scheduler skips steps the agent cancelled (`OrchestratorOutcome.skip`). A user cancel
+LLM calls dropped). A running step returns to `pending` and the orchestrator does not re-run it; one
+whose investigator had not started becomes `cancelled`. The fallback scheduler skips steps the
+agent cancelled (`OrchestratorOutcome.skip`) and cannot pick up a `cancelled` one. A user cancel
 cancels all tokens, settles them, closes the pool and raises `RunCancelled` as before.
 
 ### Stopping and falling back
@@ -248,17 +263,44 @@ remaining steps") and runs the wave loop above with the tokens already spent cou
 `{turn, tool, args, reason, ok, code, message}`: `reason` is the text the model wrote with the call
 (clipped to 300 chars), `args` are clipped, `code` / `message` are set for a refusal. The gateway
 additionally records its usual `tool_call` / `tool_result` pair per call (node `orchestrator`).
-`orchestrator_clarification` records a `request_clarification` (see the limitation below). The
+`orchestrator_clarification` records a `request_clarification` (`status`: `asked`, `paused` or
+`deferred`, see below). The
 orchestrator row (role `orchestrator`, root of the tree) now also carries the loop's own tokens and
 steps; investigators are its children as before.
 
+### Clarification during Execute
+
+`request_clarification(question)` has three outcomes:
+
+| run | what happens | tool result |
+| --- | --- | --- |
+| a `clarification_port` answers | the answer is returned (tests, a policy that can answer) | `asked` |
+| interactive (`build_pipeline(clarification=True, interactive=True)`, `FanOut.interactive`) | the question is parked: no new `spawn_investigation` (`clarification_pending`), the loop stops after the current reply, the investigators already running are **not** cancelled and settle; Execute then returns `needs_clarification` with the question and the graph pauses at `await_clarification` | `pending` |
+| not interactive | nobody can answer: the question is recorded as an assumption (`ClarifiedObjective.assumptions`, shown with the report; the node's `errors` list it too) and the agent continues on the assumption it stated | `deferred` |
+
+On the pause the node's results are already in graph state (done steps, findings, tokens), so the
+checkpoint holds them. The graph edge is `execute -> await_clarification -> execute` (the table's
+`execute -> execute`, `docs/orchestrator.md`); `build_graph`'s pause node returns to the phase that
+asked. It works with the Postgres checkpointer: the question (`clarification_execute_asked`
+checkpoint event) and the answer (`clarification_execute`, written by the next Execute pass, once per
+round) are events, so a resume in another process finds them.
+
+The answer joins the objective context through the existing mechanism: `record_execute_answer`
+appends `- <question> -> <answer>` to the `Clarifications` section of the `ClarifiedObjective`, and
+`load_clarified_objective` returns it (so the planner, verify and the report see it too).
+`FanOut.objective_for(state)` gives that text to the investigator briefs and to the orchestrator's
+context of the resumed pass; without an answered Execute question it is `state.objective`
+unchanged. The resumed Execute re-reads the plan: `done` steps are not offered again, so only the
+steps still `pending` run, by a new orchestrator session (new spawn cap, same run budget).
+`max_clarifications` is per run: rounds Understand used count, and a question beyond it is refused
+(`budget_exceeded`). One question per pass; a second one in the same reply is refused.
+
 ### Limitations
 
-- `request_clarification` cannot pause the graph during Execute: the only pause node sits behind
-  Clarify and Execute has no edge to it, and re-entering Understand would redo explore and plan.
-  The tool records the question and answers `deferred`, so the agent proceeds on its stated
-  assumption; the question is listed in the node's `errors`. A `clarification_port` returning an
-  answer (tests, a non-interactive policy) makes it `asked`. A real pause needs a graph edge.
+- The pause needs a run that can ask (`clarification=True`, `interactive=True`) and the event log;
+  the deterministic wave scheduler never asks.
+- The orchestrator's question is not parsed into options: the user answers in free text, which goes
+  into the `Clarifications` section as written.
 - One investigation per plan step per pass; a retry is a new pass (verify's `retry_execute`).
 - Settling happens on the loop thread, so a timeout is noticed when the loop next runs `reap()`
   (at the latest after one model call plus `poll_interval_s`).
@@ -315,11 +357,40 @@ emit each once.
 
 ## Resume
 
+A graph resumed after a pause for a question (above) needs none of this: the checkpoint holds the
+first pass's results.
+
 Agent runs are created idempotently. On re-entry, a row still `pending`/`running` is reused; a
 row already finished is history and the next attempt slot is used, so nothing is lost or counted
 twice. Plan steps left `running` by a crash are reset to `pending`, unless the run's ledger
 already holds findings for that step: then the step is marked `done` and not run again (see
 [persistence.md](persistence.md)).
+
+### Investigator resume (`PIPELINE_INVESTIGATOR_RESUME`, default off)
+
+By default an investigator is compiled with `checkpointer=False`: a killed Execute re-runs the
+steps that were still running from their first message (idempotent by step id, but the tokens spent
+before the kill are lost). With the flag (and `fanout`) the pipeline compiles each investigator
+with the run's checkpointer, on a thread of its own, `<run id>:investigator:<agent run id>`
+(`checkpoint_thread`; a LangGraph root graph ignores `checkpoint_ns`, so the isolation is by thread
+id, and the config carries `run_id` for events and cancel checks, `run_id_from_config`). The agent
+run id is deterministic per (step, slot, attempt), so the next Execute pass over a step whose agent
+run was left `running` gets the same thread:
+
+- an interrupted investigation continues from the node that did not finish: the model calls and
+  tool results before it are not repeated, and `steps` / `tokens_used` come from the checkpoint,
+  so the step and token caps cover the whole investigation and the result (and the agent run's
+  final usage, which `finish` sets as a total) counts each call once. The SQL-call cap is rebuilt
+  from the stored tool messages (`SqlCallLimit.restore`);
+- one that had finished returns its stored result without a model call (the process died before
+  `Execute` collected it);
+- a checkpoint whose findings are missing from the scratch ledger (`ctx.ledger`, in memory: it died
+  with the process) is deleted and the step starts over, because `record_finding` output cannot be
+  rebuilt from the stored refs.
+
+The tool node that was interrupted runs again (a query may execute twice; the run-scoped SQL cache
+absorbs identical ones). Checkpoints of finished investigators stay in the checkpointer's tables
+until the run's own are pruned. Nothing changes with the flag off.
 
 ## Wiring and known gaps
 

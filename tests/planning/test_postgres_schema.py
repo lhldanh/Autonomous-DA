@@ -45,6 +45,33 @@ def test_migration_0002_up_and_down(pg_url: str, alembic_cfg: Config, session_fa
         assert set(inspect(s.get_bind()).get_table_names(schema="app")) >= PLAN_TABLES
 
 
+def test_migration_0007_allows_cancelled_steps_and_downgrade_reverts_them(
+    alembic_cfg: Config, session_factory
+):
+    repo = PostgresPlanRepository(session_factory)
+    rid = _run(session_factory)
+    tree = small_tree()
+    repo.save_revision(rid, tree)
+    repo.update_step(rid, tree.steps[0].id, StepStatus.CANCELLED)
+    with pytest.raises(IntegrityError), session_factory.begin() as s:
+        s.execute(text("UPDATE app.plan_step SET status = 'bogus' WHERE run_id = :r"), {"r": rid})
+
+    command.downgrade(alembic_cfg, "0006")  # a cancelled step never ran: it goes back to pending
+    with session_factory() as s:
+        statuses = set(
+            s.execute(
+                text("SELECT status FROM app.plan_step WHERE run_id = :r"), {"r": rid}
+            ).scalars()
+        )
+    assert "cancelled" not in statuses and "pending" in statuses
+    with pytest.raises(IntegrityError), session_factory.begin() as s:
+        s.execute(
+            text("UPDATE app.plan_step SET status = 'cancelled' WHERE run_id = :r"), {"r": rid}
+        )
+    command.upgrade(alembic_cfg, "head")
+    repo.update_step(rid, tree.steps[0].id, StepStatus.CANCELLED)
+
+
 def test_rows_are_superseded_not_deleted(session_factory):
     repo = PostgresPlanRepository(session_factory)
     rid = _run(session_factory)

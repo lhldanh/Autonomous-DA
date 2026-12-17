@@ -32,7 +32,9 @@ TRANSITIONS: Mapping[Phase, frozenset[Phase]] = {
     Phase.CLARIFY: frozenset({Phase.UNDERSTAND, Phase.PARTIAL}),
     Phase.EXPLORE: frozenset({Phase.PLAN, Phase.PARTIAL}),
     Phase.PLAN: frozenset({Phase.EXECUTE, Phase.PARTIAL}),
-    Phase.EXECUTE: frozenset({Phase.VERIFY, Phase.PARTIAL}),
+    # EXECUTE -> EXECUTE is the mid-Execute clarification: the graph pauses (through the same
+    # interrupt node as Clarify) for the orchestrator's question, then Execute runs again.
+    Phase.EXECUTE: frozenset({Phase.VERIFY, Phase.PARTIAL, Phase.EXECUTE}),
     Phase.VERIFY: frozenset({Phase.PLAN, Phase.EXECUTE, Phase.REPORT, Phase.PARTIAL}),
     Phase.REPORT: frozenset({Phase.REFLECT}),
     Phase.PARTIAL: frozenset({Phase.REFLECT}),

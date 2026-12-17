@@ -5,6 +5,7 @@ refusals, the fallback to the deterministic scheduler and the flag-off path."""
 from __future__ import annotations
 
 import json
+import threading
 import time
 from collections.abc import Sequence
 from typing import Any
@@ -211,8 +212,13 @@ def test_hypothesis_target_starts_its_first_ready_step() -> None:
 
 # -- cancel ---------------------------------------------------------------------------------
 def test_cancel_one_stuck_investigator_leaves_the_other() -> None:
+    s2_running = threading.Event()
+
     def runner(brief: InvestigatorBrief, ctx: AgentContext) -> InvestigatorResult:
+        if sid(brief) == "s1":  # finishes only once s2 is really running (not merely queued)
+            s2_running.wait(5)
         if sid(brief) == "s2":  # stuck: only the cancel token ends it
+            s2_running.set()
             deadline = time.monotonic() + 10
             while time.monotonic() < deadline:
                 ctx.check()

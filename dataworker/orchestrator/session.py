@@ -25,12 +25,14 @@ the pool. See docs/orchestrator-fanout.md.
 
 from __future__ import annotations
 
+import contextlib
 import time
 from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field
 
 from dataworker.agents import AgentBudget
+from dataworker.clarify import record_execute_assumption
 from dataworker.db.models import AgentStatus
 from dataworker.execution.cancel import CancelReason
 from dataworker.investigator.ledger import Finding, finding_id
@@ -107,6 +109,9 @@ class OrchestratorSession:
         self._handles: dict[str, _Handle] = {}
         self.spawned_steps: set[str] = set()
         self.cancelled_steps: set[str] = set()  # dropped by the orchestrator: never re-run
+        # Set by an interactive `request_clarification`: no new spawns, the running ones settle,
+        # then Execute hands the question to the graph (`OrchestratorOutcome.pause_question`).
+        self.pause_question: str | None = None
         self._abandoned = False
 
     # -- budget ---------------------------------------------------------------------------
@@ -282,6 +287,13 @@ class OrchestratorSession:
         if self.user_cancelled:
             raise self._refuse(
                 "run_cancelled", "The run was cancelled.", "Stop now.", repairable=False
+            )
+        if self.pause_question is not None:
+            raise self._refuse(
+                "clarification_pending",
+                "The run is waiting for the user's answer: no new investigation starts.",
+                "Call collect_findings for what is running, then reply with plain text.",
+                repairable=False,
             )
         tree = self.tree()
         if tree is None:
@@ -480,9 +492,22 @@ class OrchestratorSession:
     def clarify(
         self, args: RequestClarificationArgs, ctx: ToolCallContext
     ) -> RequestClarificationResult:
+        """Answered by the port when there is one. Otherwise, in an interactive run, the question
+        is parked: nothing new starts, the running investigators settle (they are NOT cancelled)
+        and Execute returns it to the graph, which pauses for the user and resumes Execute with
+        the answer in the objective. In a non-interactive run nobody can answer: the question is
+        recorded as an assumption and the agent continues on the one it stated."""
         fan = self.fan
         limit = fan.budgets.max_clarifications
-        if self.counters.clarifications >= limit:
+        if self.pause_question is not None:
+            raise self._refuse(
+                "clarification_pending",
+                "A question is already waiting for the user's answer; one per pass.",
+                "Collect what is running and reply with plain text.",
+                repairable=False,
+            )
+        asked = self.state.clarification_rounds + self.counters.clarifications
+        if asked >= limit:
             raise self._refuse(
                 "budget_exceeded",
                 f"The limit of {limit} clarification(s) per run is used up.",
@@ -491,7 +516,8 @@ class OrchestratorSession:
             )
         self.counters.clarifications += 1
         answer = self.port(args.question) if self.port is not None else None
-        status = "asked" if answer is not None else "deferred"
+        pause = answer is None and fan.can_pause()
+        status = "asked" if answer is not None else "paused" if pause else "deferred"
         fan._emit(
             EVENT_ORCH_CLARIFICATION,
             {"question": args.question, "status": status, "phase": ctx.phase.value},
@@ -501,11 +527,28 @@ class OrchestratorSession:
             return RequestClarificationResult(
                 status="asked", answer=answer[:300], note="The user's answer."
             )
+        if pause:
+            self.pause_question = args.question
+            return RequestClarificationResult(
+                status="pending",
+                note="The question goes to the user. Running investigations finish first; no new "
+                "one starts. Collect what is running, then reply with plain text: you continue "
+                "with the answer once the run resumes.",
+            )
         self.acc.errors.append(f"orchestrator question (unanswered): {args.question[:300]}")
+        if fan.sink is not None:
+            with contextlib.suppress(Exception):  # the assumption is a record, never a failure
+                record_execute_assumption(
+                    fan.sink,
+                    fan.run_id,
+                    self.base + self.counters.clarifications,
+                    args.question,
+                    self.state.objective,
+                )
         return RequestClarificationResult(
             status="deferred",
-            note="The graph cannot pause during Execute, so nobody can answer now. The question "
-            "is recorded and shown with the report; continue on the assumption you stated.",
+            note="Nobody can answer now (the run is not interactive). The question is recorded "
+            "as an assumption and shown with the report; continue on the assumption you stated.",
         )
 
 

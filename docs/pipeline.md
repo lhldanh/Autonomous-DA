@@ -82,7 +82,11 @@ what gold task t12 counts), the first candidate. The resolved `ClarifiedObjectiv
 a "Clarifications" block, and the pinned metric definitions) replaces the raw objective in the
 planner prompt and in every Text-to-SQL prompt. The lower-level `understand` / `clarify`
 injection points still work and take precedence over the flow. The CLI runtime does not enable the
-flow yet.
+flow yet. With `clarification=True, interactive=True` and `orchestrator_tools`, a question the
+orchestrator agent asks during Execute pauses the graph the same way (after its running
+investigators settle) and `pipe.answer(text)` resumes Execute with the answer in the `Clarifications`
+section, without re-running done steps; a non-interactive run records the question as an
+assumption and goes on (`docs/orchestrator-fanout.md`, "Clarification during Execute").
 
 **Verification.** L1 always runs. Pass `critic=LlmCritic(model)` to add the L2 critic. Findings
 are written to the `ledger` by Execute with the artifact id as finding id and evidence, which is
@@ -120,6 +124,7 @@ that calls tools is off.
 | `fanout` | **off** | `--fanout` / `--no-fanout` | Execute phase runs one investigator per ready plan step instead of the sequential SQL loop |
 | `max_parallel_investigators` | 3 | `--max-parallel N` | thread-pool size of the fan-out (also `max_investigators_per_wave`, `investigator_timeout_s`) |
 | `orchestrator_tools` / `orchestrator_max_turns` | **off** / 12 | env only (`PIPELINE_ORCHESTRATOR_TOOLS`, `PIPELINE_ORCHESTRATOR_MAX_TURNS`) | with `fanout`, an orchestrator agent (caller `orchestrator`) spawns, collects and cancels investigators through four dispatch tools instead of the fixed waves; a failed or capped loop falls back to the waves (`docs/orchestrator-fanout.md`) |
+| `investigator_resume` | **off** | env only (`PIPELINE_INVESTIGATOR_RESUME`) | with `fanout`, investigators are compiled with the run's checkpointer on a thread per agent run, so a resumed Execute continues an interrupted investigator from its last node (step / token counters included) instead of restarting it (`docs/orchestrator-fanout.md`, Resume) |
 | `max_sql_calls` | 12 (on) | `--max-sql-calls N` | data queries (`execute_sql`, `sample_table`, `count_rows_where`, `distinct_values`) per investigator; 0 = no cap |
 | `shared_cache` | on (fan-out only) | `--cache` / `--no-cache` | identical SQL of one run runs and is stored once (below) |
 | `tool_retrieval` / `tool_retrieval_k` | off / 8 | env only (`PIPELINE_TOOL_RETRIEVAL`, `PIPELINE_TOOL_RETRIEVAL_K`) | investigators see allowlist ∩ top-K tools for their task plus `record_finding` (see docs/tools.md) |
