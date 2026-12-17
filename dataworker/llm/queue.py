@@ -310,6 +310,9 @@ class LlmCallQueue:
                     self._stats.retries += 1
                 self._sleep(delay)
                 continue
+            except BaseException:  # not an Exception (interrupt, exit): the slot still frees
+                self._release()
+                raise
             self._release()
             if actual_tokens is not None and self._tok is not None:
                 actual = actual_tokens(result)
@@ -479,13 +482,15 @@ class LlmCallQueue:
     def _emit(self, outcome: str, run_id: str, caller: str, priority: int, **fields: Any) -> None:
         if self._on_event is None:
             return
+        with self._cond:  # re-entrant: `_admit` emits while holding it; others do not
+            depth = self._depth()
         event = {
             "kind": "llm_queue",
             "outcome": outcome,
             "run_id": run_id,
             "caller": caller,
             "priority": priority,
-            "queue_depth": self._depth(),
+            "queue_depth": depth,
             **{k: round(v, 3) if isinstance(v, float) else v for k, v in fields.items()},
         }
         with contextlib.suppress(Exception):  # metrics must never break a call
