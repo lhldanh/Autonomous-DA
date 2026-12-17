@@ -162,3 +162,49 @@ test("contract.json is self-consistent", () => {
   assert.deepEqual(contract.event_types, EVENT_TYPES);
   assert.ok(contract.statuses.includes("paused"));
 });
+
+// Labels of the newer run-event kinds: one readable row each, payload text never interpreted.
+const NEW_KINDS = [
+  ["orchestrator_started", { max_turns: 12 }, "Orchestrator started", "up to 12 turns"],
+  ["orchestrator_decision", { turn: 2, tool: "spawn_investigation", reason: "s1 is ready", ok: true }, "Orchestrator turn 2 · spawn_investigation", "s1 is ready"],
+  ["orchestrator_decision", { turn: 3, tool: "cancel_investigation", ok: false, code: "not_found" }, "Orchestrator turn 3 · cancel_investigation", "refused: not_found"],
+  ["orchestrator_stopped", { reason: "no_progress", turns: 4, spawned: 0, fallback: true }, "Orchestrator stopped · no_progress", "4 turns · 0 spawned · deterministic scheduler takes over"],
+  ["investigator_cancelled", { step_id: "s2", reason: "replan", started: true, interrupted: [{}], abandoned: false }, "Investigator cancelled · step s2", "replan · 1 operation interrupted"],
+  ["investigator_stuck", { detector: "repeated_call", rung: 2, pattern: "same query", narrowed_tools: ["execute_sql"] }, "Investigator stuck · repeated_call · rung 2", "same query · narrowed: execute_sql"],
+  ["context_built", { agent: "planner", total_tokens: 5200, budget: 40000, truncated: ["schema"] }, "Context built · planner", "5,200 / 40,000 tokens · 1 truncated"],
+  ["cost_budget", { phase: "plan", spent_usd: 0.0123, max_usd: 0.5, status: "ok" }, "Cost after plan", "$0.0123 of $0.5000"],
+  ["plan_critique", { round: 1, rev: 1, verdict: "revise", n_issues: 3 }, "Plan critique · revise", "round 1 · revision 1 · 3 issues"],
+  ["replan_triggered", { trigger: "step_failed", reason: "s2 failed twice" }, "Replan triggered · step_failed", "s2 failed twice"],
+  ["verification_skipped", { level: "report", reason: "disabled by config" }, "Verification skipped · report", "disabled by config"],
+  ["sql_cache_hit", { coalesced: true, artifact_id: "art_1" }, "SQL cache hit", "coalesced with an in-flight query"],
+  ["tool_narrowing", { k: 8, allowed: 27, selected: ["execute_sql", "record_finding"] }, "Tools narrowed · 2 of 27", "execute_sql, record_finding"],
+  ["scratchpad_note", { note: "orders.total is net" }, "Scratchpad note", "orders.total is net"],
+  ["memory_used", { memories: [{ id: "m1", key: "orders.status", kind: "data_quirk", version: 1 }] }, "Used 1 workspace memory", "orders.status"],
+];
+
+for (const [kind, payload, title, detail] of NEW_KINDS) {
+  test(`new event kind ${kind} has a readable row`, () => {
+    assert.ok(RESULT_KINDS.includes(kind));
+    const ev = { seq: 1, event_type: "tool_result", node: "execute", payload: { kind, ...payload } };
+    assert.ok(isHandled(ev));
+    const st = newState();
+    applyEvent(st, ev);
+    assert.equal(st.rows[0].title, title);
+    assert.equal(st.rows[0].detail, detail);
+  });
+}
+
+test("a kind the console does not know still falls back to the generic row", () => {
+  const st = newState();
+  applyEvent(st, { seq: 1, event_type: "tool_result", node: "x", payload: { kind: "brand_new", a: 1 } });
+  assert.equal(st.rows[0].kind, "tool");
+  assert.equal(st.rows[0].title, "Tool result");
+});
+
+test("payload text of a new kind stays text (rows carry strings, rendering uses textContent)", () => {
+  const st = newState();
+  const evil = "<img src=x onerror=alert(1)>";
+  applyEvent(st, { seq: 1, event_type: "tool_result", node: "x", payload: { kind: "orchestrator_decision", turn: 1, tool: evil, reason: evil, ok: true } });
+  assert.equal(typeof st.rows[0].title, "string");
+  assert.ok(st.rows[0].title.includes(evil) && st.rows[0].detail.includes(evil));
+});
