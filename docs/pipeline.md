@@ -191,8 +191,14 @@ investigator findings and the report's step table built from the plan and the st
 normalized SQL and the effective row cap and head size, so two spellings of one query share an
 entry and a preview or a different cap does not. Identical concurrent queries are single-flight:
 the connector runs the query once and the artifact store writes it once; the others wait and get
-the same `ExecutionResult` (same artifact id). A failed query is not cached and a waiter retries
-it. The cache belongs to one run of one workspace and its scope is part of every key, so it never
+the same `ExecutionResult` (same artifact id). A failed or cancelled query is not cached and a
+waiter retries it as the new leader (the error is not shared). A waiter never waits longer than
+`wait_timeout_s` (60 s): then it runs its own copy. A waiter whose cancel token is set stops waiting
+(`Cancelled`) and the leader is not affected. The data fingerprint is part of the key, so a query
+asked after the source files changed never joins a flight on the old data, and a flight is removed
+the moment it ends (no per-key state leaks). Every answer taken from the cache emits a
+`sql_cache_hit` event with `coalesced` (true: it waited for a concurrent identical query). The
+cache belongs to one run of one workspace and its scope is part of every key, so it never
 serves another run or workspace; at most 256 entries (LRU). It is off on the single-agent path: a
 cache hit would give two plan steps the same artifact id, which that path uses as the finding id.
 Two steps with identical SQL in a fan-out run share an artifact; verification feedback for it goes
