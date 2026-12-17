@@ -11,7 +11,25 @@ backend does and does not protect against. Code: `dataworker/sandbox/`,
 |---------|--------|-----------|
 | `FakeSandbox` | unit tests; runs no code, replays scripted responses | n/a |
 | `LocalSubprocessSandbox` | development only | **No.** Best-effort guard rails in a same-user subprocess. |
-| Docker (ADA-102) | planned | The real boundary: non-root, no network, read-only root FS, no host mounts or Docker socket, CPU/RAM/PID/time limits. |
+| `DockerSandbox` (ADA-102) | implemented | The real boundary: one container per run, non-root, no network, read-only root FS, all capabilities dropped, `no-new-privileges`, no host mounts or Docker socket, PID/RAM/CPU/time limits, empty environment. |
+
+## Docker backend
+
+```bash
+docker build -t dataworker-sandbox:latest -f infra/sandbox/Dockerfile .
+uv run pytest tests/sandbox/test_docker.py     # skipped when the daemon or image is missing
+```
+
+`dataworker/sandbox/docker.py` starts one container per run with `--network none --read-only
+--cap-drop ALL --security-opt no-new-privileges --pids-limit 64 --memory N --memory-swap N`, the
+caller's non-root uid, `env -i` as the entrypoint and exactly three bind mounts: `meta` (code and
+config) and `inputs` (staged Parquet), both read-only, and `outputs`. The container is killed on
+timeout, stdout/stderr flooding or oversize outputs; `OOMKilled` maps to `oom`; it is removed in
+every case. A missing daemon or image is `backend_unavailable` with the build command in the
+message. It passes the shared contract suite and `tests/sandbox/test_docker.py` adds checks that
+run plain Python in the container without the runner's in-process hooks: no network, read-only
+root, no Docker socket or host paths, no capabilities, fork bomb stopped by the PID cap, memory
+bomb killed by the cgroup. Not wired into `execute_python` yet: the caller constructs the backend.
 
 ## The `Sandbox` interface
 
