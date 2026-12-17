@@ -36,5 +36,16 @@ When to stop
 )
 
 
-def render_system_prompt(*, phase: str, max_steps: int) -> str:
-    return _TEMPLATE.substitute(phase=phase, max_steps=max_steps)
+_SCRATCHPAD_RULES = """
+Working notes
+- Old messages are compacted as you go. Use note (kinds fact, ruled_out, todo, number; one short
+  line, cite artifact_ids when you have them) to keep what you learned, what you ruled out and
+  intermediate numbers. The notes are pinned under 'Working notes' in every turn.
+- Notes are not evidence and not findings: a claim still needs record_finding with artifact_ids.
+  A note tagged (unverified) has a number that is not in the artifact it cites; re-derive it first.
+"""
+
+
+def render_system_prompt(*, phase: str, max_steps: int, scratchpad: bool = False) -> str:
+    text = _TEMPLATE.substitute(phase=phase, max_steps=max_steps)
+    return text + _SCRATCHPAD_RULES if scratchpad else text

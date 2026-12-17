@@ -29,6 +29,7 @@ INSTRUCTION = "instruction"
 BRIEF = "brief"
 CLAIM = "claim"
 EVIDENCE = "evidence"
+SCRATCHPAD = "scratchpad"  # the investigator's own working notes, pinned (never compacted)
 
 SECTION_ORDER = (
     SYSTEM_RULES,

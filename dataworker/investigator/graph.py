@@ -38,6 +38,8 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.graph.message import add_messages
 from pydantic import BaseModel
 
+from dataworker.context.agent_contexts import build_scratchpad_context
+from dataworker.context.budgets import DEFAULT_BUDGETS, ContextBudgets
 from dataworker.context.events import history_context_payload
 from dataworker.db.models import EventType
 from dataworker.events import (
@@ -53,6 +55,7 @@ from dataworker.execution.cancel import checkpoint as cancel_checkpoint
 from dataworker.execution.cancel import current_token
 from dataworker.investigator import stuck as stuck_mod
 from dataworker.investigator.compaction import (
+    PINNED_KEY,
     TokenCounter,
     compact_messages_with_stats,
     estimate_tokens,
@@ -60,13 +63,19 @@ from dataworker.investigator.compaction import (
 from dataworker.investigator.ledger import FindingsLedger
 from dataworker.investigator.limits import SQL_CALL_TOOLS, SqlCallLimit
 from dataworker.investigator.prompts import PROMPT_VERSION, render_system_prompt
+from dataworker.investigator.scratchpad import (
+    SCRATCHPAD_HINT,
+    SCRATCHPAD_TITLE,
+    Scratchpad,
+    event_payload,
+)
 from dataworker.investigator.state import (
     InvestigatorConfig,
     InvestigatorResult,
     StopReason,
     decide_stop,
 )
-from dataworker.investigator.tools import RECORD_FINDING
+from dataworker.investigator.tools import NOTE, RECORD_FINDING, NoteArgs
 from dataworker.orchestrator.state import FindingRef, merge_findings
 from dataworker.tools.context import RunContext
 from dataworker.tools.gateway import HookDenial, PolicyGateway
@@ -125,6 +134,11 @@ class InvestigatorState(TypedDict, total=False):
     stuck_hint: str | None
     stuck_narrow: list[str]
     stuck_caveat: str | None
+    # Scratchpad (only with `InvestigatorConfig.scratchpad`): the notes as plain dicts (graph
+    # state, so they are checkpointed with it and never part of the message list) and how many
+    # notes this agent run wrote in all.
+    scratchpad: list[dict[str, Any]]
+    scratchpad_total: int
 
 
 def _invocation(config: RunnableConfig) -> int:
@@ -216,6 +230,10 @@ class Investigator:
         finally:
             if self.config.stuck_detection:
                 stuck_mod.STUCK.clear(run_id, agent_run_id or "")
+        if self.config.scratchpad and self._saver is not None and out.get("scratchpad"):
+            # the notes die with the agent run: do not leave them in the stored final state
+            with suppress(Exception):
+                self.graph.update_state(cfg, {"scratchpad": []})
         return InvestigatorResult(
             findings=out.get("findings", []),
             stop_reason=StopReason(out["stop_reason"]),
@@ -226,6 +244,7 @@ class Investigator:
             final_answer=out.get("final_answer"),
             prompt_version=PROMPT_VERSION,
             stuck_caveat=out.get("stuck_caveat"),
+            scratchpad_notes=out.get("scratchpad_total", 0),
         )
 
     def _invoke_resumable(
@@ -281,6 +300,7 @@ def build_investigator(
     tool_core: Collection[str] = DEFAULT_CORE,
     checkpointer: BaseCheckpointSaver[Any] | None = None,
     scratch_ledger: FindingsLedger | None = None,
+    context_budgets: ContextBudgets = DEFAULT_BUDGETS,
 ) -> Investigator:
     """Compile the subgraph. ``model`` should be a ``ManagedChatModel`` (retry + usage); it only
     needs ``bind_tools``. The model is bound to the tools visible to (agent, phase) and nothing
@@ -295,12 +315,17 @@ def build_investigator(
     thread of its own, so ``Investigator.run`` continues an interrupted investigation of the same
     agent run from its last node. ``scratch_ledger`` is where its ``record_finding`` calls went:
     a checkpoint that holds findings missing from it (the process that wrote them is gone) is
-    not resumed."""
+    not resumed.
+
+    ``cfg.scratchpad`` (off by default) renders the notes of the ``note`` tool as a pinned section
+    of every model call, built by the Context Builder under ``context_budgets.scratchpad``."""
     cfg = config or InvestigatorConfig()
     # The SQL-call cap is per investigator: a private copy of the (possibly shared) gateway.
     sql_limit = SqlCallLimit(cfg.max_sql_calls)
     gateway = gateway.with_hooks(cancel_hook, sql_limit)
-    system = SystemMessage(render_system_prompt(phase=phase.value, max_steps=cfg.max_steps))
+    system = SystemMessage(
+        render_system_prompt(phase=phase.value, max_steps=cfg.max_steps, scratchpad=cfg.scratchpad)
+    )
     all_tools = to_structured_tools(gateway, agent, phase, ctx_for)
     bound = model.bind_tools(all_tools)
     retriever = ToolRetriever(gateway.visible_tools(agent, phase)) if tool_retrieval_k else None
@@ -344,6 +369,62 @@ def build_investigator(
 
     run_tools = make_tool_node(gateway, agent, phase, ctx_for)
 
+    def pad_of(state: InvestigatorState) -> Scratchpad:
+        return Scratchpad.from_state(
+            state.get("scratchpad"),
+            state.get("scratchpad_total"),
+            max_entries=cfg.scratchpad_max_entries,
+            max_tokens=cfg.scratchpad_max_tokens,
+        )
+
+    def pinned_notes(state: InvestigatorState) -> list[SystemMessage]:
+        """The scratchpad as a pinned section (empty without notes or with the flag off). It is
+        rendered here from the state, after compaction, so compaction never sees it."""
+        if not cfg.scratchpad:
+            return []
+        items = pad_of(state).items()
+        if not items:
+            return []
+        built = build_scratchpad_context(
+            items, title=SCRATCHPAD_TITLE, hint=SCRATCHPAD_HINT, budgets=context_budgets
+        )
+        return [
+            SystemMessage(m.content, additional_kwargs={PINNED_KEY: True}) for m in built.messages
+        ]
+
+    def scratch_round(
+        state: InvestigatorState, last: AIMessage, out: list[ToolMessage], config: RunnableConfig
+    ) -> dict[str, Any]:
+        """Fold this round's successful `note` calls into the scratchpad of the state (a
+        replayed call changes nothing) and log each one: kind, size, who was evicted."""
+        calls = {tc["id"]: tc["args"] for tc in last.tool_calls}
+        pad = pad_of(state)
+        changed = False
+        for m in out:
+            if m.name != NOTE or m.status == "error" or m.tool_call_id not in calls:
+                continue
+            try:
+                args = NoteArgs.model_validate(calls[m.tool_call_id])
+                verdict = json.loads(str(m.content))["data"]
+            except (ValueError, KeyError, TypeError):
+                continue
+            outcome = pad.add(
+                args.kind, args.text, args.refs, unverified=bool(verdict.get("unverified"))
+            )
+            if outcome.note is None:
+                continue
+            changed = True
+            with suppress(Exception):  # telemetry never breaks a run
+                sink.emit(
+                    run_id_from_config(config),
+                    EventType.TOOL_RESULT,
+                    node=TOOLS_NODE,
+                    payload=event_payload(outcome, agent=agent),
+                )
+        if not changed:
+            return {}
+        return {"scratchpad": pad.to_state(), "scratchpad_total": pad.total}
+
     def model_node(state: InvestigatorState, config: RunnableConfig) -> dict[str, Any]:
         cancel_checkpoint()  # before building the prompt and before the LLM call
         history = state.get("messages", [])
@@ -367,6 +448,7 @@ def build_investigator(
         hint = state.get("stuck_hint")
         sent: list[Any] = [
             SystemMessage(f"{system.content}\n\n{hint}") if hint else system,
+            *pinned_notes(state),
             *compacted,
         ]
         handler = EventCallbackHandler(
@@ -444,6 +526,8 @@ def build_investigator(
                     config=cfg,
                     stuck=True,
                 )
+        if cfg.scratchpad:
+            extra = {**extra, **scratch_round(state, last, out, config)}
         return {
             "messages": out,
             "findings": findings,

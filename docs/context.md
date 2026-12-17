@@ -119,7 +119,7 @@ Custom layouts: build `Section`s yourself (`text` for prose, `items` of `Item`s 
 
 `ContextBudgets` (`context/budgets.py`) holds the per-section limits in tokens: `total`,
 `system`, `objective`, `metrics`, `schema`, `plan`, `plan_node`, `findings`, `tool_results`,
-`memory`, `reason` and `last_k_tool_results`. `PipelineConfig` exposes each as
+`memory`, `reason`, `scratchpad` and `last_k_tool_results`. `PipelineConfig` exposes each as
 `context_<name>_tokens` (env `PIPELINE_CONTEXT_<NAME>_TOKENS`) and `context_budgets()` converts
 them. Pass the result as `Planner(..., budgets=cfg.context_budgets())`.
 
@@ -133,7 +133,7 @@ too). The removed names are in `BuiltContext.excluded`.
 |---|---|
 | orchestrator | system_rules, objective, metrics, plan_outline, findings, instruction |
 | planner | orchestrator's plus schema, memory, replan_reason |
-| investigator | system_rules, brief, schema (the brief's slice), findings (the run's ledger), tool_results (its own) |
+| investigator | system_rules, brief, schema (the brief's slice), findings (the run's ledger), tool_results (its own), scratchpad (its own working notes, `PIPELINE_SCRATCHPAD`) |
 | verifier | system_rules, claim, evidence |
 | reporter | system_rules, objective, metrics, plan_outline, plan_node, findings, tool_results, instruction |
 
@@ -145,7 +145,10 @@ Tool results are digested first, oldest first; only if the history is still over
 old assistant messages collapsed: content becomes `[digest] assistant called <tool>#<call id>;
 said: ...` and string arguments are clipped to 60 characters. Every tool call keeps its id, name
 and argument keys, so each tool message still has its call. A collapse that would not be smaller
-is skipped. Both steps are idempotent. `compact_messages_with_stats` also returns a
+is skipped. Both steps are idempotent. A message marked `pinned` (`additional_kwargs["pinned"]`)
+is never rewritten: the investigator's scratchpad (`build_scratchpad_context`, a `scratchpad`
+section of its own under `ContextBudgets.scratchpad`) is rendered fresh for every model call
+outside the message list, so it survives compaction verbatim (`docs/investigator.md`). `compact_messages_with_stats` also returns a
 `CompactionStats` (tokens before and after, which calls and messages were digested).
 
 ### The `context_built` event

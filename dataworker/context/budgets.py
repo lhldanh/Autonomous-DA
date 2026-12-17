@@ -26,6 +26,7 @@ class ContextBudgets:
     tool_results: int = 6_000  # the last K tool results
     memory: int = 8_000
     reason: int = 600
+    scratchpad: int = 800  # the investigator's pinned working notes (PIPELINE_SCRATCHPAD)
     last_k_tool_results: int = 5  # how many recent tool results are offered to a prompt
 
     def __post_init__(self) -> None:

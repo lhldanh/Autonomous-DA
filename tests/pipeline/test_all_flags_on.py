@@ -58,6 +58,7 @@ ALL_ON: dict[str, Any] = {
     "investigator_resume": True,
     "tool_retrieval": True,
     "stuck_detection": True,
+    "scratchpad": True,
     "memory": True,
     "brief_memory": True,
     "reflect": True,

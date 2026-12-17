@@ -18,6 +18,7 @@ from langchain_core.messages import AIMessage, BaseMessage, ToolMessage
 
 TokenCounter = Callable[[Sequence[BaseMessage]], int]
 DIGEST_PREFIX = "[digest] "
+PINNED_KEY = "pinned"  # additional_kwargs flag of a message compaction must never rewrite
 _DIGEST_TEXT = 120
 
 
@@ -75,8 +76,16 @@ _ARG_TEXT = 60
 _AI_TEXT = 160
 
 
+def is_pinned(msg: BaseMessage) -> bool:
+    """A pinned message (the scratchpad section) is rendered fresh for every model call and is
+    never digested or collapsed, whatever its type."""
+    return bool(msg.additional_kwargs.get(PINNED_KEY))
+
+
 def _is_digest(msg: BaseMessage) -> bool:
-    return isinstance(msg.content, str) and msg.content.startswith(DIGEST_PREFIX)
+    return is_pinned(msg) or (
+        isinstance(msg.content, str) and msg.content.startswith(DIGEST_PREFIX)
+    )
 
 
 def digest_ai_message(msg: AIMessage) -> str:
@@ -194,7 +203,8 @@ def compact_messages(
 
     Message order, ids and tool-call/tool-result pairing are untouched (a collapsed assistant
     message keeps every tool call's id, name and argument keys), so the provider still sees a
-    valid conversation. Idempotent: digests are never digested again.
+    valid conversation. Idempotent: digests are never digested again. A pinned message
+    (``additional_kwargs["pinned"]``, the scratchpad) is never touched.
     """
     return compact_messages_with_stats(
         messages,
