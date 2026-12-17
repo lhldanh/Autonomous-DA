@@ -8,9 +8,10 @@ validation gets ONE automatic repair turn showing the errors; if that fails too,
 
 from __future__ import annotations
 
+import contextlib
 import json
 import re
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Annotated, Any
 
@@ -18,7 +19,11 @@ from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import BaseMessage
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError
 
+from dataworker.context.budgets import DEFAULT_BUDGETS, ContextBudgets
+from dataworker.context.builder import BuiltContext
+from dataworker.context.tokens import DEFAULT_COUNTER, TokenCounter
 from dataworker.orchestrator.state import FindingRef
+from dataworker.planning.context import build_planner_context, planner_messages
 from dataworker.planning.models import (
     ID_PATTERN,
     MAX_DEPENDS,
@@ -33,11 +38,7 @@ from dataworker.planning.models import (
     PlanTree,
     safe_id,
 )
-from dataworker.planning.prompts import (
-    PROMPT_VERSION,
-    build_messages,
-    build_repair_messages,
-)
+from dataworker.planning.prompts import PROMPT_VERSION, build_repair_messages
 
 DEFAULT_MAX_STEPS = 12
 # Short, so that the revision prefix ("r12.") still fits the 40-char id limit.
@@ -123,6 +124,8 @@ class PlannerInput:
     previous: PlanTree | None = None
     replan_reason: str | None = None
     memory_text: str = ""  # a pre-rendered, quoted workspace-memory block (untrusted data)
+    # Called with every built prompt context (for the `context_built` event); never affects it.
+    on_context: Callable[[BuiltContext], None] | None = field(default=None, compare=False)
 
     @property
     def rev(self) -> int:
@@ -229,15 +232,19 @@ class Planner:
         *,
         max_steps: int = DEFAULT_MAX_STEPS,
         structured_output: bool = False,
+        budgets: ContextBudgets = DEFAULT_BUDGETS,
+        counter: TokenCounter = DEFAULT_COUNTER,
     ) -> None:
         if not 1 <= max_steps <= MAX_STEPS:
             raise ValueError(f"max_steps must be in 1..{MAX_STEPS}")
         self.model = model
         self.max_steps = max_steps
         self.structured_output = structured_output
+        self.budgets = budgets
+        self.counter = counter
 
     def plan(self, inp: PlannerInput) -> PlanResult:
-        messages = build_messages(
+        built = build_planner_context(
             objective=inp.objective,
             metrics_text=inp.metrics_text,
             schema_slice=inp.schema_slice,
@@ -247,7 +254,13 @@ class Planner:
             max_steps=self.max_steps,
             max_hypotheses=MAX_HYPOTHESES,
             memory_text=inp.memory_text,
+            budgets=self.budgets,
+            counter=self.counter,
         )
+        if inp.on_context is not None:
+            with contextlib.suppress(Exception):  # telemetry never breaks planning
+                inp.on_context(built)
+        messages = planner_messages(built)
         tokens = 0
         reply, tree, errors, used = self._first_try(messages, inp.rev)
         tokens += used

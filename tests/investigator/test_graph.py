@@ -268,3 +268,17 @@ def test_cancel_stops_at_the_next_node_boundary(env: Env) -> None:
         env.investigator(model, cancel_check=cancel_check).run("t", run_id=RUN)
     assert len(model.seen) == 2  # the second reply was produced, its tools never ran
     assert env.runs.get(RUN).calls_by_tool["list_tables"] == 1
+
+
+def test_context_built_event_is_emitted_when_history_is_compacted(env: Env) -> None:
+    model = script_model(*[ai(call("list_tables", {}, f"c{i}")) for i in range(4)], ai(text="end"))
+    inv = env.investigator(model, compaction_budget_tokens=60, keep_last_messages=2, max_steps=10)
+    inv.graph.invoke({"messages": ["task"]}, {"configurable": {"thread_id": RUN}})
+    built = [
+        e.payload
+        for e in env.sink.list_events(RUN)
+        if isinstance(e.payload, dict) and e.payload.get("kind") == "context_built"
+    ]
+    assert built and all(p["source"] == "history" and p["agent"] for p in built)
+    assert built[-1]["budget"] == 60 and built[-1]["original_tokens"] > 0
+    assert "tool_messages" in built[-1]["compacted"] and built[-1]["digested_tool_calls"]

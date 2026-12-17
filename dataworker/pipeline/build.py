@@ -328,8 +328,9 @@ def build_pipeline(
         limits,
         result_cache=cache,
     )
+    ctx_budgets = (config or PipelineConfig()).context_budgets()
     planner = (
-        Planner(plan_model, max_steps=max_plan_steps)
+        Planner(plan_model, max_steps=max_plan_steps, budgets=ctx_budgets)
         if memory is None
         else MemoryPlanner(
             plan_model,
@@ -338,6 +339,7 @@ def build_pipeline(
             workspace_id=memory_workspace_id,
             budget_tokens=memory_budget_tokens,
             run_id=run_id,
+            budgets=ctx_budgets,
         )
     )
     parts = PipelineParts(

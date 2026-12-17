@@ -10,7 +10,9 @@ from __future__ import annotations
 
 import contextlib
 from collections.abc import Callable
+from dataclasses import replace
 
+from dataworker.context.events import emit_context_built
 from dataworker.db.models import EventType
 from dataworker.events.sink import EventSink
 from dataworker.orchestrator.state import GraphState, NodeResult, Verdict
@@ -83,6 +85,13 @@ def make_plan_node(
                 findings=state.findings,
             )
             reason = inp.replan_reason
+        if sink is not None:
+            inp = replace(
+                inp,
+                on_context=lambda built: emit_context_built(
+                    sink, run_id, built, node=PLAN_NODE, agent="planner"
+                ),
+            )
         result = planner.plan(inp)
         repo.save_revision(run_id, result.tree, reason=reason, prompt_version=result.prompt_version)
         _emit_saved(sink, run_id, result.tree.rev, len(result.tree.steps), decision, previous)
