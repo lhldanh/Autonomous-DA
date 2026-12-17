@@ -83,6 +83,13 @@ class PipelineConfig(BaseSettings):
     )
     max_investigators_per_wave: int = Field(default=6, ge=1, le=30)
     investigator_timeout_s: float = Field(default=120.0, gt=0)
+    python_repair: bool = Field(
+        default=False,
+        description="Repair failed execute_python and statistics calls (PIPELINE_PYTHON_REPAIR): "
+        "classify the failure, let a model fix the code or arguments under the AST gate, the "
+        "gateway and the budgets; the investigator sees only the final outcome.",
+    )
+    python_repair_max_attempts: int = Field(default=2, ge=1, le=5)
     max_sql_calls: int = Field(
         default=12, ge=0, description="Data queries per investigator; 0 means no cap."
     )

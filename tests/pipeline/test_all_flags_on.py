@@ -65,6 +65,7 @@ ALL_ON: dict[str, Any] = {
     "critic": True,
     "verifier_agent": True,
     "plan_critique": True,
+    "python_repair": True,
 }
 
 
