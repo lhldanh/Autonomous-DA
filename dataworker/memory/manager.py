@@ -57,7 +57,7 @@ from dataworker.memory.models import (
     content_sha256,
     normalize_key,
 )
-from dataworker.memory.retrieval import RetrievedMemory, retrieve
+from dataworker.memory.retrieval import RetrievedMemory, SemanticRanker, retrieve
 from dataworker.memory.staleness import (
     DEFAULT_NEGATIVE_THRESHOLD,
     StalenessContext,
@@ -90,7 +90,9 @@ class MemoryManager:
         policy: MemoryAccessPolicy = DEFAULT_POLICY,
         staleness_context: Callable[[str], StalenessContext | None] | None = None,
         negative_threshold: int = DEFAULT_NEGATIVE_THRESHOLD,
+        hybrid: SemanticRanker | None = None,
     ) -> None:
+        self._hybrid = hybrid  # vector ranking fused into `retrieve` (off when None)
         self._store = store
         self._evidence = evidence or StaticEvidenceChecker()
         self._sink = sink
@@ -761,6 +763,7 @@ class MemoryManager:
                 k=k,
                 budget_tokens=budget_tokens,
                 counter=counter,
+                hybrid=self._hybrid,
             )
             self._store.record_hits(workspace_id, [r.memory.id for r in got], now)
         if run_id is not None and got and self._sink is not None:

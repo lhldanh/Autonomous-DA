@@ -59,6 +59,7 @@ from dataworker.pipeline.memory import MemoryPlanner
 from dataworker.pipeline.nodes import PipelineParts, make_nodes
 from dataworker.pipeline.reflect import RunEvidenceChecker, reflect_factory
 from dataworker.planning import InMemoryPlanRepository, Planner, PlanRepository
+from dataworker.retrieval import HybridRetrieval, make_hybrid
 from dataworker.runs import RunManager, memory_checkpointer
 from dataworker.sandbox.base import Sandbox
 from dataworker.sql import SchemaCatalog
@@ -248,6 +249,7 @@ def build_pipeline(
     agent_repo: AgentRunRepository | None = None,
     sandbox: Sandbox | None = None,
     llm_queue: LlmCallQueue | None = None,
+    retrieval: HybridRetrieval | None = None,
 ) -> Pipeline:
     """Wire understand -> (clarify) -> explore -> plan -> execute -> verify -> report.
 
@@ -294,10 +296,17 @@ def build_pipeline(
         return with_queue(chat_model_factory(caller), queue)  # a no-op without a queue
 
     ledger = ledger if ledger is not None else InMemoryFindingsLedger()
+    if retrieval is None and cfg.retrieval_mode == "hybrid":
+        retrieval = make_hybrid()  # EMBEDDING_* / VECTOR_STORE settings
     if memory is None and (cfg.memory or (cfg.reflect and reflect is None)):
         memory = MemoryManager(
-            InMemoryMemoryStore(), evidence=RunEvidenceChecker(ledger, sink), sink=sink
+            InMemoryMemoryStore(),
+            evidence=RunEvidenceChecker(ledger, sink),
+            sink=sink,
+            hybrid=retrieval.memory if retrieval is not None else None,
         )
+    if retrieval is not None and linker is not None and linker.hybrid is None:
+        linker.hybrid = retrieval.schema  # an explicit linker.hybrid wins
     if reflect is None and cfg.reflect and memory is not None:
         reflector = Reflector(memory, model=model_factory(REFLECT_CALLER), sink=sink)
         reflect = reflect_factory(reflector, memory_workspace_id)

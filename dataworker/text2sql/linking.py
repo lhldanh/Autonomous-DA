@@ -27,6 +27,8 @@ from pathlib import Path
 
 from pydantic import BaseModel, Field
 
+from dataworker.retrieval.hybrid import reciprocal_rank_fusion
+from dataworker.retrieval.schema import SchemaVectorRanker
 from dataworker.sql.catalog import SchemaCatalog
 from dataworker.text2sql.text import BM25, split_identifier, stem, tokenize
 
@@ -411,6 +413,15 @@ class SchemaIndex:
         return self._tables[name]
 
 
+def _table_text(t: _Table) -> str:
+    cols = ", ".join(c.name for c in t.columns)
+    return f"table {t.name}: {t.description} columns: {cols}"
+
+
+def _column_text(t: _Table, c: _Col) -> str:
+    return f"column {t.name}.{c.name} ({c.type}) of table {t.name}: {c.description}"
+
+
 # ---------------------------------------------------------------------------------------------
 # Linker
 # ---------------------------------------------------------------------------------------------
@@ -435,10 +446,12 @@ class SchemaLinker:
         index: SchemaIndex,
         config: LinkerConfig | None = None,
         synonyms: Mapping[str, str] | None = None,
+        hybrid: SchemaVectorRanker | None = None,
     ) -> None:
         self.index = index
         self.config = config or LinkerConfig()
         self._synonyms = synonyms
+        self.hybrid = hybrid  # None: keyword (BM25) only, the default
 
     @classmethod
     def for_olist(cls, config: LinkerConfig | None = None) -> SchemaLinker:
@@ -449,13 +462,17 @@ class SchemaLinker:
         idx = self.index
         query = build_query(question, self._synonyms)
         ranked = [r for r in idx.score_tables(query) if r[1] > 0]
+        if self.hybrid is not None:
+            ranked = self._fuse_tables(question, ranked)
         if not ranked:
             return SchemaSlice(question=question)
         best = ranked[0][1]
         picked = [r for r in ranked if r[1] >= cfg.min_rel_score * best][: cfg.k_tables]
         scores = {n: s for n, s, _m in picked}
+        label = "rrf" if self.hybrid is not None else "bm25"
         reasons = {
-            n: f"bm25={s:.2f}; matched: {', '.join(m[:6]) if m else 'via columns'}"
+            n: f"{label}={s:{'.4f' if self.hybrid is not None else '.2f'}}; "
+            f"matched: {', '.join(m[:6]) if m else 'via columns'}"
             for n, s, m in picked
         }
 
@@ -463,6 +480,8 @@ class SchemaLinker:
         names = [n for n, _s, _m in picked] + [b for b in bridges if b not in scores]
 
         col_scores = idx.score_columns(query)
+        if self.hybrid is not None:
+            col_scores = self._fuse_columns(question, col_scores, set(scores))
         cand = [
             (s, k, m) for k, (s, m) in col_scores.items() if k[0] in scores and s > 0
         ]  # bridges contribute keys only
@@ -509,6 +528,62 @@ class SchemaLinker:
                 )
             )
         return SchemaSlice(question=question, tables=tables, joins=self._joins(names))
+
+    def _fuse_tables(
+        self, question: str, ranked: list[tuple[str, float, tuple[str, ...]]]
+    ) -> list[tuple[str, float, tuple[str, ...]]]:
+        """Reciprocal-rank fusion of the BM25 table ranking and the vector ranking."""
+        assert self.hybrid is not None
+        idx = self.index
+        docs = {n: _table_text(idx.table(n)) for n in idx.table_names}
+        vector = self.hybrid.rank("table", docs, question)
+        cfg = self.hybrid.config
+        fused = reciprocal_rank_fusion(
+            [[n for n, _s, _m in ranked], vector],
+            k=cfg.rrf_k,
+            weights=[cfg.keyword_weight, cfg.vector_weight],
+        )
+        matched = {n: m for n, _s, m in ranked}
+        return [(n, s, matched.get(n, ())) for n, s in fused]
+
+    def _fuse_columns(
+        self,
+        question: str,
+        col_scores: dict[tuple[str, str], tuple[float, tuple[str, ...]]],
+        tables: set[str],
+    ) -> dict[tuple[str, str], tuple[float, tuple[str, ...]]]:
+        assert self.hybrid is not None
+        idx = self.index
+        docs = {
+            f"{t.name}.{c.name}": _column_text(t, c)
+            for t in (idx.table(n) for n in idx.table_names)
+            for c in t.columns
+        }
+        keyword = sorted(
+            (k for k, (s, _m) in col_scores.items() if s > 0 and k[0] in tables),
+            key=lambda k: (-col_scores[k][0], k),
+        )
+        owner = {
+            f"{t.name}.{c.name}": (t.name, c.name)
+            for t in map(idx.table, idx.table_names)
+            for c in t.columns
+        }
+        vector = [
+            owner[ref]
+            for ref in self.hybrid.rank("column", docs, question)
+            if owner[ref][0] in tables
+        ]
+        cfg = self.hybrid.config
+        fused = reciprocal_rank_fusion(
+            [[f"{t}.{c}" for t, c in keyword], [f"{t}.{c}" for t, c in vector]],
+            k=cfg.rrf_k,
+            weights=[cfg.keyword_weight, cfg.vector_weight],
+        )
+        out: dict[tuple[str, str], tuple[float, tuple[str, ...]]] = {}
+        for ref, s in fused:
+            key = owner[ref]
+            out[key] = (s, col_scores.get(key, (0.0, ()))[1])
+        return out
 
     def link_for_prompt(self, *texts: str) -> SchemaSlice:
         """The schema to show a model that must answer all of ``texts`` (a step and its

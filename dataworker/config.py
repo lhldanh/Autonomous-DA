@@ -1,4 +1,5 @@
 from functools import lru_cache
+from typing import Literal
 
 from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -24,6 +25,13 @@ class Settings(BaseSettings):
     llm_tokens_per_minute: float | None = Field(default=None, gt=0)
     llm_queue_max_wait_s: float = Field(default=120.0, gt=0)
     demo_mode: bool = False
+    # Hybrid retrieval (PIPELINE_RETRIEVAL_MODE=hybrid). The key falls back to LLM_API_KEY.
+    embedding_model: str = "text-embedding-3-small"
+    embedding_api_key: SecretStr | None = None
+    embedding_base_url: str | None = None
+    embedding_dim: int = Field(default=1536, ge=1)
+    embedding_batch_size: int = Field(default=96, ge=1)
+    vector_store: Literal["memory", "pgvector"] = "memory"
 
 
 @lru_cache
