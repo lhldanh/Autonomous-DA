@@ -1150,7 +1150,7 @@ class FanOut:
             policy=self.replan_policy,
             budget_config=self.budgets,
             usage=state.budget,
-            replans_done=count_replans(len(self.plans.list_revisions(self.run_id))),
+            replans_done=count_replans(self.plans.list_revisions(self.run_id)),
             verdict=Verdict.REPLAN,
             rejected_step_ids=[s.id for s in rejected],
             verdict_reason=why or "the verifier rejected a finding",
@@ -1180,7 +1180,7 @@ class FanOut:
             policy=self.replan_policy,
             budget_config=self.budgets,
             usage=state.budget,
-            replans_done=count_replans(len(self.plans.list_revisions(self.run_id))),
+            replans_done=count_replans(self.plans.list_revisions(self.run_id)),
             step_failures=failures,
             schema_notes=self._schema_notes(),
         )

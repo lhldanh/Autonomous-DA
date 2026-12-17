@@ -31,6 +31,10 @@ that calls tools is off.
   critic                      off     build the L2 LLM critic (caller `critic`, verifier tier)
   verifier_agent              off     isolated verifier agent re-derives each finding (caller
                               `verifier`, read-only tools through the policy gateway)
+  plan_critique               off     self-critique of the plan between Plan and Execute: checks
+                              without a model, then an LLM critic (caller `plan_critic`, planner
+                              tier); a `revise` verdict sends the issues back to the planner
+  plan_critique_rounds        1       at most this many critique rounds (revisions) per run
   context_*_tokens            see below  per-section token budgets of the prompts (planner, report)
 """
 
@@ -112,6 +116,14 @@ class PipelineConfig(BaseSettings):
     verifier_agent: bool = Field(
         default=False, description="Build the isolated verifier agent (needs `verify_finding`)."
     )
+    # -- plan self-critique ------------------------------------------------------------------
+    plan_critique: bool = Field(
+        default=False,
+        description="Critique the plan before Execute (checks + LLM critic `plan_critic`); a "
+        "`revise` verdict replans, at most `plan_critique_rounds` times, outside the replan "
+        "budget.",
+    )
+    plan_critique_rounds: int = Field(default=1, ge=1, le=3)
     # -- context budgets (tokens; defaults never shrink a prompt the legacy clips let through) --
     context_total_tokens: int = Field(default=40_000, gt=0)
     context_system_tokens: int = Field(default=4_000, gt=0)

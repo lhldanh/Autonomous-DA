@@ -66,6 +66,7 @@ from dataworker.pipeline.nodes import PipelineParts, make_nodes
 from dataworker.pipeline.reflect import RunEvidenceChecker, reflect_factory
 from dataworker.pipeline.verifier_wiring import CRITIC_CALLER, build_verifier
 from dataworker.planning import InMemoryPlanRepository, Planner, PlanRepository
+from dataworker.planning.critique import PLAN_CRITIC_CALLER, LlmPlanCritic, PlanCritiquer
 from dataworker.retrieval import HybridRetrieval, make_hybrid
 from dataworker.runs import RunManager, memory_checkpointer
 from dataworker.sandbox.base import Sandbox
@@ -386,6 +387,19 @@ def build_pipeline(
         agents=agents,
         context_budgets=ctx_budgets,
     )
+    if cfg.plan_critique:
+        parts.plan_critiquer = PlanCritiquer(
+            planner,
+            repo,
+            run_id,
+            rounds=cfg.plan_critique_rounds,
+            critic=LlmPlanCritic(_with_events(model_factory, PLAN_CRITIC_CALLER, sink, run_id)),
+            max_fan_in=min(max_plan_steps, cfg.max_investigators_per_wave),
+            sink=sink,
+            on_context=lambda built: emit_context_built(
+                sink, run_id, built, node="plan", agent="planner"
+            ),
+        )
     if cfg.verifier_agent and cfg.verify_finding:
         parts.verifier, parts.verifier_ctx = build_verifier(
             parts, cfg, chat_model_factory=model_factory, sandbox=sandbox

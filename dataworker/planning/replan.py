@@ -33,6 +33,7 @@ from dataworker.planning.models import (
     StepStatus,
 )
 from dataworker.planning.planner import PlannerInput
+from dataworker.planning.repository import RevisionInfo
 from dataworker.repair.classify import FailureClass
 from dataworker.repair.loop import RepairOutcome
 
@@ -50,6 +51,9 @@ class ReplanTrigger(enum.StrEnum):
     FINDING_REJECTED = "finding_rejected"
     HYPOTHESIS_REFUTED = "hypothesis_refuted"
     SCHEMA_ASSUMPTION_INVALID = "schema_assumption_invalid"
+    # Not an execution trigger: the plan self-critique (PIPELINE_PLAN_CRITIQUE) asks for a better
+    # plan BEFORE Execute. `evaluate_replan` never returns it and `count_replans` ignores it.
+    PLAN_CRITIQUE = "plan_critique"
 
 
 class ReplanDecision(BaseModel):
@@ -202,9 +206,21 @@ def check_schema_assumption_invalid(notes: Sequence[SchemaNote]) -> ReplanDecisi
     )
 
 
-def count_replans(revisions: int) -> int:
-    """Replans made so far, from the number of saved plan revisions (the first is not a replan)."""
-    return max(0, revisions - 1)
+def is_critique_revision(info: RevisionInfo) -> bool:
+    """A revision made by the plan self-critique (its reason starts with the trigger)."""
+    return (info.reason or "").startswith(f"Trigger: {ReplanTrigger.PLAN_CRITIQUE.value}")
+
+
+def count_replans(revisions: int | Sequence[RevisionInfo]) -> int:
+    """Replans made so far (the first plan is not a replan).
+
+    Given the saved `RevisionInfo`s, revisions made by the plan self-critique are not counted: they
+    happen before Execute and never use the run's replan budget. Given a plain count (the number
+    of revisions), every revision after the first counts.
+    """
+    if isinstance(revisions, int):
+        return max(0, revisions - 1)
+    return max(0, len([r for r in revisions if not is_critique_revision(r)]) - 1)
 
 
 def evaluate_replan(
@@ -253,6 +269,10 @@ _ADVICE = {
     ),
     ReplanTrigger.SCHEMA_ASSUMPTION_INVALID: (
         "Re-plan against the real schema: drop steps that rely on the invalid assumption."
+    ),
+    ReplanTrigger.PLAN_CRITIQUE: (
+        "Nothing has run yet. Fix the issues listed below and keep the parts of the plan that "
+        "are sound."
     ),
 }
 _STATEMENT_SHORT = 80

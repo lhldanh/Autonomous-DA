@@ -133,7 +133,7 @@ uses `LLM_MODEL` exactly as before**.
 
 | Variable | Callers (`get_chat_model(..., caller=)`) |
 | --- | --- |
-| `LLM_MODEL_PLANNER` | `plan`, `planner`, `clarifier` |
+| `LLM_MODEL_PLANNER` | `plan`, `planner`, `plan_critic`, `clarifier` |
 | `LLM_MODEL_INVESTIGATOR` | `investigator*`, `text2sql` (SQL generation) |
 | `LLM_MODEL_ORCHESTRATOR` | `reflect`, `reporter`, `orchestrator` |
 | `LLM_MODEL_VERIFIER` | `verifier*`, `critic`, `fault_critic`, `eval_judge` |

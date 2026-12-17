@@ -23,6 +23,7 @@ TIERS = ("orchestrator", "verifier", "investigator", "planner")
 _CALLER_TIER = {
     "plan": "planner",
     "planner": "planner",
+    "plan_critic": "planner",
     "clarifier": "planner",
     "text2sql": "investigator",
     "investigator": "investigator",

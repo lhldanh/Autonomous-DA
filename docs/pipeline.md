@@ -130,6 +130,7 @@ that calls tools is off.
 | `brief_memory` / `brief_memory_tokens` / `brief_schema_tokens` | off / 600 / 2000 | env only (`PIPELINE_BRIEF_MEMORY`, ...) | approved memories in each investigator brief (needs `memory`); such an investigator loses `recall_memory`; schema slice budget of the brief (docs/agent-runs.md) |
 | `reflect` | **off** | `--reflect` / `--no-reflect` | builds a `Reflector` (one LLM call, caller label `reflect`) when `reflect=` is not passed |
 | `verifier_agent` | off | `--verifier-agent` | builds the isolated verifier agent (model caller `verifier`); a contradicted claim triggers a replan (docs/verification.md) |
+| `plan_critique` / `plan_critique_rounds` | **off** / 1 | env only (`PIPELINE_PLAN_CRITIQUE`, `PIPELINE_PLAN_CRITIQUE_ROUNDS`) | critiques the first plan between Plan and Execute: deterministic checks, then an LLM critic (caller `plan_critic`, planner tier); `revise` sends the issues back to the planner (trigger `plan_critique`, a new plan revision), at most ROUNDS times, outside the replan budget; a failing critic never stops the run (docs/planning.md) |
 | `critic` | off | `--critic` | builds the L2 `LlmCritic` (caller `critic`) when `critic=` is not passed |
 | `verify_step` / `verify_finding` / `verify_report` | on | `--no-verify-step` ... | verification levels for ablation: L1 checks, critic + verifier, L3 report audit; a skipped level emits a `verification_skipped` event |
 

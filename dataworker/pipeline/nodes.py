@@ -78,6 +78,7 @@ from dataworker.planning import (
     make_plan_node,
     next_ready_steps,
 )
+from dataworker.planning.critique import PlanCritiquer, is_cancellation
 from dataworker.planning.models import MAX_CAVEAT, PlanStep, render_for_prompt
 from dataworker.planning.prompts import MAX_PREVIOUS_PLAN_CHARS
 from dataworker.planning.replan import check_finding_rejected
@@ -171,6 +172,7 @@ class PipelineParts:
     # Where the replan reason comes from before the local checks: `FanOut.replan_decision`
     # (hypothesis_refuted, schema_assumption_invalid, step_failed after repair). Set by build.
     replan_source: Callable[[GraphState], ReplanDecision | None] | None = None
+    plan_critiquer: PlanCritiquer | None = None  # PIPELINE_PLAN_CRITIQUE; None = off
     context_budgets: ContextBudgets = DEFAULT_BUDGETS
     _full_schema: str | None = field(default=None, repr=False)
 
@@ -429,9 +431,40 @@ class PipelineNodes:
             # the state's own cap; the planner clips it to its prompt budget.)
             planned = state.model_copy(update={"objective": self.objective_text(state)})
             self._orchestrator_context(planned)
-            return inner(planned)
+            first = p.plan_critiquer is not None and p.repo.get_current(p.run_id) is None
+            result = inner(planned)
+            return self._critique_plan(planned, result) if first else result
 
         return plan
+
+    def _critique_plan(self, state: GraphState, result: NodeResult) -> NodeResult:
+        """Between Plan and Execute: critique the first plan, revise it at most `rounds` times.
+        Never blocks the run; the extra model tokens are added to the node's."""
+        p = self.p
+        tree = p.repo.get_current(p.run_id)
+        if p.plan_critiquer is None or tree is None:
+            return result
+        tokens = 0
+        try:
+            schema = self.schema_text(state)
+            out = p.plan_critiquer.run(
+                tree,
+                state.objective,
+                schema_summary=schema,
+                metrics_text=self.metrics_text(state),
+                schema_slice=schema,
+            )
+            tokens = out.tokens
+        except Exception as exc:
+            if is_cancellation(exc):
+                raise
+        current = p.repo.get_current(p.run_id) or tree
+        return result.model_copy(
+            update={
+                "plan_step_ids": current.step_ids,
+                "tokens_used": result.tokens_used + tokens,
+            }
+        )
 
     # -- execute -------------------------------------------------------------------------
     def execute(self, state: GraphState, /) -> NodeResult:
