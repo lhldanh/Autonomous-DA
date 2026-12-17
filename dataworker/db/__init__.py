@@ -8,6 +8,7 @@ from dataworker.db.models import (
     Base,
     EventType,
     RunEvent,
+    RunFinding,
     RunStatus,
 )
 
@@ -20,6 +21,7 @@ __all__ = [
     "Base",
     "EventType",
     "RunEvent",
+    "RunFinding",
     "RunStatus",
     "make_engine",
     "make_session_factory",
