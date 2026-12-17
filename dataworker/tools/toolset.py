@@ -165,6 +165,8 @@ class ToolsetDeps:
     sandbox: Sandbox | None = None
     blob_dir: str | Path | None = None
     masker: Masker = DEFAULT_MASKER
+    # memories the investigator's brief showed (what `record_finding` may cite)
+    brief_memory_ids: tuple[str, ...] = ()
 
 
 def build_registry(deps: ToolsetDeps) -> ToolRegistry:
@@ -190,7 +192,7 @@ def build_registry(deps: ToolsetDeps) -> ToolRegistry:
     register_data_tools(scratch, ex, masker=deps.masker)
     register_rollup_tools(scratch, ex)
     access = register_artifact_tools(scratch, ex.store, masker=deps.masker)
-    register_reporting_tools(scratch, access, deps.ledger)
+    register_reporting_tools(scratch, access, deps.ledger, brief_memory_ids=deps.brief_memory_ids)
     register_stats_tools(scratch, ex.store)
     register_python_tools(scratch, ex.store, deps.sandbox or _NoSandbox(), blob_dir=deps.blob_dir)
     return apply_allowlist(scratch)

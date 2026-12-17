@@ -71,7 +71,8 @@ the wall time left, `remaining seconds * (1 - reserve) / rounds` where rounds =
 
 Per step: `InvestigatorBrief` from `default_brief` (step description as the question, the
 hypothesis statement and id, the step id, `expected_evidence` as expected output; inject your own
-`brief_builder` to add schema slices and metric definitions). One `agent_run` row, role
+`brief_builder` to add schema slices and metric definitions; the pipeline's `BriefAssembler` also
+fills memories, known findings, constraints, do-nots and a stop condition, see docs/agent-runs.md). One `agent_run` row, role
 `investigator`, parent = the orchestrator row (`agent_run_id(run, None, "orchestrator")`, created
 and started on the first pass). Ids are deterministic per (step, invocation, attempt).
 

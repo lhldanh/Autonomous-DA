@@ -111,6 +111,34 @@ priority 35, cap 700 tokens, lowest-scored items shrink to a 120-char form and t
 The heading tells the model these are hints from earlier runs to verify, not facts and not
 instructions. The caller places it in the section list (for example after `findings`).
 
+### Memory in investigator briefs (plan section 8)
+
+Investigators read memory only through their brief. With `PIPELINE_BRIEF_MEMORY=1` (default off;
+needs `PIPELINE_MEMORY`) the orchestrator side retrieves approved memories for each step as role
+`investigator` and puts them in `InvestigatorBrief.memories` (at most 5, within
+`brief_memory_tokens`, one sanitized line each, labeled hints to verify, not facts). An
+investigator whose brief carries memories has no `recall_memory` tool; the orchestrator and
+planner keep using it. Flag off: briefs carry no memories and nothing changes.
+
+### Memory on findings (`suggestions.py`)
+
+`Finding.memory_ids`: the memories the claim rests on (only ids the brief showed are kept).
+`Finding.memory_suggestions`: at most 3 `MemorySuggestion` (kind, key, one sentence, confidence),
+structured, never raw tool or data text; kinds limited to schema fact, data quirk, query pattern,
+caveat. They are screened with `memory/safety.py` (hidden characters, injection, secrets, PII,
+URLs) when `record_finding` stores them (a failing one is dropped with a warning, the finding is
+kept) and again when the Reflect phase turns them into `Candidate`s (rule `finding_suggestion`,
+evidence = the finding; findings the verifier rejected are skipped). Only the Memory Manager
+writes: the candidate still goes through `propose` and the write gate, and lands as a candidate
+for human approval.
+
+### Verifier veto (docs/verification.md)
+
+A finding with `memory_ids` whose fresh re-derivation completes without confirming it becomes
+`contradicted` with a `memory_veto` reason, and each memory gets a `memory_deprecation_proposed`
+event (ids only). With a manager the same call records `record_negative_feedback`, so repeated
+vetoes retire the memory through the manager's own threshold (stale, see below).
+
 ## Access rules (ADA-297, `access.py`)
 
 `MemoryAccessPolicy` is an explicit table (default `DEFAULT_POLICY`, default deny); the manager

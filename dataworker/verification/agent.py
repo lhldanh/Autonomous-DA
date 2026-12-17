@@ -52,6 +52,7 @@ from dataworker.db.models import AgentRole, AgentStatus, EventType
 from dataworker.events import EventCallbackHandler, EventSink, agent_scope
 from dataworker.execution.artifacts import ArtifactStore
 from dataworker.investigator.ledger import ArtifactId, FindingsLedger
+from dataworker.memory.manager import MemoryManager
 from dataworker.orchestrator.nodes import Node
 from dataworker.orchestrator.state import GraphState, NodeResult, Verdict
 from dataworker.tools.context import RunContext
@@ -64,6 +65,11 @@ from dataworker.verification.critic import (
     LlmCritic,
     _extract_json,  # pyright: ignore[reportPrivateUsage]
     _text,  # pyright: ignore[reportPrivateUsage]
+)
+from dataworker.verification.memory_veto import (
+    apply_memory_veto,
+    propose_deprecation,
+    should_veto,
 )
 from dataworker.verification.models import CheckConfig, Severity, worst
 from dataworker.verification.node import make_verify_node
@@ -205,6 +211,7 @@ class VerifierVerdict(BaseModel):
     # Artifacts produced by the verifier's OWN successful tool calls (never the input ids).
     evidence_artifact_ids: list[str] = Field(default_factory=list)
     stop: StopKind = "completed"
+    memory_veto: bool = False  # the claim rests on memory and a fresh check did not reproduce it
     tokens_used: int = 0
     steps: int = 0
     sql_calls: int = 0
@@ -606,7 +613,9 @@ def _status_for(v: VerifierVerdict) -> AgentStatus:
 def _payload(fv: VerifiedFinding, agent_run: str | None) -> dict[str, object]:
     v = fv.verifier
     assert v is not None
+    extra: dict[str, object] = {"memory_veto": True} if v.memory_veto else {}
     return {
+        **extra,
         "kind": EVENT_KIND_VERIFIER,
         "finding_id": fv.finding_id,
         "severity": fv.severity.value,
@@ -637,6 +646,8 @@ def make_verifier_node(
     agents: AgentRunRepository | None = None,
     parent_agent_run_id: str | None = None,
     l1: bool = True,
+    memory: MemoryManager | None = None,
+    memory_workspace_id: str | None = None,
 ) -> Node:
     """`make_verify_node` plus the optional L2b verifier. With `verifier=None` (the default) this
     IS `make_verify_node`, unchanged.
@@ -646,7 +657,12 @@ def make_verifier_node(
     the node's verdict into REPLAN (REPLAN wins over a retry, like a refuting critic);
     `inconclusive` is recorded and keeps the earlier verdict, it is never reported as confirmed.
     Each verification gets its own `agent_run` row (role verifier, parent = the orchestrator's
-    row) when `agents` is given, and its events are tagged with it."""
+    row) when `agents` is given, and its events are tagged with it.
+
+    Memory veto (see `verification.memory_veto`): a finding with `memory_ids` whose fresh
+    re-derivation completes without confirming it becomes `contradicted` (reason `memory_veto`),
+    and each memory it rests on gets a deprecation proposal (an event; with `memory` and
+    `memory_workspace_id`, also negative feedback through the Memory Manager)."""
     if verifier is None:
         return make_verify_node(
             run_id=run_id,
@@ -732,6 +748,17 @@ def make_verifier_node(
                     verdict="inconclusive",
                     reasons=[f"verifier failed: {type(exc).__name__}"],
                     stop="error",
+                )
+            if finding.memory_ids and should_veto(finding.memory_ids, v):
+                v = apply_memory_veto(finding.memory_ids, v)
+                propose_deprecation(
+                    finding.memory_ids,
+                    run_id=run_id,
+                    finding_id=base.finding_id,
+                    sink=sink,
+                    manager=memory,
+                    workspace_id=memory_workspace_id,
+                    agent_run_id=ar_id,
                 )
             if agents is not None and ar_id is not None:
                 with contextlib.suppress(Exception):

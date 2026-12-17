@@ -116,7 +116,7 @@ the claim, which the investigator loop needs to build its finding reference.
   joining and refuses an explosion; it warns about fan-out. `chart_spec` validates a declarative
   spec (bar, line, scatter, area; numeric y; at most 500 points and 12 series; no masked columns)
   that the web UI renders from the artifact id; the spec carries no data.
-- **Reporting**: `record_finding` validates that each evidence artifact exists in the run, refuses
+- **Reporting**: `record_finding` also takes `memory_ids` (ids the brief showed) and `memory_suggestions` (screened, docs/memory.md); validates that each evidence artifact exists in the run, refuses
   `high` confidence on a capped subset, and writes the ledger with an id derived from run and call
   id (a replay writes once). `cite_evidence` checks artifact and finding ids for the run.
 
