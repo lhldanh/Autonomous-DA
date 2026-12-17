@@ -184,3 +184,33 @@ def test_flags_come_from_the_environment(monkeypatch: pytest.MonkeyPatch) -> Non
     c = PipelineConfig()
     assert (c.verify_step, c.verify_finding, c.verify_report) == (False, True, False)
     assert c.critic and c.verifier_agent
+
+
+def test_verifier_node_gets_the_memory_manager_for_the_veto(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from unittest.mock import MagicMock
+
+    import dataworker.pipeline.nodes as nodes
+
+    seen: dict[str, Any] = {}
+    real = nodes.make_verifier_node
+
+    def spy(**kwargs: Any):
+        seen.update(kwargs)
+        return real(**kwargs)
+
+    monkeypatch.setattr(nodes, "make_verifier_node", spy)
+    manager = MagicMock()
+    build_pipeline(
+        run_id=RUN,
+        connector=SimConnector(),
+        chat_model_factory=env.factory,
+        artifact_store=env.artifacts,
+        sink=env.sink,
+        budgets=BudgetConfig(max_retries_total=1),
+        config=PipelineConfig(llm_max_concurrency=0),
+        memory=manager,
+        memory_workspace_id="ws1",
+    )
+    assert seen["memory"] is manager and seen["memory_workspace_id"] == "ws1"
