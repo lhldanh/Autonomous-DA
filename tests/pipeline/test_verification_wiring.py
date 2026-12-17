@@ -61,14 +61,18 @@ class FakeVerifier(BaseChatModel):
 
 
 class SupportedCritic(BaseChatModel):
-    n: int = 0
+    asked: list[int] = []  # noqa: RUF012  # shared with the copy the pipeline makes for its callbacks
+
+    @property
+    def n(self) -> int:
+        return len(self.asked)
 
     @property
     def _llm_type(self) -> str:
         return "fake-critic"
 
     def _generate(self, messages: list[Any], stop=None, run_manager=None, **kwargs: Any):
-        self.n += 1
+        self.asked.append(1)
         text = '{"verdict": "supported", "reasons": ["figures match"]}'
         return ChatResult(generations=[ChatGeneration(message=AIMessage(content=text))])
 
