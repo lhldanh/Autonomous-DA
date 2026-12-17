@@ -145,7 +145,7 @@ provider's price page) and matches dated snapshots by prefix (`gpt-4.1-mini-2025
 price has cost `null`, which makes its tier and the run total `null` too; nothing is guessed.
 
 ```python
-recorder.by_tier(run_id)                  # {tier: TierUsage(calls, tokens, cost_usd, models)}
+recorder.by_tier(run_id)  # {tier: TierUsage(calls, tokens, cost_usd, models)}
 summarize_by_tier(rows, PriceTable.from_settings(settings))
 ```
 
