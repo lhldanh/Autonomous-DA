@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import threading
 from contextlib import ExitStack
-from typing import Any
+from typing import Any, NamedTuple
 
 from fastapi import FastAPI
 
@@ -19,6 +19,7 @@ from dataworker.api.service import ApiDeps
 from dataworker.api.settings import ApiSettings
 from dataworker.config import Settings, get_settings
 from dataworker.connectors import Connector
+from dataworker.datasources import DataSourceRegistry
 from dataworker.db.engine import make_engine, make_session_factory
 from dataworker.events import PostgresEventSink
 from dataworker.execution import LocalArtifactStore
@@ -32,7 +33,12 @@ from dataworker.planning import PostgresPlanRepository
 from dataworker.runs import RunManager, postgres_checkpointer
 from dataworker.sql import SchemaCatalog
 from dataworker.text2sql import CatalogDescriptions, FewShotStore, SchemaIndex, SchemaLinker
-from dataworker.text2sql.semantic import default_layer
+from dataworker.text2sql.semantic import SemanticLayer, default_layer
+
+
+class _SourceStack(NamedTuple):
+    connector: Connector
+    linker: SchemaLinker
 
 
 class _Shared:
@@ -44,8 +50,15 @@ class _Shared:
         self.connector: Connector | None = None
         self.saver: Any = None
         self.linker: SchemaLinker | None = None
+        self._sources: dict[str, _SourceStack] = {}
+
+    def ensure_saver(self) -> None:
+        with self._lock:
+            if self.saver is None:
+                self.saver = self._stack.enter_context(postgres_checkpointer())
 
     def ensure(self) -> None:
+        self.ensure_saver()
         with self._lock:
             if self.connector is not None:
                 return
@@ -53,11 +66,26 @@ class _Shared:
 
             connector, _desc = build_olist_connector()
             self._stack.callback(connector.close)
-            self.saver = self._stack.enter_context(postgres_checkpointer())
             self.linker = SchemaLinker(
                 SchemaIndex(CatalogDescriptions.olist(), SchemaCatalog.from_connector(connector))
             )
             self.connector = connector
+
+    def for_datasource(self, registry: DataSourceRegistry, source_id: str) -> _SourceStack:
+        """A read-only Spark connector and schema linker over one uploaded data source."""
+        with self._lock:
+            if (stack := self._sources.get(source_id)) is None:
+                from dataworker.connectors.files import SparkFilesConnector  # `spark` extra
+
+                connector = SparkFilesConnector(registry.file_sources(source_id))
+                self._stack.callback(connector.close)
+                linker = SchemaLinker(
+                    SchemaIndex(
+                        registry.descriptions(source_id), SchemaCatalog.from_connector(connector)
+                    )
+                )
+                stack = self._sources[source_id] = _SourceStack(connector, linker)
+            return stack
 
     def close(self) -> None:
         self._stack.close()
@@ -74,9 +102,22 @@ def build_default_deps(api: ApiSettings, core: Settings | None = None) -> ApiDep
     agents = PostgresAgentRunRepository(sf)
     pipeline_config = PipelineConfig.from_settings(core)  # PIPELINE_* env, LLM_* queue limits
 
+    registry = DataSourceRegistry(api.datasources_dir) if api.datasources_enabled else None
+
     def factory(run_id: str, options: RunOptions) -> Pipeline:
-        shared.ensure()
-        assert shared.connector is not None
+        if options.datasource_id is not None:
+            if registry is None:
+                raise RuntimeError("data sources are not enabled on this server")
+            shared.ensure_saver()
+            source = shared.for_datasource(registry, options.datasource_id)
+            connector, linker, workspace = source.connector, source.linker, options.datasource_id
+            # no governed metrics or curated examples exist for an uploaded dataset
+            semantic, fewshot = SemanticLayer([]), FewShotStore([])
+        else:
+            shared.ensure()
+            assert shared.connector is not None
+            connector, linker, workspace = shared.connector, shared.linker, "olist"
+            semantic, fewshot = default_layer(), FewShotStore.load()
         ledger = InMemoryFindingsLedger()
         memory = (  # workspace memory in Postgres; evidence is checked against this run's ledger
             MemoryManager(
@@ -92,23 +133,25 @@ def build_default_deps(api: ApiSettings, core: Settings | None = None) -> ApiDep
         model_factory("probe")  # fail early on missing LLM settings
         return build_pipeline(
             run_id=run_id,
-            connector=shared.connector,
+            connector=connector,
             chat_model_factory=model_factory,
             artifact_store=artifacts,
             plan_repo=PostgresPlanRepository(sf),
             sink=sink,
             checkpointer=shared.saver,
-            budgets=BudgetConfig(**options.model_dump(exclude_none=True)),
-            linker=shared.linker,
-            semantic=default_layer(),
-            fewshot=FewShotStore.load(),
+            budgets=BudgetConfig(
+                **options.model_dump(exclude_none=True, exclude={"datasource_id"})
+            ),
+            linker=linker,
+            semantic=semantic,
+            fewshot=fewshot,
             clarification=True,
             interactive=True,
             cancel_check=runs.is_cancel_requested,
             config=pipeline_config,
             ledger=ledger,
             memory=memory,
-            memory_workspace_id="olist",
+            memory_workspace_id=workspace,
             agent_repo=agents,
         )
 
@@ -118,6 +161,7 @@ def build_default_deps(api: ApiSettings, core: Settings | None = None) -> ApiDep
         sink=sink,
         artifacts=artifacts,
         agents=agents,
+        datasources=registry,
         on_shutdown=shared.close,
     )
 

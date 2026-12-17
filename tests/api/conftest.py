@@ -61,7 +61,9 @@ class Env:
             artifact_store=self.artifacts,
             sink=self.sink,
             checkpointer=self.checkpointer,
-            budgets=BudgetConfig(**options.model_dump(exclude_none=True)),
+            budgets=BudgetConfig(
+                **options.model_dump(exclude_none=True, exclude={"datasource_id"})
+            ),
             cancel_check=self.runs.is_cancel_requested,
             clarification=self.clarify,
             interactive=True,

@@ -20,6 +20,8 @@ class RunOptions(BaseModel):
     max_steps: int | None = Field(default=None, ge=1, le=200)
     max_tokens: int | None = Field(default=None, ge=1_000, le=2_000_000)
     max_seconds: float | None = Field(default=None, gt=0, le=3600)
+    # an uploaded data source (`POST /datasources`); absent = the server's built-in dataset
+    datasource_id: str | None = Field(default=None, pattern=r"^ds_[0-9a-f]{12}$")
 
 
 class CreateRunRequest(BaseModel):

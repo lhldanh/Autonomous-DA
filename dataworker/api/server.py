@@ -15,6 +15,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from starlette.background import BackgroundTask
 
+from dataworker.api.datasource_routes import UPLOAD_PATH, install_datasource_routes
 from dataworker.api.errors import ApiError, install_error_handlers
 from dataworker.api.memory_routes import install_memory_routes
 from dataworker.api.models import (
@@ -64,6 +65,7 @@ def create_app(
             deps.on_shutdown()
 
     app = FastAPI(title="DataWorker API", version="0.1.0", lifespan=lifespan)
+    datasources_on = deps.datasources is not None and not cfg.demo_replay_only
     app.state.service = service
     app.state.stream_slots = slots
     install_error_handlers(app)
@@ -71,8 +73,12 @@ def create_app(
         app.add_middleware(
             CORSMiddleware,
             allow_origins=origins,
-            allow_methods=["GET", "POST", "OPTIONS"],
-            allow_headers=["Content-Type", "Last-Event-ID"],
+            allow_methods=["GET", "POST", "OPTIONS", *(["DELETE"] if datasources_on else [])],
+            allow_headers=[
+                "Content-Type",
+                "Last-Event-ID",
+                *(["X-Datasources-Token"] if datasources_on else []),
+            ],
             allow_credentials=False,
             max_age=600,
         )
@@ -83,8 +89,15 @@ def create_app(
     body_cap = cfg.max_request_bytes
     if not cfg.demo_replay_only:
         body_cap = max(body_cap, 4 * cfg.max_objective_chars + 4096)
-    app.add_middleware(BodyLimitMiddleware, max_bytes=body_cap)
+    upload_limits = (
+        {UPLOAD_PATH: cfg.datasources_max_upload_bytes + 65_536} if datasources_on else None
+    )
+    app.add_middleware(BodyLimitMiddleware, max_bytes=body_cap, path_limits=upload_limits)
     app.add_middleware(SecurityHeadersMiddleware, csp=console_csp(cfg.csp_connect_src_list))
+
+    if datasources_on:
+        assert deps.datasources is not None
+        install_datasource_routes(app, deps.datasources, cfg)
 
     # --- helpers ---
     def writable(request: Request) -> None:
@@ -128,6 +141,13 @@ def create_app(
                 f"objective is {len(body.objective)} characters; the limit is "
                 f"{cfg.max_objective_chars}",
             )
+        if body.options.datasource_id is not None:
+            try:
+                if deps.datasources is None:
+                    raise LookupError
+                deps.datasources.get(body.options.datasource_id)
+            except LookupError:
+                raise ApiError(404, "datasource_not_found", "no such data source") from None
         if (retry := limiter.hit(client_key(request))) is not None:
             raise ApiError(
                 429,
