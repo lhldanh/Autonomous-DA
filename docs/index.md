@@ -32,6 +32,7 @@ is really wired and measured). The project overview is the [README](../README.md
 - [repair-loop.md](repair-loop.md): SQL repair and escalation
 - [sql-safety.md](sql-safety.md): SQL guard, SafeExecutor and the four defence layers
 - [olist.md](olist.md): the Olist dataset, licence, loading into PostgreSQL
+- [compose.md](compose.md): API image, Compose services, volumes, health checks
 - [nyc-taxi.md](nyc-taxi.md): NYC Yellow Taxi year as a partitioned scale benchmark, scan metrics, Spark settings
 
 ## Context, verification and memory

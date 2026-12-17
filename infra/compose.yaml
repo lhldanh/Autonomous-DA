@@ -23,9 +23,12 @@ services:
     environment:
       DATABASE_URL: postgresql+psycopg://dataworker:dataworker@postgres:5432/dataworker
     ports:
-      - "7860:7860"
+      - "${API_PORT:-7860}:7860"
+    volumes:
+      - appdata:/data
     depends_on:
       postgres:
         condition: service_healthy
 volumes:
   pgdata:
+  appdata:
