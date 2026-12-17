@@ -127,7 +127,9 @@ that calls tools is off.
 | `llm_max_concurrency` | 4 (on) | `--llm-concurrency N` | in-flight provider requests through one shared `LlmCallQueue`; 0 = no queue (also `llm_requests_per_minute`, `llm_tokens_per_minute`, `llm_queue_max_wait_s`) |
 | `memory` | **off** | `--memory` / `--no-memory` | builds a default in-memory `MemoryManager` when `memory=` is not passed |
 | `reflect` | **off** | `--reflect` / `--no-reflect` | builds a `Reflector` (one LLM call, caller label `reflect`) when `reflect=` is not passed |
-| `verifier_agent` | off | `--verifier-agent` | reserved placeholder; logs a warning, no effect until the verifier agent is merged |
+| `verifier_agent` | off | `--verifier-agent` | builds the isolated verifier agent (model caller `verifier`); a contradicted claim triggers a replan (docs/verification.md) |
+| `critic` | off | `--critic` | builds the L2 `LlmCritic` (caller `critic`) when `critic=` is not passed |
+| `verify_step` / `verify_finding` / `verify_report` | on | `--no-verify-step` ... | verification levels for ablation: L1 checks, critic + verifier, L3 report audit; a skipped level emits a `verification_skipped` event |
 
 Objects passed to `build_pipeline` (`memory=`, `reflect=`, `ledger=`, ...) always win; the flags only
 decide whether to build a default one. The CLI and API runtimes pass a Postgres-backed manager
@@ -145,7 +147,7 @@ What the config switches on, and what stays a separate decision:
 | Fan-out (ADA-183/187/191) | **opt-in** (`fanout`); single-agent stays the default |
 | Toolset registry (ADA-150) | used by fan-out investigators (`build_registry` per investigator, `record_finding` into the investigator's private ledger). `execute_python` answers "unavailable" unless `sandbox=` is passed; neither runtime passes one |
 | Memory, Reflect | **opt-in** (`memory`, `reflect`) |
-| Verification | unchanged: L1 and L3 always, L2 only with `critic=`. No config flag; the verifier agent is a placeholder |
+| Verification | L1, L3 on by default, L2 only with `critic=` / `critic`; each level has an ablation flag; the verifier agent is opt-in (`verifier_agent`) |
 
 ### Fan-out in the pipeline (ADA-191)
 

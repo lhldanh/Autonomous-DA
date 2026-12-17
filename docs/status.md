@@ -72,8 +72,8 @@ page is written. Those two areas are described only as documented at `master`; a
 
 - The report is assembled deterministically from results; a model does not write narrative.
 - The default path is single-agent: steps run one at a time. Fan-out, memory and reflect are opt-in
-  and have only been run offline with scripted models; `verifier_agent` is a reserved flag with no
-  effect.
+  and have only been run offline with scripted models; `verifier_agent` builds the isolated verifier
+  agent (offline-tested only).
 - Explore lists tables only; profiling and value probes are not part of the default run.
 - Artifacts are local files; resuming on another machine will not find them.
 - Retrieval, linking and few-shot are Olist-specific (descriptions, metric definitions).

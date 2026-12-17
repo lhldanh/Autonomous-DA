@@ -208,7 +208,7 @@ R reporter). `tests/tools/test_toolset.py` regenerates both tables and fails if 
 | `record_finding` | reporting | free | writes | - | - | - | - | I | - | - |
 | `materialize_rollup` | rollup | expensive | writes | - | - | I | - | I | - | - |
 | `describe_schema` | sql | free | read | - | - | PI | PI | PI | - | - |
-| `execute_sql` | sql | moderate | read | - | - | I | - | I | I | - |
+| `execute_sql` | sql | moderate | read | - | - | IV | - | IV | IV | - |
 | `list_tables` | sql | free | read | - | - | PI | PI | - | - | - |
 | `sample_table` | sql | cheap | read | - | - | I | - | - | - | - |
 | `adjust_p_values` | stats | cheap | read | - | - | - | - | IV | IV | - |
@@ -227,7 +227,7 @@ eval below also measures the prompt size of these menus.
 |-------|---|---|---|---|---|---|---|
 | planner | 3 | 2 | 8 | 8 | 3 | 1 | 1 |
 | investigator | 3 | 2 | 15 | 8 | 20 | 17 | 4 |
-| verifier | 1 | 1 | 5 | 1 | 14 | 16 | 3 |
+| verifier | 1 | 1 | 6 | 1 | 15 | 17 | 3 |
 | reporter | 1 | 1 | 2 | 1 | 4 | 3 | 4 |
 <!-- menu-sizes:end -->
 

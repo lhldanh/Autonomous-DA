@@ -396,7 +396,9 @@
         "rejected": {},
         "empty_results": [],
         "unreadable": [],
-        "critic": false
+        "critic": false,
+        "verifier": false,
+        "skipped_levels": []
       },
       "payload_truncated": false,
       "input_tokens": null,

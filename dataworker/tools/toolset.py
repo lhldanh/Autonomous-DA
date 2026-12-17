@@ -71,7 +71,7 @@ ALLOWLIST: dict[str, Allow] = {
     # data
     "sample_table": _a((INV,), (EXP,)),
     "explain_query": _a((INV, PLN), (EXP, PLA, EXE)),
-    "execute_sql": _a((INV,), (EXP, EXE, VFY)),
+    "execute_sql": _a((INV, VER), (EXP, EXE, VFY)),
     "count_rows_where": _a((INV, VER), (EXP, VFY)),
     "distinct_values": _a((INV, VER), (EXP, VFY)),
     "materialize_rollup": _a((INV,), (EXP, EXE)),

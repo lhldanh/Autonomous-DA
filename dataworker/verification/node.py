@@ -100,11 +100,14 @@ def make_verify_node(
     question: Question | None = None,
     config: CheckConfig | None = None,
     on_result: Callable[[FindingVerification], None] | None = None,
+    l1: bool = True,
 ) -> Node:
     """Build the verify node for one run (it carries the run id, which the state does not).
 
     `question` defaults to the objective in state; `critic=None` runs L1 only (the L2 ablation).
-    `on_result` receives every `FindingVerification`, e.g. to keep it for the report phase."""
+    `on_result` receives every `FindingVerification`, e.g. to keep it for the report phase.
+    `l1=False` skips the deterministic checks (the step-level ablation): every finding then
+    passes L1 with no results, whatever its evidence."""
     passed: set[str] = set()
     rejected: set[str] = set()
 
@@ -122,15 +125,19 @@ def make_verify_node(
                 errors.append(f"finding {ref.id} is not in the ledger")
                 continue
             artifacts, _ = load_artifacts(store, list(finding.evidence_artifact_ids))
-            l1 = verify_deterministic(finding, artifacts, config=config)
+            l1_report = (
+                verify_deterministic(finding, artifacts, config=config)
+                if l1
+                else VerificationReport(finding_id=finding.id, results=[])
+            )
             crit = None
-            if critic is not None and l1.passed:
+            if critic is not None and l1_report.passed:
                 try:
                     crit = critic.review(build_critic_input(q, finding.claim, artifacts))
                     tokens += crit.tokens_used
                 except Exception as exc:  # an unavailable critic must not sink the run
                     errors.append(f"critic failed for {ref.id}: {type(exc).__name__}: {exc}")
-            v = combine(l1, crit)
+            v = combine(l1_report, crit)
             results.append(v)
             if v.severity is Severity.FAIL:
                 rejected.add(ref.id)

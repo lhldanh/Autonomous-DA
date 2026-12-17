@@ -26,6 +26,7 @@ from typing import Any
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import BaseMessage
 
+from dataworker.agents import AgentRunRepository
 from dataworker.clarify import ClarifiedObjective, load_clarified_objective
 from dataworker.connectors import Connector
 from dataworker.db.models import EventType
@@ -47,6 +48,7 @@ from dataworker.pipeline.events import (
     EVENT_FINAL_REPORT,
     EVENT_RUN_STARTED,
     EVENT_SCHEMA_EXPLORED,
+    EVENT_VERIFICATION_SKIPPED,
     EVENT_VERIFIED,
     MAX_REPORT_IN_EVENT,
     PIPELINE_NODE,
@@ -84,6 +86,7 @@ from dataworker.text2sql import (
     parse_response,
 )
 from dataworker.text2sql.semantic import MetricDef
+from dataworker.tools import RunContext
 from dataworker.verification import (
     CheckConfig,
     FindingEvidence,
@@ -91,7 +94,12 @@ from dataworker.verification import (
     LlmCritic,
     Severity,
     load_artifacts,
-    make_verify_node,
+)
+from dataworker.verification.agent import (
+    VerificationBrief,
+    VerifiedFinding,
+    VerifierAgent,
+    make_verifier_node,
 )
 
 EXECUTE_NODE = "execute"
@@ -143,6 +151,14 @@ class PipelineParts:
     memory: MemoryManager | None = None  # workspace memory in the prompts; None = off
     memory_workspace_id: str | None = None
     memory_budget_tokens: int = 500
+    # verification levels: step = L1 checks, finding = L2 critic + verifier agent, report = L3
+    verify_step: bool = True
+    verify_finding: bool = True
+    verify_report: bool = True
+    verifier: VerifierAgent | None = None  # isolated verifier agent (PIPELINE_VERIFIER_AGENT)
+    verifier_ctx: RunContext | None = None  # the verifier's tool budget (needed with `verifier`)
+    verifier_brief: VerificationBrief | None = None
+    agents: AgentRunRepository | None = None  # the verifier's agent_run rows
     _full_schema: str | None = field(default=None, repr=False)
 
     @property
@@ -236,15 +252,23 @@ class PipelineNodes:
         # step id -> why verification rejected its last result (fed to the next attempt)
         self._feedback: dict[str, list[str]] = {}
         self._verifications: list[FindingVerification] = []
+        self._verified: list[VerifiedFinding] = []  # verifier-agent results of this round
         self._rejected_now: dict[str, str] = {}  # step id -> reason, for this verify round
-        self._verify_node = make_verify_node(
+        finding_level = parts.verify_finding
+        self._verify_node = make_verifier_node(
             run_id=parts.run_id,
             ledger=parts.ledger,
             store=parts.store,
-            critic=parts.critic,
+            verifier=parts.verifier if finding_level and parts.verifier_ctx else None,
+            run_ctx=parts.verifier_ctx,
+            critic=parts.critic if finding_level else None,
             sink=parts.sink,
             config=parts.check_config,
             on_result=self._verifications.append,
+            on_verified=self._verified.append,
+            brief=parts.verifier_brief,
+            agents=parts.agents,
+            l1=parts.verify_step,
         )
 
     # -- clarification result ------------------------------------------------------------
@@ -513,7 +537,9 @@ class PipelineNodes:
         """
         p = self.p
         self._verifications.clear()
+        self._verified.clear()
         self._rejected_now = {}
+        self._note_skipped_levels(state.budget.steps)
         result = self._verify_node(state)
         verdict = result.verdict or Verdict.PASS
         tree = p.repo.get_current(p.run_id)
@@ -531,6 +557,16 @@ class PipelineNodes:
                 reasons[step.id] = _clip("; ".join(msgs) or "rejected", 240)
             elif v.l1.warnings:
                 self._note_warnings(step, [f"{r.name}: {r.message}" for r in v.l1.warnings])
+        for vf in self._verified:  # the verifier agent contradicted the claim: reject the step
+            step = by_artifact.get(vf.finding_id) or self._step_of_finding(
+                vf.finding_id, by_artifact
+            )
+            if step is not None and vf.contradicted and vf.verifier is not None:
+                reasons.setdefault(
+                    step.id, _clip("verifier: " + "; ".join(vf.verifier.reasons[:2]), 240)
+                )
+        if reasons and any(vf.contradicted for vf in self._verified):
+            verdict = Verdict.REPLAN  # a contradicted claim means the approach needs revising
 
         if verdict is Verdict.RETRY_EXECUTE:
             for sid, why in reasons.items():
@@ -561,12 +597,44 @@ class PipelineNodes:
                 "rejected": reasons,
                 "empty_results": [e.step.id for e in evidence if e.empty],
                 "unreadable": missing,
-                "critic": p.critic is not None,
+                "critic": p.critic is not None and p.verify_finding,
+                "verifier": p.verifier is not None and p.verify_finding,
+                "skipped_levels": self._skipped_levels(),
             },
         )
         if verdict is not result.verdict:
             return result.model_copy(update={"verdict": verdict})
         return result
+
+    def _skipped_levels(self) -> list[str]:
+        p = self.p
+        return [
+            name
+            for name, on in (
+                ("step", p.verify_step),
+                ("finding", p.verify_finding),
+                ("report", p.verify_report),
+            )
+            if not on
+        ]
+
+    def _note_skipped_levels(self, round_: int, *, report: bool = False) -> None:
+        """Ablation: say in the event stream which verification level did not run."""
+        p = self.p
+        levels = ["report"] if report else [n for n in self._skipped_levels() if n != "report"]
+        for level in levels:
+            emit(
+                p.sink,
+                p.run_id,
+                EventType.TOOL_RESULT,
+                "verify" if not report else "report",
+                {
+                    "kind": EVENT_VERIFICATION_SKIPPED,
+                    "level": level,
+                    "reason": "disabled by config",
+                },
+                key=f"verify:skipped:{level}:{round_}",
+            )
 
     def _step_of_finding(
         self, finding_id: str, by_artifact: Mapping[str, PlanStep]
@@ -624,6 +692,9 @@ class PipelineNodes:
         """L3: every figure in the findings must trace to a stored result. Returns caveats for
         the unsupported ones and a one-line coverage summary (None when nothing is quantified)."""
         p = self.p
+        if not p.verify_report:
+            self._note_skipped_levels(0, report=True)
+            return [], None
         items: list[FindingEvidence] = []
         shown = {e.artifact_id for e in evidence}
         for finding in p.ledger.list(p.run_id):
