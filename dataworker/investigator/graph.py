@@ -35,6 +35,7 @@ from langchain_core.runnables import RunnableConfig
 from langchain_core.runnables.config import merge_configs
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.message import add_messages
+from pydantic import BaseModel
 
 from dataworker.context.events import history_context_payload
 from dataworker.db.models import EventType
@@ -45,6 +46,8 @@ from dataworker.events import (
     instrument_node,
     run_id_from_config,
 )
+from dataworker.execution.cancel import checkpoint as cancel_checkpoint
+from dataworker.execution.cancel import current_token
 from dataworker.investigator.compaction import (
     TokenCounter,
     compact_messages_with_stats,
@@ -60,17 +63,34 @@ from dataworker.investigator.state import (
 )
 from dataworker.investigator.tools import RECORD_FINDING
 from dataworker.orchestrator.state import FindingRef, merge_findings
-from dataworker.tools.gateway import PolicyGateway
+from dataworker.tools.context import RunContext
+from dataworker.tools.gateway import HookDenial, PolicyGateway
 from dataworker.tools.langgraph_adapter import RunContextFor, make_tool_node, to_structured_tools
 from dataworker.tools.results import ToolError, ToolErrorCode
 from dataworker.tools.retrieval import DEFAULT_CORE, ToolRetriever, narrow_tools
-from dataworker.tools.spec import Agent, Phase
+from dataworker.tools.spec import Agent, Phase, ToolSpec
 
 MODEL_NODE = "investigator.model"
 TOOLS_NODE = "investigator.tools"
 INVOCATION_KEY = "investigator_invocation"
 EVENT_TOOL_NARROWING = "tool_narrowing"
 _STEP_STRIDE = 10_000
+CANCELLED_CODE = "investigator_cancelled"
+
+
+def cancel_hook(spec: ToolSpec, args: BaseModel, ctx: RunContext) -> HookDenial | None:
+    """Gateway hook: once this investigator's cancel token is set, every further tool call is
+    refused, so the calls of one model reply stop at the first cancelled one (checked between
+    tool calls). The loop itself stops at the next checkpoint."""
+    token = current_token()
+    if token is None or not token.cancelled:
+        return None
+    return HookDenial(
+        CANCELLED_CODE,
+        "This investigation was cancelled.",
+        repairable=False,
+        hint="Stop now and give your final answer.",
+    )
 
 
 class InvestigatorState(TypedDict, total=False):
@@ -183,7 +203,7 @@ def build_investigator(
     cfg = config or InvestigatorConfig()
     # The SQL-call cap is per investigator: a private copy of the (possibly shared) gateway.
     sql_limit = SqlCallLimit(cfg.max_sql_calls)
-    gateway = gateway.with_hooks(sql_limit)
+    gateway = gateway.with_hooks(cancel_hook, sql_limit)
     system = SystemMessage(render_system_prompt(phase=phase.value, max_steps=cfg.max_steps))
     all_tools = to_structured_tools(gateway, agent, phase, ctx_for)
     bound = model.bind_tools(all_tools)
@@ -219,6 +239,7 @@ def build_investigator(
     run_tools = make_tool_node(gateway, agent, phase, ctx_for)
 
     def model_node(state: InvestigatorState, config: RunnableConfig) -> dict[str, Any]:
+        cancel_checkpoint()  # before building the prompt and before the LLM call
         history = state.get("messages", [])
         compacted, stats = compact_messages_with_stats(
             history,
@@ -260,9 +281,11 @@ def build_investigator(
         return update
 
     def tools_node(state: InvestigatorState, config: RunnableConfig) -> dict[str, Any]:
+        cancel_checkpoint()  # before any tool of this reply runs
         last = state.get("messages", [None])[-1]
         assert isinstance(last, AIMessage)
         out: list[ToolMessage] = list(run_tools(dict(state), config)["messages"])
+        cancel_checkpoint()  # a call that was interrupted must not look like a normal result
         # A malformed call still needs an answer or the provider rejects the next request.
         for bad in last.invalid_tool_calls:
             err = ToolError(

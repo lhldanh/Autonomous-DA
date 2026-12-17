@@ -25,6 +25,7 @@ from dataworker.connectors.base import Connector, ConnectorError, QueryResult
 from dataworker.connectors.typing import coerce_rows, column_kind, decimal_spec
 from dataworker.execution.artifacts import ArtifactStore, Provenance
 from dataworker.execution.cache import SqlResultCache
+from dataworker.execution.cancel import Cancelled, CancelReason, current_token
 from dataworker.execution.cost import CostGate
 from dataworker.execution.errors import (
     ExecutionError,
@@ -274,11 +275,23 @@ class SafeExecutor:
 
         started_at = dt.datetime.now(dt.UTC)
         t0 = time.monotonic()
+        token = current_token()
         try:
-            result = self.connector.execute_query(
-                normalized, max_rows=cap, timeout_s=timeout, query_id=query_id
-            )
+            # An investigator's cancel token (user cancel, timeout, budget, replan) cancels the
+            # query at the connector (Spark: its job group) instead of leaving it to finish.
+            with (
+                token.track("sql", query_id, lambda: self.connector.cancel_query(query_id))
+                if token is not None
+                else contextlib.nullcontext()
+            ):
+                result = self.connector.execute_query(
+                    normalized, max_rows=cap, timeout_s=timeout, query_id=query_id
+                )
+        except Cancelled:
+            raise
         except ConnectorError as exc:
+            if token is not None and token.cancelled:
+                raise Cancelled(token.reason or CancelReason.USER, "query cancelled") from exc
             raise from_connector_error(exc) from exc
         except BaseException as exc:
             # Do not leave an orphan query running if we are interrupted or the connector broke.

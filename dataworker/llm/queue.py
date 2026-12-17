@@ -11,7 +11,9 @@ investigators) so they respect the provider's limits together instead of each re
   with full jitter), pauses *all* admissions for that long (the limit is shared) and retries. The
   backoff sleep happens outside the slot. Other transient errors are left to the caller's retry.
 * Waiting is bounded (``max_wait_s`` -> :class:`LlmQueueTimeout`) and cancellable
-  (``cancel_run`` drops that run's waiting calls with :class:`LlmQueueCancelled`).
+  (``cancel_run`` drops that run's waiting calls with :class:`LlmQueueCancelled`;
+  ``cancel_agent`` does the same for one agent run, so one investigator that timed out or was
+  cancelled loses its queued calls while its siblings' calls carry on).
 
 Threads only (the codebase is sync). The clock, sleep, RNG and condition wait are injectable so
 tests need no real time. See ``docs/llm-queue-and-cost.md``.
@@ -55,9 +57,11 @@ class LlmQueueTimeout(LLMError):
 class LlmQueueCancelled(LLMError):
     """The run was cancelled while this call was waiting (or before it started)."""
 
-    def __init__(self, run_id: str) -> None:
-        super().__init__(f"run {run_id!r} was cancelled; LLM call dropped")
+    def __init__(self, run_id: str, agent_id: str | None = None) -> None:
+        who = f"agent {agent_id!r} of run {run_id!r}" if agent_id else f"run {run_id!r}"
+        super().__init__(f"{who} was cancelled; LLM call dropped")
         self.run_id = run_id
+        self.agent_id = agent_id
 
 
 class Priority(IntEnum):
@@ -140,6 +144,7 @@ class _Ticket:
     caller: str
     priority: int
     est_tokens: int
+    agent_id: str | None = None
 
 
 @dataclass(slots=True)
@@ -259,6 +264,7 @@ class LlmCallQueue:
         self._active = 0
         self._blocked_until = 0.0  # global pause after a 429
         self._cancelled: set[str] = set()
+        self._cancelled_agents: dict[str, str] = {}  # agent_run id -> run id
         now = clock()
         cfg = self.config
         self._req = _Bucket(cfg.requests_per_minute, now) if cfg.requests_per_minute else None
@@ -276,18 +282,20 @@ class LlmCallQueue:
         priority: int | None = None,
         est_tokens: int = 0,
         actual_tokens: Callable[[T], int | None] | None = None,
+        agent_id: str | None = None,
     ) -> T:
         """Run ``fn`` (one provider request) under the queue's limits.
 
         Retries 429/503 up to ``config.retry.max_attempts`` (then ``LLMRetryExhausted``); any
         other exception propagates unchanged. ``actual_tokens(result)`` trues up the token bucket.
+        ``agent_id`` (an ``agent_run`` id) tags the call so ``cancel_agent`` can drop it.
         """
         prio = priority_for_caller(caller) if priority is None else priority
         policy = self.config.retry
         attempt = 0
         while True:
             attempt += 1
-            waited = self._admit(run_id, caller, prio, est_tokens)
+            waited = self._admit(run_id, caller, prio, est_tokens, agent_id)
             try:
                 result = fn()
             except Exception as exc:
@@ -318,9 +326,23 @@ class LlmCallQueue:
             self._cancelled.add(run_id)
             self._cond.notify_all()
 
+    def cancel_agent(self, agent_id: str, run_id: str = "") -> None:
+        """Drop this agent run's waiting calls and refuse its future ones until ``clear_agent``
+        (or ``clear_run`` of ``run_id``). Other agents of the same run are not affected. A call
+        already sent to the provider is not interrupted; it finishes and its result is unused."""
+        with self._cond:
+            self._cancelled_agents[agent_id] = run_id
+            self._cond.notify_all()
+
+    def clear_agent(self, agent_id: str) -> None:
+        with self._cond:
+            self._cancelled_agents.pop(agent_id, None)
+
     def clear_run(self, run_id: str) -> None:
         with self._cond:
             self._cancelled.discard(run_id)
+            for agent in [a for a, r in self._cancelled_agents.items() if r == run_id]:
+                del self._cancelled_agents[agent]
 
     def stats(self) -> dict[str, Any]:
         with self._cond:
@@ -367,14 +389,26 @@ class LlmCallQueue:
             delay = max(delay, self._tok.wait_for(ticket.est_tokens, now))
         return delay
 
-    def _admit(self, run_id: str, caller: str, priority: int, est_tokens: int) -> float:
+    def _is_cancelled(self, run_id: str, agent_id: str | None) -> bool:
+        return run_id in self._cancelled or (
+            agent_id is not None and agent_id in self._cancelled_agents
+        )
+
+    def _admit(
+        self,
+        run_id: str,
+        caller: str,
+        priority: int,
+        est_tokens: int,
+        agent_id: str | None = None,
+    ) -> float:
         cfg = self.config
         with self._cond:
-            if run_id in self._cancelled:
+            if self._is_cancelled(run_id, agent_id):
                 self._stats.cancelled += 1
-                raise LlmQueueCancelled(run_id)
+                raise LlmQueueCancelled(run_id, agent_id)
             self._seq += 1
-            ticket = _Ticket(self._seq, run_id, caller, priority, est_tokens)
+            ticket = _Ticket(self._seq, run_id, caller, priority, est_tokens, agent_id)
             self._lanes.setdefault(priority, deque()).append(ticket)
             depth = self._depth()
             self._stats.max_depth = max(self._stats.max_depth, depth)
@@ -384,10 +418,17 @@ class LlmCallQueue:
             try:
                 while True:
                     now = self._clock()
-                    if run_id in self._cancelled:
+                    if self._is_cancelled(run_id, agent_id):
                         self._stats.cancelled += 1
-                        self._emit("cancelled", run_id, caller, priority, wait_s=now - start)
-                        raise LlmQueueCancelled(run_id)
+                        self._emit(
+                            "cancelled",
+                            run_id,
+                            caller,
+                            priority,
+                            wait_s=now - start,
+                            agent_id=agent_id,
+                        )
+                        raise LlmQueueCancelled(run_id, agent_id)
                     delay = None
                     if self._head() is ticket:
                         delay = self._delay_for(ticket, now)

@@ -37,7 +37,11 @@ What it does, per attempt:
 - **Bounded wait**: waiting longer than `LLM_QUEUE_MAX_WAIT_S` (default 120) raises
   `LlmQueueTimeout`. It is final (not retried) and shows up as a failed `UsageEvent`.
 - **Cancellation**: `cancel_run(run_id)` wakes and drops that run's waiting calls and refuses its
-  new ones until `clear_run(run_id)`. A request already on the wire is not interrupted.
+  new ones until `clear_run(run_id)`. `cancel_agent(agent_run_id)` does the same for one agent
+  run (calls are tagged with `call(..., agent_id=...)`; `ManagedChatModel` uses the ambient
+  `agent_scope`), so a timed-out investigator loses its queued calls while its siblings' calls
+  continue (`clear_agent`, or `clear_run`, lifts it). A request already on the wire is not
+  interrupted.
 - **Metrics**: `on_event` receives plain dicts (`{"kind": "llm_queue", "outcome":
   "completed|rate_limited|timeout|cancelled", "wait_s", "attempt", "queue_depth", "run_id", ...}`)
   ready to be written as run events; `stats()` has the aggregates.

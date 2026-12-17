@@ -111,16 +111,48 @@ exception, timeout), `cancelled`.
 
 ## Cancellation
 
-The run's cancel signal (`cancel_check`, e.g. `RunManager.is_cancel_requested`) is polled while
-investigators run and checked between waves. On cancel: queued investigators never start, running
-ones get their stop event set (the subgraph raises `RunCancelled` at its next node boundary),
-every unfinished agent run is finalized `cancelled`, steps they were running return to `pending`
-(so a resume can run them), the orchestrator row is `cancelled`, the pool is joined and the node
-raises `RunCancelled`, which `RunManager.run_graph` already turns into a cancelled run.
+Every investigator has one cancel token (`dataworker/execution/cancel.py`, `AgentContext.token`;
+`ctx.stop` is its event). It is set, first reason wins, by:
 
-Timeouts use the same stop event. Python threads cannot be killed: a runner that never honours
-the stop event is abandoned after `stop_grace_s` (the agent run is finalized `failed`, "did not
-stop") and its thread exits whenever the call returns. The default runner always honours it.
+| reason | set when |
+| --- | --- |
+| `user` | the run's cancel signal (`cancel_check`, e.g. `RunManager.is_cancel_requested`) fires |
+| `timeout` | the investigator used its time share (`share_timeout`) |
+| `budget` | the wave's time pool is spent while it still runs |
+| `replan` | the orchestrator calls `FanOut.cancel_investigation(step_id, reason)` (thread-safe; only that investigator's token is set, siblings carry on) |
+
+While a runner runs, its token is the ambient `current_token()` (a `ContextVar`, like
+`agent_scope`), so nothing between the fan-out and the work needs a new parameter. Setting it:
+
+- cancels the in-flight query: `SafeExecutor` registers `connector.cancel_query(query_id)` for the
+  duration of `execute_query` (Spark: the job group), and the interrupted call raises
+  `Cancelled`. `cancel_query` used to run only on the executor's own timeout;
+- kills a running sandbox call: `LocalSubprocessSandbox` and `DockerSandbox` register their kill
+  (process group / `docker kill`) and also poll the token, and return `ErrorKind.CANCELLED`
+  (tool error `python_cancelled`), never a crash or OOM;
+- drops that agent's queued LLM calls: `ManagedChatModel` tags each queue call with the
+  `agent_run` id and registers `LlmCallQueue.cancel_agent(agent_run_id)` on the token. Waiting
+  calls of that agent raise `LlmQueueCancelled`; other agents' calls are untouched
+  (`cancel_run` still drops a whole run). A request already sent to the provider is not
+  interrupted;
+- stops the loop cooperatively: the investigator checks the token before each LLM call
+  (`model` node), before the tools of a reply run and after they return, and the gateway hook
+  `cancel_hook` refuses each further tool call with `investigator_cancelled` (so the calls of one
+  reply stop at the first cancelled one). Outside a fan-out there is no token and nothing changes.
+
+After a user cancel: queued investigators never start, every unfinished agent run is finalized
+`cancelled`, steps they were running return to `pending` (so a resume can run them), the
+orchestrator row is `cancelled`, the pool is joined and the node raises `RunCancelled`, which
+`RunManager.run_graph` already turns into a cancelled run. A `timeout` fails the agent run (and
+the step, so replan/retry logic sees it); `budget` and `replan` cancel it and put the step back
+to `pending`.
+
+Python threads cannot be killed: a runner that never honours its token (and does no interruptible
+work) is still abandoned after `stop_grace_s` (the agent run is finalized `failed`, "did not
+stop") and its thread exits whenever the call returns. The default runner honours it.
+
+Each cancelled or timed-out investigator emits `investigator_cancelled` (see Events) with the
+reason and what was interrupted.
 
 ## Replan
 
@@ -158,7 +190,12 @@ pipeline the planner sees its generic reason for `hypothesis_refuted` and
 
 All use `EventType.TOOL_RESULT`, node `execute`, and a payload `kind` (no new enum values):
 `fan_out_started` and `fan_out_collected` (tagged with the orchestrator agent run),
-`investigator_started` and `investigator_finished` (tagged with the investigator's agent run).
+`investigator_started`, `investigator_finished` and `investigator_cancelled` (tagged with the
+investigator's agent run). `investigator_cancelled` is emitted just before `investigator_finished`
+for an investigator stopped by its token: `reason` (`user|timeout|budget|replan`), `status`,
+`started` (false when it never left the queue), `interrupted` (the operations the token reached:
+`[{kind: sql|python, target: query id or sandbox id, ok}]`) and `abandoned` (the thread ignored
+the stop).
 `fan_out_started` is emitted each time investigators are started (several per wave when there are
 more steps than `max_parallel`), listing the agent runs just created; `hypothesis_refuted` comes
 from the verify wrapper.
