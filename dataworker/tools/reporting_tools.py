@@ -7,6 +7,7 @@ the calling run; nothing is resolved from paths.
 
 from __future__ import annotations
 
+from collections.abc import Collection
 from typing import Literal
 
 from pydantic import BaseModel, Field
@@ -17,6 +18,13 @@ from dataworker.investigator.ledger import (
     Finding,
     FindingsLedger,
     finding_id,
+)
+from dataworker.memory.suggestions import (
+    MAX_MEMORY_IDS,
+    MAX_SUGGESTIONS,
+    MemoryId,
+    MemorySuggestion,
+    resolve_finding_memory,
 )
 from dataworker.orchestrator.phases import Phase
 from dataworker.orchestrator.state import MAX_CLAIM
@@ -45,6 +53,16 @@ class RecordFindingArgs(StrictArgs):
     )
     caveat: str | None = Field(
         default=None, max_length=MAX_CAVEAT, description="Main limitation of the claim, if any."
+    )
+    memory_ids: list[MemoryId] = Field(
+        default_factory=list,
+        max_length=MAX_MEMORY_IDS,
+        description="ids of the memories in your brief that the claim rests on (empty if none).",
+    )
+    memory_suggestions: list[MemorySuggestion] = Field(
+        default_factory=list,
+        max_length=MAX_SUGGESTIONS,
+        description="Optional structured notes worth remembering (own words, never pasted data).",
     )
 
 
@@ -84,7 +102,11 @@ class CiteEvidenceResult(BaseModel):
 
 
 def register_reporting_tools(
-    registry: ToolRegistry, access: ArtifactAccess, ledger: FindingsLedger
+    registry: ToolRegistry,
+    access: ArtifactAccess,
+    ledger: FindingsLedger,
+    *,
+    brief_memory_ids: Collection[str] = (),
 ) -> None:
     def record_finding(args: RecordFindingArgs, ctx: ToolCallContext) -> RecordFindingResult:
         if len(set(args.evidence_artifact_ids)) != len(args.evidence_artifact_ids):
@@ -112,6 +134,10 @@ def register_reporting_tools(
                     hint="Use 'medium' and state the cap in `caveat`, or re-run the query "
                     "so that it fits the cap (aggregate in SQL).",
                 )
+        memory_ids, suggestions, mem_warnings = resolve_finding_memory(
+            args.memory_ids, args.memory_suggestions, brief_memory_ids
+        )
+        warnings.extend(mem_warnings)
         fid = finding_id(ctx.run_id, ctx.call_id)
         added = ledger.add(
             Finding(
@@ -121,6 +147,8 @@ def register_reporting_tools(
                 evidence_artifact_ids=args.evidence_artifact_ids,
                 caveat=args.caveat,
                 confidence=args.confidence,
+                memory_ids=memory_ids,
+                memory_suggestions=suggestions,
                 agent=ctx.agent,
                 phase=ctx.phase.value,
             )

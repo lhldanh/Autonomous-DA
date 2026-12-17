@@ -7,6 +7,8 @@ validates it, budgets it and logs it like any other.
 
 from __future__ import annotations
 
+from collections.abc import Collection
+
 from pydantic import BaseModel, ConfigDict, Field
 
 from dataworker.execution import ArtifactStore
@@ -21,6 +23,13 @@ from dataworker.investigator.ledger import (
     FindingStatus,
     Followup,
     finding_id,
+)
+from dataworker.memory.suggestions import (
+    MAX_MEMORY_IDS,
+    MAX_SUGGESTIONS,
+    MemoryId,
+    MemorySuggestion,
+    resolve_finding_memory,
 )
 from dataworker.orchestrator.state import MAX_CLAIM
 from dataworker.tools.registry import ToolRegistry
@@ -62,6 +71,18 @@ class RecordFindingArgs(BaseModel):
         "out different from what the plan assumed, say so in the caveat and include the tag "
         "'schema_assumption_invalid'.",
     )
+    memory_ids: list[MemoryId] = Field(
+        default_factory=list,
+        max_length=MAX_MEMORY_IDS,
+        description="ids of the memories in your brief that this claim rests on (empty if none). "
+        "A claim resting on a memory is re-checked against fresh evidence.",
+    )
+    memory_suggestions: list[MemorySuggestion] = Field(
+        default_factory=list,
+        max_length=MAX_SUGGESTIONS,
+        description="Optional notes worth remembering for later runs (structured, in your own "
+        "words, never pasted data). They are only suggestions; a reviewer decides.",
+    )
 
 
 class RecordFindingResult(BaseModel):
@@ -70,6 +91,7 @@ class RecordFindingResult(BaseModel):
     evidence_artifact_ids: list[str]
     recorded: bool  # False when the same call was replayed and the finding already existed
     status: FindingStatus = "supported"
+    warnings: list[str] = Field(default_factory=list)
 
 
 def _artifact_problem(store: ArtifactStore, run_id: str, artifact_id: str) -> str | None:
@@ -83,8 +105,15 @@ def _artifact_problem(store: ArtifactStore, run_id: str, artifact_id: str) -> st
 
 
 def register_finding_tools(
-    registry: ToolRegistry, ledger: FindingsLedger, artifacts: ArtifactStore
+    registry: ToolRegistry,
+    ledger: FindingsLedger,
+    artifacts: ArtifactStore,
+    *,
+    brief_memory_ids: Collection[str] = (),
 ) -> None:
+    """`brief_memory_ids`: the memories the investigator's brief showed; a finding may cite only
+    those (an id the brief did not show is ignored with a warning)."""
+
     def record_finding(args: RecordFindingArgs, ctx: ToolCallContext) -> RecordFindingResult:
         problems = [
             p
@@ -99,6 +128,9 @@ def register_finding_tools(
                 hint="Cite only artifact_id values returned by your own execute_sql or "
                 "sample_table calls in this run. Run the query first, then record the finding.",
             )
+        memory_ids, suggestions, warnings = resolve_finding_memory(
+            args.memory_ids, args.memory_suggestions, brief_memory_ids
+        )
         finding = Finding(
             id=finding_id(ctx.run_id, ctx.call_id),
             run_id=ctx.run_id,
@@ -108,6 +140,8 @@ def register_finding_tools(
             confidence=args.confidence,
             status=args.status,
             suggested_followups=list(dict.fromkeys(args.suggested_followups)),
+            memory_ids=memory_ids,
+            memory_suggestions=suggestions,
             agent=ctx.agent,
             phase=ctx.phase.value,
         )
@@ -118,6 +152,7 @@ def register_finding_tools(
             evidence_artifact_ids=finding.evidence_artifact_ids,
             recorded=added,
             status=finding.status,
+            warnings=warnings,
         )
 
     registry.register(

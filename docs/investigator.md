@@ -56,7 +56,7 @@ are unchanged, the stored state is shrunk as well, and digesting is idempotent.
 
 ## Findings ledger
 
-`record_finding(claim, evidence_artifact_ids, caveat, confidence, status, suggested_followups)` is a registered tool
+`record_finding(claim, evidence_artifact_ids, caveat, confidence, status, suggested_followups, memory_ids, memory_suggestions)` is a registered tool
 (`investigator/tools.py`, next to the ledger and not in `dataworker/tools`, because it needs the
 ledger and artifact store and `tools` must not depend on the investigator). Allowed for the
 investigator in explore, execute and verify. The gateway validates the arguments (claim at most

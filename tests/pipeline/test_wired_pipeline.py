@@ -255,7 +255,7 @@ def test_run_budget_exhaustion_produces_a_partial_report(world: World) -> None:
 def test_budget_for_only_some_steps_runs_those_and_reports_the_rest_as_not_executed(
     world: World,
 ) -> None:
-    budget = 6_000  # the plan and two investigators fit (a quarter stays reserved for the report)
+    budget = 7_000  # the plan and two investigators fit (a quarter stays reserved for the report)
     pipe = world.pipeline(budgets=BudgetConfig(max_tokens=budget))
     result = pipe.run(CASE.task.question)
     assert result.status == "succeeded" and result.report is not None

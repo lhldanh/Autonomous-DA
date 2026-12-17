@@ -126,6 +126,7 @@ that calls tools is off.
 | `scan_budget_bytes` | 50 GiB (on) | `--scan-budget-gib G` | estimated scan per run for investigator SQL (`ScanBudgetHook`; per query at most 10 GiB); 0 = off |
 | `llm_max_concurrency` | 4 (on) | `--llm-concurrency N` | in-flight provider requests through one shared `LlmCallQueue`; 0 = no queue (also `llm_requests_per_minute`, `llm_tokens_per_minute`, `llm_queue_max_wait_s`) |
 | `memory` | **off** | `--memory` / `--no-memory` | builds a default in-memory `MemoryManager` when `memory=` is not passed |
+| `brief_memory` / `brief_memory_tokens` / `brief_schema_tokens` | off / 600 / 2000 | env only (`PIPELINE_BRIEF_MEMORY`, ...) | approved memories in each investigator brief (needs `memory`); such an investigator loses `recall_memory`; schema slice budget of the brief (docs/agent-runs.md) |
 | `reflect` | **off** | `--reflect` / `--no-reflect` | builds a `Reflector` (one LLM call, caller label `reflect`) when `reflect=` is not passed |
 | `verifier_agent` | off | `--verifier-agent` | builds the isolated verifier agent (model caller `verifier`); a contradicted claim triggers a replan (docs/verification.md) |
 | `critic` | off | `--critic` | builds the L2 `LlmCritic` (caller `critic`) when `critic=` is not passed |

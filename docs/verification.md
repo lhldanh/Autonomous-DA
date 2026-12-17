@@ -165,6 +165,17 @@ re-derives the claim from the data instead of judging the investigator's work.
   (role `verifier`, parent: the orchestrator), tags its events with that `agent_run_id`, and maps
   `contradicted` to `Verdict.REPLAN` with an error the planner can read.
 - **Budgets**: tokens, steps and SQL calls are sub-limits of the verifier's own `AgentBudget`.
+- **Memory veto** (`verification/memory_veto.py`): the verifier never sees memory, so its
+  re-derivation is the fresh check of a claim that rests on a memory (`Finding.memory_ids`
+  non-empty). If that check completes and does not confirm the claim (`contradicted`, or
+  `inconclusive` for lack of reproduced numbers), `apply_memory_veto` makes the verdict
+  `contradicted` with a `memory_veto` reason (the verifier event carries `memory_veto: true`;
+  REPLAN follows as for any contradiction) and `propose_deprecation` emits one
+  `memory_deprecation_proposed` event per memory (node `verifier.memory`, ids only) and, when
+  `make_verifier_node(memory=, memory_workspace_id=)` is given, negative feedback through the
+  Memory Manager, which alone decides when a memory goes stale. A check that did not complete
+  (timeout, budget, error, invalid reply) is no evidence: no veto. It needs the verifier agent;
+  without it nothing re-derives the claim. Findings without memory ids are untouched.
 
 Tests: `tests/verification/test_agent.py` (scripted model, offline). Security view of the same
 agent: `docs/security.md`.

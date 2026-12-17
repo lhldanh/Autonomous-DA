@@ -154,6 +154,8 @@ def collect_reflect_input(
             claim=f.claim,
             evidence_artifact_ids=tuple(f.evidence_artifact_ids),
             caveat=f.caveat,
+            step_id=f.step_id,
+            memory_suggestions=tuple(f.memory_suggestions),
         )
         for f in ledger.list(run_id)
     )

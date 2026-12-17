@@ -14,6 +14,12 @@ from typing import Annotated, Literal, Protocol, runtime_checkable
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from dataworker.memory.suggestions import (
+    MAX_MEMORY_IDS,
+    MAX_SUGGESTIONS,
+    MemoryId,
+    MemorySuggestion,
+)
 from dataworker.orchestrator.state import MAX_CLAIM, FindingRef
 
 Confidence = Literal["low", "medium", "high"]
@@ -55,6 +61,13 @@ class Finding(BaseModel):
     suggested_followups: list[Followup] = Field(default_factory=list, max_length=MAX_FOLLOWUPS)
     usage: FindingUsage | None = None
     step_id: str | None = Field(default=None, max_length=64)  # plan step it answers, if known
+    # Memories (ids from the brief) the claim rests on: the verifier re-checks such a claim against
+    # fresh evidence and can veto the memory. Suggestions are candidates only the Memory Manager
+    # may turn into memory. Both optional, so older stored findings still load.
+    memory_ids: list[MemoryId] = Field(default_factory=list, max_length=MAX_MEMORY_IDS)
+    memory_suggestions: list[MemorySuggestion] = Field(
+        default_factory=list, max_length=MAX_SUGGESTIONS
+    )
 
     @model_validator(mode="after")
     def _evidence_required(self) -> Finding:

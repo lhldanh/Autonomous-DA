@@ -47,6 +47,7 @@ from dataworker.memory.models import (
     WriteContext,
     normalize_key,
 )
+from dataworker.memory.suggestions import MemorySuggestion, suggestion_candidate
 from dataworker.planning.planner import extract_json
 
 PROMPT_VERSION = "reflect-v1"
@@ -68,6 +69,9 @@ class FindingFact:
     claim: str
     evidence_artifact_ids: tuple[str, ...] = ()
     caveat: str | None = None
+    step_id: str | None = None
+    # what the investigator suggested (already structured; re-screened before it is proposed)
+    memory_suggestions: tuple[MemorySuggestion, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -332,6 +336,23 @@ def extract_deterministic(inp: ReflectInput) -> list[Proposal]:
                 finding_id=ids[0],
             ),
         )
+
+    # 5. suggestions investigators attached to their findings (not from rejected findings)
+    failed = {v.finding_id for v in inp.verifications if v.severity == "fail"}
+    for f in inp.findings:
+        if f.id in failed:
+            continue
+        for sug in f.memory_suggestions:
+            cand = suggestion_candidate(
+                sug,
+                workspace_id=inp.workspace_id,
+                run_id=inp.run_id,
+                finding_id=f.id,
+                step_id=f.step_id,
+                dataset_hash=inp.dataset_hash,
+            )
+            if cand is not None:
+                add("rule:finding_suggestion", cand)
     return out
 
 

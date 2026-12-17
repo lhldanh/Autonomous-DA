@@ -18,6 +18,7 @@ that calls tools is off.
   tool_retrieval              off     investigators see allowlist ∩ top-K tools for the task
   tool_retrieval_k            8       K of the above (core tools such as record_finding are extra)
   memory                      off     approved workspace memory in the prompts
+  brief_memory                off     approved memories in each investigator brief
   reflect                     off     Reflect phase proposing candidate memories (1 LLM call)
   retrieval_mode              keyword `hybrid`: keyword + vector (RRF) for schema and memory
   verify_step                 on      L1 deterministic checks on each finding (off: ablation)
@@ -79,6 +80,12 @@ class PipelineConfig(BaseSettings):
     llm_queue_max_wait_s: float = Field(default=120.0, gt=0)
     # -- learning and verification ---------------------------------------------------------
     memory: bool = False
+    brief_memory: bool = Field(
+        default=False,
+        description="Put relevant approved memories in each investigator brief (needs `memory`); "
+        "an investigator whose brief carries memories reads memory only through it.",
+    )
+    brief_memory_tokens: int = Field(default=600, gt=0)
     reflect: bool = False
     retrieval_mode: Literal["keyword", "hybrid"] = Field(
         default="keyword",
@@ -105,6 +112,9 @@ class PipelineConfig(BaseSettings):
     context_plan_node_tokens: int = Field(default=1_000, gt=0)
     context_findings_tokens: int = Field(default=8_000, gt=0)
     context_tool_results_tokens: int = Field(default=6_000, gt=0)
+    brief_schema_tokens: int = Field(
+        default=2_000, gt=0, description="Schema slice of an investigator brief (tokens)."
+    )
     context_memory_tokens: int = Field(default=8_000, gt=0)
     context_reason_tokens: int = Field(default=600, gt=0)
     context_last_k_tool_results: int = Field(default=5, gt=0)
