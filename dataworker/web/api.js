@@ -13,6 +13,7 @@
 //   GET  /runs/{id}/artifacts/{aid}    -> {artifact_id, run_id, row_count, truncated, sql, tables, elapsed_ms,
 //                                          preview: {columns, rows, preview_rows, preview_truncated}}
 //   GET/POST/DELETE /datasources       -> uploaded data sources (only when the server enables them)
+//   GET/PATCH/DELETE /memory, POST /memory/{id}/approve|reject -> memory review (admin token)
 //   errors                             -> {error: {code, message}}
 import { createMock } from "./mock.js";
 import { ApiError } from "./errors.js";
@@ -78,10 +79,41 @@ export function createClient({ base = "", mock = false, speed = 1 } = {}) {
     setToken: (t) => { try { t ? sessionStorage.setItem(TOKEN_KEY, t) : sessionStorage.removeItem(TOKEN_KEY); } catch { /* storage blocked */ } },
   };
 
+  // Memory review (/memory). `X-Memory-Admin-Token` is kept for this tab only (sessionStorage).
+  const MEM_KEY = "dw-memory-token";
+  const memToken = () => { try { return sessionStorage.getItem(MEM_KEY) || ""; } catch { return ""; } };
+  async function memHttp(method, path, json) {
+    const headers = { Accept: "application/json" };
+    if (json !== undefined) headers["Content-Type"] = "application/json";
+    if (memToken()) headers["X-Memory-Admin-Token"] = memToken();
+    let res;
+    try { res = await fetch(root + path, { method, headers, body: json === undefined ? undefined : JSON.stringify(json) }); }
+    catch { throw new ApiError(`Cannot reach the API at ${root || location.origin}.`, { code: "unreachable" }); }
+    let data = null;
+    try { data = await res.json(); } catch { /* empty body */ }
+    if (!res.ok) {
+      const e = data?.error;
+      throw new ApiError(e?.message || `Request failed (HTTP ${res.status})`, { code: e?.code || "http_error", status: res.status });
+    }
+    return data;
+  }
+  const mid = (id) => encodeURIComponent(id);
+  const memory = {
+    list: (query) => memHttp("GET", `/memory?${query}`), // {items, total, limit, offset}
+    get: (id) => memHttp("GET", `/memory/${mid(id)}`), // {memory, history, evidence}
+    approve: (id) => memHttp("POST", `/memory/${mid(id)}/approve`),
+    reject: (id) => memHttp("POST", `/memory/${mid(id)}/reject`),
+    edit: (id, content) => memHttp("PATCH", `/memory/${mid(id)}`, { content }),
+    remove: (id) => memHttp("DELETE", `/memory/${mid(id)}`),
+    hasToken: () => Boolean(memToken()),
+    setToken: (t) => { try { t ? sessionStorage.setItem(MEM_KEY, t) : sessionStorage.removeItem(MEM_KEY); } catch { /* storage blocked */ } },
+  };
+
   return {
     kind: "live",
     label: root || location.origin,
     datasources,
+    memory,
     createRun: (objective, options = {}) => http("POST", "/runs", { objective, options }),
     getRun: (id) => http("GET", `/runs/${encodeURIComponent(id)}`),
     cancel: (id) => http("POST", `/runs/${encodeURIComponent(id)}/cancel`),

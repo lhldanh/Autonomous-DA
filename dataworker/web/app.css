@@ -504,3 +504,12 @@ tbody tr.is-evidence td:first-child { box-shadow: inset 3px 0 0 var(--accent-tex
 }
 
 .noscript { padding: 24px; }
+
+/* memory review (ADA-321) */
+.memfilters { display: flex; flex-wrap: wrap; gap: var(--s-3); margin: var(--s-4) 0; }
+.memcards { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--s-3); }
+.memcard__head { display: flex; flex-wrap: wrap; gap: var(--s-3); align-items: center; }
+.memcard__text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.memcard.is-hit { outline: 2px solid var(--ok); }
+.memused { margin-bottom: var(--s-4); }
+.memused__list { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--s-2); }
