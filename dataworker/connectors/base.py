@@ -100,6 +100,30 @@ class TableProfile(BaseModel):
     columns: list[ColumnProfile]
 
 
+class ColumnScale(BaseModel):
+    """Per-column facts read from file metadata (Parquet footers), never from the data."""
+
+    name: str
+    data_type: str
+    min: Any | None = None  # JSON-safe; None when the writer stored no statistics
+    max: Any | None = None
+    null_count: int | None = None
+    has_stats: bool = False  # True only when every row group carried min/max for this column
+
+
+class TableScale(BaseModel):
+    """How big a table is, from metadata only (ADA-164)."""
+
+    table: str
+    row_count: int | None = None  # None when the format has no row count in metadata (CSV)
+    file_count: int
+    size_bytes: int
+    row_group_count: int = 0
+    columns: list[ColumnScale] = Field(default_factory=list)
+    partition_columns: list[str] = Field(default_factory=list)
+    exact: bool = True  # False when only some files were read and the counts are extrapolated
+
+
 class QueryResult(BaseModel):
     """Bounded inline preview of a read-only query result."""
 
@@ -121,6 +145,21 @@ class PartitionStatsProvider(Protocol):
     """Optional connector extension: per-partition sizes without reading data (file sources)."""
 
     def partition_stats(self, name: str) -> list[PartitionStat]: ...
+
+
+@runtime_checkable
+class ScaleStatsProvider(Protocol):
+    """Optional connector extension: row counts, sizes and min/max from file metadata."""
+
+    def table_scale(self, name: str) -> TableScale: ...
+
+
+@runtime_checkable
+class DataFingerprintProvider(Protocol):
+    """Optional connector extension: a cheap id of the data being read. It changes whenever the
+    underlying files change, so cached results keyed on it cannot outlive their data (ADA-172)."""
+
+    def data_fingerprint(self) -> str: ...
 
 
 @runtime_checkable

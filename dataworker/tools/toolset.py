@@ -31,6 +31,7 @@ from dataworker.tools.masking import DEFAULT_MASKER, Masker
 from dataworker.tools.python_tool import register_python_tools
 from dataworker.tools.registry import ToolRegistry
 from dataworker.tools.reporting_tools import register_reporting_tools
+from dataworker.tools.rollup_tools import register_rollup_tools
 from dataworker.tools.spec import Agent
 from dataworker.tools.sql_tools import register_sql_tools
 from dataworker.tools.stats_tools import register_stats_tools
@@ -73,6 +74,7 @@ ALLOWLIST: dict[str, Allow] = {
     "execute_sql": _a((INV,), (EXP, EXE, VFY)),
     "count_rows_where": _a((INV, VER), (EXP, VFY)),
     "distinct_values": _a((INV, VER), (EXP, VFY)),
+    "materialize_rollup": _a((INV,), (EXP, EXE)),
     # artifacts
     "describe_artifact": _a((INV, VER, REP), (EXP, EXE, VFY, RPT)),
     "preview_artifact": _a((INV, VER), (EXP, EXE, VFY)),
@@ -107,6 +109,7 @@ TOOL_CALL_LIMITS: dict[str, int] = {
     "execute_sql": 40,
     "count_rows_where": 20,
     "distinct_values": 20,
+    "materialize_rollup": 10,
     "describe_artifact": 30,
     "preview_artifact": 30,
     "join_artifacts": 10,
@@ -185,6 +188,7 @@ def build_registry(deps: ToolsetDeps) -> ToolRegistry:
         masker=deps.masker,
     )
     register_data_tools(scratch, ex, masker=deps.masker)
+    register_rollup_tools(scratch, ex)
     access = register_artifact_tools(scratch, ex.store, masker=deps.masker)
     register_reporting_tools(scratch, access, deps.ledger)
     register_stats_tools(scratch, ex.store)

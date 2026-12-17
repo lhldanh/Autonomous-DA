@@ -232,16 +232,31 @@ class SafeExecutor:
 
         if self.result_cache is None:
             return self._run(sql, normalized, validation, cap, timeout, query_id, enforce)
-        key = self.result_cache.key(
-            self.result_cache.fingerprint_of(self.connector),
+        key = self._cache_key(self.result_cache, normalized, cap)
+        return self.result_cache.get_or_compute(
+            key, lambda: self._run(sql, normalized, validation, cap, timeout, query_id, enforce)
+        )
+
+    def _cache_key(self, cache: SqlResultCache, normalized: str, cap: int) -> tuple[Any, ...]:
+        # The fingerprint covers the source data, so a changed file is a different key.
+        return cache.key(
+            cache.fingerprint_of(self.connector),
             normalized,
             cap,
             self.limits.head_rows,
             self.limits.head_cell_chars,
         )
-        return self.result_cache.get_or_compute(
-            key, lambda: self._run(sql, normalized, validation, cap, timeout, query_id, enforce)
-        )
+
+    def is_cached(self, sql: str) -> bool:
+        """Would :meth:`execute` (not a preview) answer ``sql`` from the result cache right now?"""
+        if self.result_cache is None:
+            return False
+        validation = validate_sql(sql, self.catalog)
+        if not validation.ok or validation.normalized_sql is None:
+            return False
+        cap = min(self.limits.row_cap, self.connector.capabilities.max_rows)
+        key = self._cache_key(self.result_cache, validation.normalized_sql, cap)
+        return self.result_cache.peek(key) is not None
 
     def _run(
         self,
