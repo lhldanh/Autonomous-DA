@@ -29,7 +29,7 @@ is really wired and measured). The project overview is the [README](../README.md
 
 - [text2sql-context.md](text2sql-context.md): schema linking, semantic layer, few-shot, prompts
 - [schema-retrieval-v2.md](schema-retrieval-v2.md): profile-aware schema retrieval and its numbers
-- [repair-loop.md](repair-loop.md): SQL repair and escalation
+- [hybrid-retrieval.md](hybrid-retrieval.md): keyword + vector (RRF) retrieval for schema and memory, pgvector- [repair-loop.md](repair-loop.md): SQL repair and escalation
 - [sql-safety.md](sql-safety.md): SQL guard, SafeExecutor and the four defence layers
 - [olist.md](olist.md): the Olist dataset, licence, loading into PostgreSQL
 - [spark-cluster.md](spark-cluster.md): standalone Spark master and two workers in Compose, taxi runs through it

@@ -19,12 +19,13 @@ that calls tools is off.
   tool_retrieval_k            8       K of the above (core tools such as record_finding are extra)
   memory                      off     approved workspace memory in the prompts
   reflect                     off     Reflect phase proposing candidate memories (1 LLM call)
+  retrieval_mode              keyword `hybrid`: keyword + vector (RRF) for schema and memory
   verifier_agent              off     reserved; no effect until the verifier agent is merged
 """
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -72,6 +73,10 @@ class PipelineConfig(BaseSettings):
     # -- learning and verification ---------------------------------------------------------
     memory: bool = False
     reflect: bool = False
+    retrieval_mode: Literal["keyword", "hybrid"] = Field(
+        default="keyword",
+        description="hybrid adds embedding retrieval (EMBEDDING_* settings) to schema and memory.",
+    )
     verifier_agent: bool = False  # placeholder: the verifier agent is not part of this branch
 
     @classmethod
