@@ -46,6 +46,11 @@ from dataworker.orchestrator import (
     get_graph_state,
     resume_input,
 )
+from dataworker.orchestrator.agent import (
+    ORCHESTRATOR_CALLER,
+    OrchestratorAgent,
+    OrchestratorAgentConfig,
+)
 from dataworker.orchestrator.fanout import FanOut
 from dataworker.pipeline.config import PipelineConfig
 from dataworker.pipeline.events import (
@@ -282,6 +287,10 @@ def build_pipeline(
                     `chat_model_factory("investigator")`, which must support tool calls. Their
                     agent runs go to `agent_repo` (in memory by default), `sandbox` backs
                     `execute_python` (without one the tool answers "unavailable").
+      orchestrator_tools  with fanout, an orchestrator agent (caller `orchestrator`, so model
+                    tiering applies) spawns, collects and cancels investigators through four
+                    dispatch tools instead of the fixed waves; a failed or capped loop falls back
+                    to the waves (`dataworker.orchestrator.agent`)
       toolset       investigators get the 27-tool registry (`build_registry`), per-tool call
                     budgets and, with `scan_budget_bytes`, the `ScanBudgetHook`
       shared_cache  identical SQL of the run's investigators runs and is stored once
@@ -392,6 +401,8 @@ def build_pipeline(
             queue.cancel_run(rid)  # wake this run's calls waiting for a provider slot
         return hit
 
+    if cfg.orchestrator_tools and not cfg.fanout:
+        log.warning("orchestrator_tools needs fanout=True; the flag is ignored")
     fan: FanOut | None = None
     if cfg.fanout:
         fan = build_fanout(
@@ -405,6 +416,12 @@ def build_pipeline(
             sandbox=sandbox,
         )
         parts.replan_source = fan.replan_decision  # the fan-out's replan trigger and reason
+        if cfg.orchestrator_tools:
+            fan.orchestrator_loop = OrchestratorAgent(
+                _with_events(model_factory, ORCHESTRATOR_CALLER, sink, run_id),
+                config=OrchestratorAgentConfig(max_turns=cfg.orchestrator_max_turns),
+                budgets=ctx_budgets,
+            )
         nodes = fan.nodes(nodes)
     flow: ClarificationFlow | None = None
     if clarification and understand is None and clarify is None:

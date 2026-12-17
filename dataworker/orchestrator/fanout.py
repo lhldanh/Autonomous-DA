@@ -90,6 +90,10 @@ EVENT_INVESTIGATOR_FINISHED = "investigator_finished"
 EVENT_INVESTIGATOR_CANCELLED = "investigator_cancelled"
 EVENT_COLLECTED = "fan_out_collected"
 EVENT_HYPOTHESIS_REFUTED = "hypothesis_refuted"
+EVENT_ORCH_STARTED = "orchestrator_started"
+EVENT_ORCH_DECISION = "orchestrator_decision"
+EVENT_ORCH_STOPPED = "orchestrator_stopped"
+EVENT_ORCH_CLARIFICATION = "orchestrator_clarification"
 SYNTHETIC_AGENT = "orchestrator"  # `Finding.agent` of a finding the orchestrator wrote itself
 ORCHESTRATOR_KEY = "orchestrator"
 MAX_WAVE_SLOTS = 30  # invocation numbers: base + wave * 30 + index, so waves * 30 < 1000
@@ -320,6 +324,37 @@ def make_investigator_runner(
     return run
 
 
+# -- orchestrator agent hook ----------------------------------------------------------------
+@dataclass(frozen=True)
+class OrchestratorOutcome:
+    """What the orchestrator agent loop leaves for the rest of Execute.
+
+    `fallback`: the loop failed or hit its cap, run the deterministic scheduler for the steps
+    that are still pending. `skip`: steps the deterministic scheduler must not start (the
+    orchestrator cancelled them on purpose). Without `fallback` Execute ends here.
+    """
+
+    fallback: bool = False
+    skip: frozenset[str] = frozenset()
+
+
+class OrchestratorLoop(Protocol):
+    """The agent-driven replacement for the wave scheduling (`orchestrator.agent`). It uses `fan`'s
+    ticket / settle / collect machinery through an `OrchestratorSession` and adds what it spends
+    and finds to `acc`. It must not raise, except `RunCancelled` after a user cancel."""
+
+    def __call__(
+        self,
+        fan: FanOut,
+        state: GraphState,
+        acc: _Acc,
+        *,
+        base: int,
+        usage: BudgetUsage,
+        t_node: float,
+    ) -> OrchestratorOutcome: ...
+
+
 # -- internals ------------------------------------------------------------------------------
 @dataclass
 class _Ticket:
@@ -389,6 +424,7 @@ class FanOut:
         brief_builder: BriefBuilder = default_brief,
         replan_policy: ReplanPolicy | None = None,
         clock: Callable[[], float] = time.monotonic,
+        orchestrator_loop: OrchestratorLoop | None = None,
     ) -> None:
         self.run_id = run_id
         self.plans = plans
@@ -402,6 +438,10 @@ class FanOut:
         self.brief_builder = brief_builder
         self.replan_policy = replan_policy or ReplanPolicy()
         self._clock = clock
+        # None (the default): the deterministic wave scheduler below. Set (flag
+        # PIPELINE_ORCHESTRATOR_TOOLS): the orchestrator agent decides what to spawn and the
+        # scheduler only covers what a failed or capped loop leaves.
+        self.orchestrator_loop = orchestrator_loop
         self._decision: ReplanDecision | None = None
         self._cancelled_flag = False
         self._fail_class: dict[str, FailureClass] = {}
@@ -481,6 +521,14 @@ class FanOut:
         attempted: set[str] = set()
         acc = _Acc()
         self._adopt_stored_steps(tree, state, acc)
+        if self.orchestrator_loop is not None:
+            outcome = self.orchestrator_loop(
+                self, state, acc, base=base, usage=usage, t_node=t_node
+            )
+            attempted.update(outcome.skip)
+            if not outcome.fallback:
+                return self._finish(state, acc)
+            tree = self.plans.get_current(self.run_id) or tree
         for wave in range(self.config.max_waves):
             tree = self.plans.get_current(self.run_id) or tree
             ready = [s for s in next_ready_steps(tree) if s.id not in attempted]
@@ -1158,10 +1206,16 @@ __all__ = [
     "EVENT_FAN_OUT_STARTED",
     "EVENT_INVESTIGATOR_FINISHED",
     "EVENT_INVESTIGATOR_STARTED",
+    "EVENT_ORCH_CLARIFICATION",
+    "EVENT_ORCH_DECISION",
+    "EVENT_ORCH_STARTED",
+    "EVENT_ORCH_STOPPED",
     "AgentContext",
     "FanOut",
     "FanOutConfig",
     "InvestigatorRunner",
+    "OrchestratorLoop",
+    "OrchestratorOutcome",
     "SubBudgets",
     "carve_sub_budgets",
     "default_brief",

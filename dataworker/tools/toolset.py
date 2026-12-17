@@ -4,6 +4,8 @@
 artifact and reporting tools, then applies ``ALLOWLIST`` below: the single source of truth for
 which agent role may use which tool in which phase (the same table is in ``docs/tools.md`` and a
 test keeps the two equal). A tool without a row, or a row without a tool, is a build error.
+The orchestrator role has its own small table (``ORCHESTRATOR_ALLOWLIST``, dispatch tools only,
+no data tool) applied by ``build_orchestrator_registry``.
 ``TOOL_CALL_LIMITS`` are the per-run call budgets (``toolset_budget`` wraps them in a
 ``ToolBudget``). The gateway still enforces everything; this module only declares it.
 """
@@ -28,6 +30,7 @@ from dataworker.tools.catalog_tools import MemoryRetriever, SchemaSearcher, regi
 from dataworker.tools.context import ToolBudget
 from dataworker.tools.data_tools import register_data_tools
 from dataworker.tools.masking import DEFAULT_MASKER, Masker
+from dataworker.tools.orchestrator_tools import OrchestratorBackend, register_orchestrator_tools
 from dataworker.tools.python_tool import register_python_tools
 from dataworker.tools.registry import ToolRegistry
 from dataworker.tools.reporting_tools import register_reporting_tools
@@ -37,6 +40,7 @@ from dataworker.tools.sql_tools import register_sql_tools
 from dataworker.tools.stats_tools import register_stats_tools
 
 PLN, INV, VER, REP = Agent.PLANNER, Agent.INVESTIGATOR, Agent.VERIFIER, Agent.REPORTER
+ORC = Agent.ORCHESTRATOR
 UND, CLA, EXP, PLA, EXE, VFY, RPT = (
     Phase.UNDERSTAND,
     Phase.CLARIFY,
@@ -127,6 +131,22 @@ TOOL_CALL_LIMITS: dict[str, int] = {
     "cite_evidence": 20,
 }
 
+# The orchestrator role has its own table: dispatch tools only, no data tool, and none of the
+# data and analysis tools above may name it (a test pins both). `build_orchestrator_registry`
+# applies it; the investigators' `build_registry` never sees these tools.
+ORCHESTRATOR_ALLOWLIST: dict[str, Allow] = {
+    "spawn_investigation": _a((ORC,), (EXE,)),
+    "collect_findings": _a((ORC,), (EXE,)),
+    "cancel_investigation": _a((ORC,), (EXE,)),
+    "request_clarification": _a((ORC,), (UND, EXE)),
+}
+ORCHESTRATOR_CALL_LIMITS: dict[str, int] = {
+    "spawn_investigation": 30,
+    "collect_findings": 60,
+    "cancel_investigation": 10,
+    "request_clarification": 2,
+}
+
 AGENT_ORDER = (PLN, INV, VER, REP)
 PHASE_ORDER = (UND, CLA, EXP, PLA, EXE, VFY, RPT)
 MAX_MENU = 20  # no (agent, phase) may be offered more tools than this
@@ -198,11 +218,17 @@ def build_registry(deps: ToolsetDeps) -> ToolRegistry:
     return apply_allowlist(scratch)
 
 
-def apply_allowlist(scratch: ToolRegistry) -> ToolRegistry:
+def apply_allowlist(
+    scratch: ToolRegistry,
+    allowlist: dict[str, Allow] | None = None,
+    limits: dict[str, int] | None = None,
+) -> ToolRegistry:
+    allowlist = ALLOWLIST if allowlist is None else allowlist
+    limits = TOOL_CALL_LIMITS if limits is None else limits
     names = {s.name for s in scratch.list()}
-    missing = sorted(names - set(ALLOWLIST))
-    extra = sorted(set(ALLOWLIST) - names)
-    no_budget = sorted(names - set(TOOL_CALL_LIMITS))
+    missing = sorted(names - set(allowlist))
+    extra = sorted(set(allowlist) - names)
+    no_budget = sorted(names - set(limits))
     if missing or extra or no_budget:
         raise ToolsetError(
             f"allowlist out of sync: tools without a row {missing}, rows without a tool {extra}, "
@@ -210,9 +236,26 @@ def apply_allowlist(scratch: ToolRegistry) -> ToolRegistry:
         )
     final = ToolRegistry()
     for spec in scratch.list():
-        rule = ALLOWLIST[spec.name]
+        rule = allowlist[spec.name]
         final.register(dataclasses.replace(spec, agents=rule.agents, phases=rule.phases))
     return final
+
+
+def build_orchestrator_registry(backend: OrchestratorBackend) -> ToolRegistry:
+    """The orchestrator agent's registry: the four dispatch tools over ``backend`` (a
+    ``FanOut`` session), under ``ORCHESTRATOR_ALLOWLIST``."""
+    scratch = ToolRegistry()
+    register_orchestrator_tools(scratch, backend)
+    return apply_allowlist(scratch, ORCHESTRATOR_ALLOWLIST, ORCHESTRATOR_CALL_LIMITS)
+
+
+def orchestrator_budget(**overrides: object) -> ToolBudget:
+    """A ``ToolBudget`` with the orchestrator's per-tool call limits."""
+    return ToolBudget(
+        max_calls_per_tool=dict(ORCHESTRATOR_CALL_LIMITS),
+        default_max_calls_per_tool=None,
+        **overrides,  # type: ignore[arg-type]
+    )
 
 
 def menu(registry: ToolRegistry, agent: str, phase: Phase) -> list[str]:
@@ -220,14 +263,16 @@ def menu(registry: ToolRegistry, agent: str, phase: Phase) -> list[str]:
     return [s.name for s in registry.list(agent=agent, phase=phase) if s.allows(agent, phase)]
 
 
-def menu_sizes(registry: ToolRegistry) -> dict[tuple[str, Phase], int]:
-    return {(a, p): len(menu(registry, a, p)) for a in AGENT_ORDER for p in PHASE_ORDER}
+def menu_sizes(
+    registry: ToolRegistry, agents: tuple[str, ...] = AGENT_ORDER
+) -> dict[tuple[str, Phase], int]:
+    return {(a, p): len(menu(registry, a, p)) for a in agents for p in PHASE_ORDER}
 
 
-_LETTER = {PLN: "P", INV: "I", VER: "V", REP: "R"}
+_LETTER = {PLN: "P", INV: "I", VER: "V", REP: "R", ORC: "O"}
 
 
-def render_allowlist_markdown(registry: ToolRegistry) -> str:
+def render_allowlist_markdown(registry: ToolRegistry, agents: tuple[str, ...] = AGENT_ORDER) -> str:
     """The allowlist matrix as a markdown table (embedded in ``docs/tools.md``)."""
     cols = " | ".join(p.value for p in PHASE_ORDER)
     lines = [
@@ -237,7 +282,7 @@ def render_allowlist_markdown(registry: ToolRegistry) -> str:
     for spec in sorted(registry.list(), key=lambda s: (s.toolbox, s.name)):
         cells = []
         for ph in PHASE_ORDER:
-            who = "".join(_LETTER[a] for a in AGENT_ORDER if spec.allows(a, ph))
+            who = "".join(_LETTER[a] for a in agents if spec.allows(a, ph))
             cells.append(who or "-")
         lines.append(
             f"| `{spec.name}` | {spec.toolbox} | {spec.cost.value} | "
@@ -248,10 +293,12 @@ def render_allowlist_markdown(registry: ToolRegistry) -> str:
     return "\n".join(lines)
 
 
-def render_menu_sizes_markdown(registry: ToolRegistry) -> str:
-    sizes = menu_sizes(registry)
+def render_menu_sizes_markdown(
+    registry: ToolRegistry, agents: tuple[str, ...] = AGENT_ORDER
+) -> str:
+    sizes = menu_sizes(registry, agents)
     head = "| Agent | " + " | ".join(p.value for p in PHASE_ORDER) + " |"
     lines = [head, "|-------|" + "|".join("---" for _ in PHASE_ORDER) + "|"]
-    for a in AGENT_ORDER:
+    for a in agents:
         lines.append(f"| {a} | " + " | ".join(str(sizes[(a, p)]) for p in PHASE_ORDER) + " |")
     return "\n".join(lines)

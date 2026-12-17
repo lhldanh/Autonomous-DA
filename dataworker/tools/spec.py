@@ -34,6 +34,7 @@ class Agent:
     INVESTIGATOR = "investigator"
     VERIFIER = "verifier"
     REPORTER = "reporter"
+    ORCHESTRATOR = "orchestrator"  # dispatch tools only, never a data tool (docs/tools.md)
 
 
 @dataclass(frozen=True, slots=True)

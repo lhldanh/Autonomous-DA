@@ -235,6 +235,52 @@ Descriptions are written for tool selection: a short first sentence, then `Use w
 (pointing at the better tool) and one `Example:`. `tests/tools/test_toolset.py` lints length, name
 and first-sentence distinctness, and that structure for the new tools.
 
+## Orchestrator tools (`orchestration` toolbox, `PIPELINE_ORCHESTRATOR_TOOLS`)
+
+The orchestrator is its own agent role (`Agent.ORCHESTRATOR`) with four dispatch tools and no data
+tool: it cannot query, sample, run code or read an artifact. They are not part of `ALLOWLIST`
+(that table is the investigators', planner's, verifier's and reporter's registry); the role has
+its own `ORCHESTRATOR_ALLOWLIST` and `ORCHESTRATOR_CALL_LIMITS` in `dataworker/tools/toolset.py`,
+applied by `build_orchestrator_registry(backend)`. A test checks that no tool of `build_registry`
+names the role and that the two registries share no tool. Specs and handlers:
+`dataworker/tools/orchestrator_tools.py`; the backend is `OrchestratorSession`
+(`dataworker/orchestrator/session.py`, [orchestrator-fanout.md](orchestrator-fanout.md)).
+
+| Tool | Arguments | Returns |
+|------|-----------|---------|
+| `spawn_investigation` | `step_id` or `hypothesis_id`; optional `sub_budget_tokens`, `sub_budget_steps` | `handle`, step, the grant, slots in use, spawns and pool tokens left |
+| `collect_findings` | `handles` or `all=true`; `wait` = `none`, `any` (default) or `all` | per handle: status, plan step status, up to 5 findings (claim, status, confidence, evidence ids, caveat), tokens, note. Never a transcript or the investigator's final answer |
+| `cancel_investigation` | `handle`, `reason` | the cancelled handle; sets only that investigator's cancel token |
+| `request_clarification` | `question` | `asked` with the answer, or `deferred` |
+
+Refusals are ordinary tool errors with a code and a hint (`not_found`, `not_ready`,
+`parallelism_limit`, `spawn_limit`, `budget_exceeded`, `not_running`, plus the gateway's
+`not_allowed`, `invalid_arguments` and `budget_exceeded` for the call limits), and are counted
+and logged like any other call. The gateway applies the same validation (strict schemas, size
+caps), phase check and `tool_call` / `tool_result` events as for every tool; each call is
+additionally recorded as an `orchestrator_decision` event with the model's reason.
+
+`request_clarification` cannot pause the graph during Execute (the pause node is only reachable
+from Clarify, and Execute has no edge to it): the question is recorded as an
+`orchestrator_clarification` event and in the node's `errors`, and the tool answers `deferred`
+unless the agent was given a `clarification_port` that returns an answer. Understand is in its
+phase allowlist for a future wiring of the agent there.
+
+<!-- orchestrator-allowlist:start -->
+| Tool | Toolbox | Cost | Effect | understand | clarify | explore | plan | execute | verify | report |
+|------|---------|------|--------|---|---|---|---|---|---|---|
+| `cancel_investigation` | orchestration | cheap | writes | - | - | - | - | O | - | - |
+| `collect_findings` | orchestration | cheap | read | - | - | - | - | O | - | - |
+| `request_clarification` | orchestration | cheap | writes | O | - | - | - | O | - | - |
+| `spawn_investigation` | orchestration | expensive | writes | - | - | - | - | O | - | - |
+<!-- orchestrator-allowlist:end -->
+
+<!-- orchestrator-menu-sizes:start -->
+| Agent | understand | clarify | explore | plan | execute | verify | report |
+|-------|---|---|---|---|---|---|---|
+| orchestrator | 1 | 0 | 0 | 0 | 4 | 0 | 0 |
+<!-- orchestrator-menu-sizes:end -->
+
 ## Tool-selection eval (ADA-155)
 
 `python -m dataworker.eval.tool_selection --policy scripted|llm [--out report.md] [--json scores.json]`
