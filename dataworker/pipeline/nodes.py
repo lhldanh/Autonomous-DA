@@ -424,6 +424,7 @@ class PipelineNodes:
                 p.memory_workspace_id,
                 f"{step.description} {objective}",
                 p.memory_budget_tokens,
+                run_id=p.run_id,
             )
 
             def generate() -> str:
