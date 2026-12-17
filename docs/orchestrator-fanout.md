@@ -43,14 +43,29 @@ reused or re-created, see Resume).
 
 `carve_sub_budgets(ready, config, budgets, usage)` is pure. Of the run's remaining tokens and
 seconds, `reserve_fraction` (0.25) is never handed out (verify and report still need it). The
-rest is split equally, capped per agent (`per_agent_max_tokens` 60k, `per_agent_max_steps` 12).
-When it cannot give every ready step `min_agent_tokens` (2k), fewer start and the others wait for
-a later wave or a retry; with nothing spendable no agent starts and the reason is an `errors`
-entry (the graph then routes to `partial` if the run budget is really exhausted). The sum of
-sub-budgets never exceeds the spendable part. Later waves see the tokens earlier waves spent.
-The sub-budget goes into the brief (`AgentBudget`), the `agent_run` row, and
-`brief.investigator_config()` (which only lowers caps). Per-investigator timeout is
-`min(timeout_s, remaining seconds * (1 - reserve))`.
+rest is a pool, split equally, capped per agent (`per_agent_max_tokens` 60k,
+`per_agent_max_steps` 12). When it cannot give every ready step `min_agent_tokens` (2k), fewer
+start and the others wait for a later wave or a retry; with nothing spendable no agent starts and
+the reason is an `errors` entry (the graph then routes to `partial` if the run budget is really
+exhausted). The sum of grants never exceeds the pool.
+
+Unspent budget returns to the pool:
+
+- inside a wave, investigators are started as pool slots free up (not all at once) and each is
+  granted `available / still waiting` at that moment, so tokens a finished investigator did not
+  use go to the ones queued behind it (grants of the running ones are held back until they end);
+- across waves and retries the carve sees the tokens actually spent so far, not the grants;
+- the `reserve_fraction` reserve is released into the pool when no wave remains (the last allowed
+  wave, or no unstarted step is left). Whether any investigator starts is still decided with the
+  reserve held back, and each grant is still capped, so verify / report keep their floor.
+
+Scan bytes are not part of the sub-budget: the run's scan budget is enforced by the gateway
+(`PipelineConfig.scan_budget_bytes`) and is already shared by all investigators.
+
+The grant goes into the brief (`AgentBudget`), the `agent_run` row, and
+`brief.investigator_config()` (which only lowers caps). Per-investigator timeout is its share of
+the wall time left, `remaining seconds * (1 - reserve) / rounds` where rounds =
+`ceil(investigators still to start / max_parallel)`, capped at `timeout_s` (`share_timeout`).
 
 ## Agent runs and briefs
 
@@ -85,7 +100,11 @@ After each wave, ordered by step id (never by finish time):
   rule as single-agent `to_node_result`, which fan-out reuses per step); otherwise it is
   `failed` with a caveat. Findings of an investigator that stopped early are still merged
   (verify judges them), as in single-agent mode;
-- an exception or timeout fails that agent run and step only. Siblings are untouched.
+- an exception or timeout fails that agent run and step only. Siblings are untouched. The run
+  ledger gets a synthetic `inconclusive` finding (agent `orchestrator`, no evidence, caveat = the
+  reason, step id set) per failed attempt; an investigator that ran out of budget or recorded
+  nothing gets one too. It is not put in the graph state, so the verifier never judges it;
+- merged findings are stamped with their `step_id` and a share of the agent's usage.
 
 `agent_run` statuses: `succeeded`, `budget_exhausted` (step/token cap), `failed` (tool errors,
 exception, timeout), `cancelled`.
@@ -117,13 +136,32 @@ stop") and its thread exits whenever the call returns. The default runner always
 - `max_replans` or a low budget blocks the replan: the run carries on to the report with an
   `errors` entry "replan blocked (...)".
 
-A verdict the inner verify chose itself (replan, retry_execute) is left alone.
+A verdict the inner verify chose itself (replan, retry_execute) is left alone, but for REPLAN the
+trigger (`finding_rejected`, affected steps = rejected ones) is evaluated and logged and
+`replan_decision` returns it.
+
+After the inner verify, and before the checks above, hypotheses are updated: an `open` hypothesis
+whose steps have all settled (none pending/running) and whose findings are all `refuted`, or whose
+steps the verifier rejected, becomes `refuted` (`update_hypothesis`; a `hypothesis_refuted`
+event). A failed or inconclusive step keeps it open: no evidence is not evidence against. Then
+`evaluate_replan` also receives the hypotheses (trigger `hypothesis_refuted`) and the findings of
+the latest Execute pass tagged `schema_assumption_invalid` (trigger of the same name); both are
+logged with `replan_triggered` like the others. Crash and timeout: retry up to
+`max_step_attempts`, then the `step_failed` trigger.
+
+Known gap: the pipeline's own plan node supplies the replan reason through
+`PipelineNodes.replan_decision`, which does not read `FanOut.replan_decision`, so in the wired
+pipeline the planner sees its generic reason for `hypothesis_refuted` and
+`schema_assumption_invalid` (the trigger is still evaluated, logged and routes to Plan).
 
 ## Events
 
 All use `EventType.TOOL_RESULT`, node `execute`, and a payload `kind` (no new enum values):
 `fan_out_started` and `fan_out_collected` (tagged with the orchestrator agent run),
 `investigator_started` and `investigator_finished` (tagged with the investigator's agent run).
+`fan_out_started` is emitted each time investigators are started (several per wave when there are
+more steps than `max_parallel`), listing the agent runs just created; `hypothesis_refuted` comes
+from the verify wrapper.
 Everything the subgraph emits is tagged by `agent_scope`. Idempotency keys make a replayed node
 emit each once.
 
