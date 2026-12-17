@@ -320,11 +320,13 @@ def build_pipeline(
     if retrieval is not None and linker is not None and linker.hybrid is None:
         linker.hybrid = retrieval.schema  # an explicit linker.hybrid wins
     if reflect is None and cfg.reflect and memory is not None:
-        reflector = Reflector(memory, model=model_factory(REFLECT_CALLER), sink=sink)
+        reflector = Reflector(
+            memory, model=_with_events(model_factory, REFLECT_CALLER, sink, run_id), sink=sink
+        )
         reflect = reflect_factory(reflector, memory_workspace_id)
     if critic is None and cfg.critic and cfg.verify_finding:
         critic = LlmCritic(
-            model_factory(CRITIC_CALLER),
+            _with_events(model_factory, CRITIC_CALLER, sink, run_id),
             budgets=cfg.context_budgets(),
             on_context=lambda built: emit_context_built(
                 sink, run_id, built, node="verify", agent="critic"
