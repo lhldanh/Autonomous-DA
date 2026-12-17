@@ -158,7 +158,7 @@ Every error is `{"error": {"code": "...", "message": "..."}}`.
 allowed), `MAX_OBJECTIVE_CHARS`, `RATE_LIMIT_PER_MINUTE`, `TRUST_FORWARDED_FOR` (use the first
 `X-Forwarded-For` address as the client IP; only behind a trusted proxy), `REPLAY_*` and `MAX_REQUEST_BYTES` (`docs/replay.md`), `SSE_HEARTBEAT_S`,
 `SSE_POLL_S`, `SSE_MAX_S`, `SSE_MAX_STREAMS` (32), `SSE_MAX_STREAMS_PER_CLIENT` (4), `SSE_RETRY_AFTER_S` (5), `CSP_CONNECT_SRC` (extra `connect-src` origins for a console that calls another API origin via `?api=`), `ARTIFACTS_DIR` (`.dataworker/artifacts`), `MAX_CONCURRENT_RUNS` (4).
-Model, database and Spark settings are the existing `Settings` (`DATABASE_URL`, `LLM_*`).
+Model, database and Spark settings are the existing `Settings` (`DATABASE_URL`, `LLM_*`). Per-tier token and cost totals: `GET /runs/{id}/usage` (see `llm-queue-and-cost.md`).
 
 The rate limiter is the `RateLimiter` protocol (`hit(key) -> retry_after | None`); the default is a
 process-local sliding window. Replace it for several workers.
