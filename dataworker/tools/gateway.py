@@ -21,6 +21,7 @@ from pydantic import BaseModel, ValidationError
 
 from dataworker.db.models import EventType
 from dataworker.events.sink import EventSink
+from dataworker.observability import span
 from dataworker.tools.context import RunContext
 from dataworker.tools.registry import ToolRegistry
 from dataworker.tools.results import (
@@ -165,7 +166,18 @@ class PolicyGateway:
             )
 
         trace: dict[str, Any] = {}
-        outcome = self._run(agent, ph, tool_name, raw_args, run_ctx, call_id, trace)
+        with span(
+            "tool_call",
+            run_id=run_ctx.run_id,
+            call_id=call_id,
+            agent=agent,
+            phase=phase_name,
+            tool=base["tool"],
+        ) as sp:
+            outcome = self._run(agent, ph, tool_name, raw_args, run_ctx, call_id, trace)
+            sp.status(outcome.ok if isinstance(outcome, ToolResult) else False)
+            if isinstance(outcome, ToolError):
+                sp.set(error_code=str(outcome.code))
         extra = self._observe(outcome, run_ctx, trace)
         self._record_outcome(outcome, run_ctx, call_id, agent, base, extra)
         return outcome
