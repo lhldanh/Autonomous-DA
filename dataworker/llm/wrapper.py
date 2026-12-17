@@ -18,6 +18,8 @@ from langchain_core.runnables import Runnable, RunnableBinding
 from langchain_core.tools import BaseTool
 from pydantic import ConfigDict
 
+from dataworker.events.tagging import current_agent_run_id
+from dataworker.execution.cancel import current_token
 from dataworker.llm.errors import LLMRetryExhausted
 from dataworker.llm.queue import LlmCallQueue, estimate_tokens
 from dataworker.llm.retry import RetryPolicy, call_with_retry
@@ -75,6 +77,15 @@ class ManagedChatModel(BaseChatModel):
         if queue is not None:
             # One slot per attempt: backoff sleeps in call_with_retry happen outside the queue.
             est = estimate_tokens(messages)
+            # An investigator's calls carry its agent run id; when its cancel token is set the
+            # queue drops this agent's waiting calls (and only this agent's).
+            agent_id = current_agent_run_id()
+            token = current_token()
+            if token is not None and agent_id is not None:
+                token.checkpoint()
+                token.on_cancel(
+                    f"llm-queue:{id(queue)}", lambda: queue.cancel_agent(agent_id, self.run_id)
+                )
 
             def send() -> ChatResult:
                 return queue.call(
@@ -84,6 +95,7 @@ class ManagedChatModel(BaseChatModel):
                     priority=self.priority,
                     est_tokens=est,
                     actual_tokens=lambda r: sum(extract_token_counts(r)) or None,
+                    agent_id=agent_id,
                 )
 
         start = self.clock()

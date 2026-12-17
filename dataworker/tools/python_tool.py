@@ -146,6 +146,7 @@ _SYSTEM_AUTHORED = {
     "python_oom",
     "python_output_too_large",
     "python_policy_violation",
+    "python_cancelled",
     "sandbox_unavailable",
     "input_too_large",
     "not_found",
@@ -410,6 +411,12 @@ _ERROR_CODES: dict[ErrorKind, tuple[str, bool, bool, str]] = {
         True,
         "Only use polars and the standard library on the provided inputs. No network, shell, "
         "subprocesses or files outside save_table/save_json/outputs/.",
+    ),
+    ErrorKind.CANCELLED: (
+        "python_cancelled",
+        False,
+        False,
+        "This investigation was cancelled. Stop and give your final answer.",
     ),
     ErrorKind.BACKEND_UNAVAILABLE: (
         "sandbox_unavailable",

@@ -44,6 +44,7 @@ from dataworker.agents.models import TERMINAL
 from dataworker.db.models import AgentRole, AgentStatus, EventType
 from dataworker.events import RunCancelled, agent_scope
 from dataworker.events.sink import EventSink
+from dataworker.execution.cancel import CancelReason, CancelToken, cancel_scope
 from dataworker.investigator.execute_node import to_node_result
 from dataworker.investigator.graph import Investigator
 from dataworker.investigator.ledger import (
@@ -86,6 +87,7 @@ NODE = "execute"
 EVENT_FAN_OUT_STARTED = "fan_out_started"
 EVENT_INVESTIGATOR_STARTED = "investigator_started"
 EVENT_INVESTIGATOR_FINISHED = "investigator_finished"
+EVENT_INVESTIGATOR_CANCELLED = "investigator_cancelled"
 EVENT_COLLECTED = "fan_out_collected"
 EVENT_HYPOTHESIS_REFUTED = "hypothesis_refuted"
 SYNTHETIC_AGENT = "orchestrator"  # `Finding.agent` of a finding the orchestrator wrote itself
@@ -251,8 +253,12 @@ def default_brief(
 
 # -- investigator runner --------------------------------------------------------------------
 class AgentContext:
-    """What a runner gets besides the brief. `stop` is set on timeout and on run cancellation;
-    a runner must poll it (or `check()`) so its thread can exit."""
+    """What a runner gets besides the brief. `token` is this investigator's cancel token (see
+    `dataworker.execution.cancel`): it is set on user cancel, on the investigator's timeout, when
+    the wave's budget runs out and on `FanOut.cancel_investigation`. `stop` is its event; a runner
+    must poll `should_stop()` / `check()` so its thread can exit. While the runner runs, the token
+    is also the ambient `current_token()`, so the executor, the sandbox and the LLM queue cancel
+    what this investigator has in flight."""
 
     def __init__(
         self,
@@ -262,20 +268,22 @@ class AgentContext:
         invocation: int,
         ledger: FindingsLedger,
         run_ledger: FindingsLedger,
-        stop: threading.Event,
+        stop: threading.Event | None = None,
+        token: CancelToken | None = None,
     ) -> None:
         self.run_id = run_id
         self.agent_run_id = agent_run_id
         self.invocation = invocation
         self.ledger = ledger  # private scratch ledger: record findings here
         self.run_ledger = run_ledger  # the run's ledger, for "findings so far" (read only)
-        self.stop = stop
+        self.token = token or CancelToken(stop)
+        self.stop = self.token.event
 
     def should_stop(self) -> bool:
-        return self.stop.is_set()
+        return self.token.cancelled
 
     def check(self) -> None:
-        if self.stop.is_set():
+        if self.token.cancelled:
             raise RunCancelled(self.run_id)
 
 
@@ -398,6 +406,8 @@ class FanOut:
         self._cancelled_flag = False
         self._fail_class: dict[str, FailureClass] = {}
         self._pass_findings: list[str] = []  # ids merged by the latest Execute pass
+        self._active: dict[str, _Ticket] = {}  # agent run id -> investigator running or queued
+        self._active_lock = threading.Lock()
         self.orchestrator_id = agent_run_id(run_id, None, ORCHESTRATOR_KEY)
 
     # -- wiring ---------------------------------------------------------------------------
@@ -434,6 +444,21 @@ class FanOut:
 
     def _cancelled(self) -> bool:
         return self.cancel_check is not None and self.cancel_check(self.run_id)
+
+    def cancel_investigation(
+        self,
+        step_id: str,
+        reason: CancelReason = CancelReason.REPLAN,
+        detail: str = "",
+    ) -> list[str]:
+        """Cancel the investigator(s) now running the plan step `step_id` (an orchestrator
+        decision, e.g. the plan changed and the step is moot). Thread-safe, callable from any
+        thread while `execute` runs. Sets only that investigator's token: its in-flight query is
+        cancelled at the connector, its sandbox process killed, its queued LLM calls dropped;
+        siblings are untouched. Returns the agent run ids cancelled (empty when none runs it)."""
+        with self._active_lock:
+            targets = [t for t in self._active.values() if t.step.id == step_id]
+        return [t.agent_id for t in targets if t.ctx.token.cancel(reason, detail)]
 
     # -- execute --------------------------------------------------------------------------
     def execute(self, state: GraphState, /) -> NodeResult:
@@ -564,18 +589,18 @@ class FanOut:
             invocation=invocation,
             ledger=InMemoryFindingsLedger(),
             run_ledger=self.ledger,
-            stop=threading.Event(),
+            token=CancelToken(),
         )
         return _Ticket(step, row.id, brief, invocation, ctx)
 
     # -- one wave -------------------------------------------------------------------------
     def _work(self, t: _Ticket) -> _Done:
         """Runs on a pool thread. Never raises: the node thread classifies the outcome."""
-        if t.ctx.stop.is_set():  # cancelled while queued
+        if t.ctx.token.cancelled:  # cancelled while queued
             return _Done(started=False)
         t.started_at = self._clock()
         try:
-            with agent_scope(t.agent_id):
+            with agent_scope(t.agent_id), cancel_scope(t.ctx.token):
                 self.agents.start(t.agent_id)
                 self.plans.update_step(
                     self.run_id, t.step.id, StepStatus.RUNNING, assigned_to=t.agent_id
@@ -624,6 +649,8 @@ class FanOut:
         abandoned = False
 
         def settle(t: _Ticket, done: _Done, *, gone: bool = False) -> None:
+            with self._active_lock:
+                self._active.pop(t.agent_id, None)
             s = self._settle(t, done, abandoned=gone)
             tokens.give_back(t.grant, s.result.tokens_used if s.result else 0)
             settled.append(s)
@@ -649,6 +676,8 @@ class FanOut:
                     i,
                 )
                 t.grant = grant
+                with self._active_lock:
+                    self._active[t.agent_id] = t
                 t.timeout_s = share_timeout(deadline - self._clock(), len(queue) + 1, cfg)
                 tokens.take(grant)
                 batch.append(t)
@@ -686,7 +715,7 @@ class FanOut:
                     for f in list(pending):
                         t = futures[f]
                         t.stop_requested_at = self._clock()
-                        t.ctx.stop.set()
+                        t.ctx.token.cancel(CancelReason.USER)
                         if f.cancel():  # never started
                             pending.discard(f)
                             settle(t, _Done(started=False))
@@ -694,7 +723,7 @@ class FanOut:
                     # steps not started get a cancelled agent run, so the tree shows them
                     for i, step in queue:
                         t = self._ticket(step, tree, state, AgentBudget(), base, wave, i)
-                        t.ctx.stop.set()
+                        t.ctx.token.cancel(CancelReason.USER)
                         settle(t, _Done(started=False))
                     queue.clear()
                 else:
@@ -705,12 +734,19 @@ class FanOut:
                     if (
                         t.started_at is not None
                         and not t.timed_out
-                        and not t.ctx.stop.is_set()
+                        and not t.ctx.token.cancelled
                         and now - t.started_at > t.timeout_s
                     ):
                         t.timed_out = True
                         t.stop_requested_at = now
-                        t.ctx.stop.set()
+                        t.ctx.token.cancel(CancelReason.TIMEOUT, f"after {t.timeout_s:g}s")
+                    elif (
+                        t.started_at is not None and not t.ctx.token.cancelled and now > deadline
+                    ):  # the wave's time pool is spent: nothing it draws from is left
+                        t.stop_requested_at = now
+                        t.ctx.token.cancel(CancelReason.BUDGET, "wave time pool used up")
+                    if t.ctx.token.cancelled and t.stop_requested_at is None:
+                        t.stop_requested_at = now  # cancelled from outside (cancel_investigation)
                     if (
                         t.stop_requested_at is not None
                         and now - t.stop_requested_at > cfg.stop_grace_s
@@ -721,7 +757,7 @@ class FanOut:
         finally:
             for f in pending:  # only reachable on an unexpected error in the loop above
                 f.cancel()
-                futures[f].ctx.stop.set()
+                futures[f].ctx.token.cancel(CancelReason.USER)
             executor.shutdown(wait=not abandoned, cancel_futures=True)
         return settled, unlaunched
 
@@ -735,8 +771,11 @@ class FanOut:
                 + (" (did not stop)" if abandoned else ""),
                 fail_class=FailureClass.TIMEOUT_OR_COST,
             )
-        elif self._cancelled_flag or (not done.started and t.ctx.stop.is_set()):
+        elif self._cancelled_flag or (not done.started and t.ctx.token.cancelled):
             s = _Settled(t, AgentStatus.CANCELLED, error="cancelled")
+        elif t.ctx.token.cancelled and done.result is None:  # budget or replan cancel
+            reason = t.ctx.token.reason or CancelReason.USER
+            s = _Settled(t, AgentStatus.CANCELLED, error=f"cancelled ({reason.value})")
         elif done.error is not None or done.result is None:
             s = _Settled(t, AgentStatus.FAILED, error=done.error or "investigator returned nothing")
         else:
@@ -755,6 +794,8 @@ class FanOut:
             self._record_inconclusive(t, s.error or "failed")
         if t.step_running:
             self._settle_step_failure(s)
+        if t.ctx.token.cancelled and (s.status is AgentStatus.CANCELLED or t.timed_out):
+            self._emit_cancelled(t, s, done, abandoned)
         self._emit(
             EVENT_INVESTIGATOR_FINISHED,
             {
@@ -769,6 +810,28 @@ class FanOut:
             agent_id=t.agent_id,
         )
         return s
+
+    def _emit_cancelled(self, t: _Ticket, s: _Settled, done: _Done, abandoned: bool) -> None:
+        """`investigator_cancelled`: why it was stopped and what was in flight when it was.
+        `interrupted` lists the operations the token reached (a running query cancelled at the
+        connector, a sandbox process killed); `abandoned` means the thread ignored the stop and
+        was given up on after `stop_grace_s`."""
+        token = t.ctx.token
+        reason = token.reason or CancelReason.USER
+        self._emit(
+            EVENT_INVESTIGATOR_CANCELLED,
+            {
+                "step_id": t.step.id,
+                "agent_run_id": t.agent_id,
+                "reason": reason.value,
+                "status": s.status.value,
+                "started": done.started,
+                "interrupted": [i.as_dict() for i in token.interrupted],
+                "abandoned": abandoned,
+            },
+            key=f"fanout:{t.agent_id}:cancelled",
+            agent_id=t.agent_id,
+        )
 
     def _settle_step_failure(self, s: _Settled) -> None:
         """Steps whose investigator produced nothing usable go back to the plan as failed (a

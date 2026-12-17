@@ -27,6 +27,7 @@ from collections.abc import Mapping
 from pathlib import Path
 
 from dataworker.execution.artifacts import ArtifactRef, ArtifactStore
+from dataworker.execution.cancel import Cancelled, current_token
 from dataworker.sandbox.base import (
     ErrorKind,
     ResourceUsage,
@@ -218,6 +219,17 @@ class LocalSubprocessSandbox:
             with contextlib.suppress(ProcessLookupError, PermissionError):
                 os.killpg(pid, signal.SIGKILL)
 
+        # The investigator's cancel token kills the process group from the cancelling thread and
+        # is also polled below, so a cancel is never mistaken for a crash.
+        token = current_token()
+        tracked = contextlib.ExitStack()
+        if token is not None:
+            try:
+                tracked.enter_context(token.track("python", f"pid:{pid}", kill_group))
+            except Cancelled:
+                kill_reason, detail = ErrorKind.CANCELLED, "cancelled before it started"
+                kill_group()
+
         while True:
             done, status_word, rusage = os.wait4(pid, os.WNOHANG)
             if done:
@@ -225,7 +237,9 @@ class LocalSubprocessSandbox:
             tick += 1
             now = time.monotonic()
             size, files = _dir_usage(outputs_dir)
-            if now > deadline:
+            if token is not None and token.cancelled:
+                kill_reason, detail = ErrorKind.CANCELLED, "cancelled"
+            elif now > deadline:
                 kill_reason, detail = ErrorKind.TIMEOUT, f"wall-clock limit of {limits.timeout_s}s"
             elif out.flooded or err.flooded:
                 kill_reason, detail = ErrorKind.OUTPUT_TOO_LARGE, "stdout or stderr flooded"
@@ -246,6 +260,7 @@ class LocalSubprocessSandbox:
                 break
             time.sleep(POLL_S)
 
+        tracked.close()
         kill_group()  # stragglers (forked children) die with the run, whatever the outcome
         duration = time.monotonic() - started
         out.join(2)
@@ -284,6 +299,8 @@ class LocalSubprocessSandbox:
         code = proc.returncode
         if kill_reason is not None:
             return fail(kill_reason, detail)
+        if code < 0 and token is not None and token.cancelled:  # killed by the token's interrupter
+            return fail(ErrorKind.CANCELLED, "cancelled")
         if code < 0:
             sig = -code
             cpu_used = usage.cpu_user_s + usage.cpu_system_s

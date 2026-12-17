@@ -27,6 +27,7 @@ from collections.abc import Mapping
 from pathlib import Path
 
 from dataworker.execution.artifacts import ArtifactRef, ArtifactStore
+from dataworker.execution.cancel import Cancelled, current_token
 from dataworker.sandbox.base import (
     ErrorKind,
     ResourceUsage,
@@ -181,10 +182,20 @@ class DockerSandbox:
             with contextlib.suppress(subprocess.SubprocessError, OSError):
                 _docker("kill", name, timeout=15)
 
+        token = current_token()
+        tracked = contextlib.ExitStack()
+        if token is not None:
+            try:
+                tracked.enter_context(token.track("python", name, kill_container))
+            except Cancelled:
+                kill_reason, detail = ErrorKind.CANCELLED, "cancelled before it started"
+
         while proc.poll() is None:
             now = time.monotonic()
             size, files = _dir_usage(outputs_dir)
-            if now > deadline:
+            if token is not None and token.cancelled:
+                kill_reason, detail = ErrorKind.CANCELLED, "cancelled"
+            elif now > deadline:
                 kill_reason, detail = ErrorKind.TIMEOUT, f"wall-clock limit of {limits.timeout_s}s"
             elif out.flooded or err.flooded:
                 kill_reason, detail = ErrorKind.OUTPUT_TOO_LARGE, "stdout or stderr flooded"
@@ -198,6 +209,7 @@ class DockerSandbox:
                     proc.wait(timeout=20)
                 break
             time.sleep(POLL_S)
+        tracked.close()
         with contextlib.suppress(subprocess.TimeoutExpired):
             proc.wait(timeout=20)
         if proc.poll() is None:  # docker client wedged: kill it
@@ -240,6 +252,8 @@ class DockerSandbox:
 
         if kill_reason is not None:
             return fail(kill_reason, detail)
+        if token is not None and token.cancelled and code != 0:  # `docker kill` by the token
+            return fail(ErrorKind.CANCELLED, "cancelled")
         if code in (125, 126, 127) and not stdout:
             cleanup()
             return SandboxResult(
