@@ -135,6 +135,28 @@ the claim, which the investigator loop needs to build its finding reference.
   memory text as counts.
 - Cost class per tool and a per-run call budget; the allowlist below.
 
+## `materialize_rollup` (`rollup` toolbox, `dataworker/tools/rollup_tools.py`)
+
+Stores one aggregating SELECT (GROUP BY, aggregate functions or DISTINCT) as a result artifact so
+follow-up questions filter or join the small artifact instead of re-scanning a big table. It runs
+through `SafeExecutor` (validation, cost gate, row cap), so the only write is the artifact file;
+connectors have no write path and the source is never touched. A rollup that hit the row cap
+reports `complete=false` with advice to group coarser.
+
+Cache: the run-scoped `SqlResultCache` key is scope + normalized query text + the connector
+fingerprint, which includes `data_fingerprint()` (file names, sizes, mtimes for the Spark files
+connector). The same rollup over unchanged data returns the same artifact (`cached=true`); a
+rewritten, added or removed source file changes the key and the rollup is computed again.
+
+## Scale from Parquet metadata (ADA-164/165)
+
+`SparkFilesConnector.table_scale(name)` returns row count, file count, bytes, row groups and
+per-column min/max/null counts read from the Parquet footers only (no row group is decoded;
+over 2,000 files the totals are extrapolated and `exact=false`). CSV has size and file count only.
+`context.adapters.scales_from_connector` collects them and `text2sql_inputs(..., scales=...)` puts
+a `-- scale:` line (rows, size, partitions, temporal/numeric ranges, a "large" warning from 10M
+rows) in each table's schema item; the shrunk variants keep a `~N rows` hint.
+
 ## Allowlist matrix
 
 One table is the source of truth: `ALLOWLIST` in `dataworker/tools/toolset.py`. `build_registry`
@@ -163,6 +185,7 @@ R reporter). `tests/tools/test_toolset.py` regenerates both tables and fails if 
 | `execute_python` | python | expensive | writes | - | - | - | - | IV | IV | - |
 | `cite_evidence` | reporting | free | read | - | - | - | - | IVR | IVR | IVR |
 | `record_finding` | reporting | free | writes | - | - | - | - | I | - | - |
+| `materialize_rollup` | rollup | expensive | writes | - | - | I | - | I | - | - |
 | `describe_schema` | sql | free | read | - | - | PI | PI | PI | - | - |
 | `execute_sql` | sql | moderate | read | - | - | I | - | I | I | - |
 | `list_tables` | sql | free | read | - | - | PI | PI | - | - | - |
@@ -182,7 +205,7 @@ eval below also measures the prompt size of these menus.
 | Agent | understand | clarify | explore | plan | execute | verify | report |
 |-------|---|---|---|---|---|---|---|
 | planner | 3 | 2 | 8 | 8 | 3 | 1 | 1 |
-| investigator | 3 | 2 | 14 | 8 | 19 | 17 | 4 |
+| investigator | 3 | 2 | 15 | 8 | 20 | 17 | 4 |
 | verifier | 1 | 1 | 5 | 1 | 14 | 16 | 3 |
 | reporter | 1 | 1 | 2 | 1 | 4 | 3 | 4 |
 <!-- menu-sizes:end -->

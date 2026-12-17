@@ -7,6 +7,7 @@ directory read-only (``:ro`` in Compose) so the OS enforces it as well.
 
 from __future__ import annotations
 
+import hashlib
 import re
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
@@ -20,7 +21,9 @@ from dataworker.connectors.base import (
     ErrorKind,
     PartitionStat,
     TableInfo,
+    TableScale,
 )
+from dataworker.connectors.parquet_meta import read_table_scale
 from dataworker.connectors.spark_base import SparkConnectorBase, iter_partition_columns
 from dataworker.connectors.spark_session import DEFAULT_POOL
 
@@ -62,9 +65,14 @@ class SparkFilesConnector(SparkConnectorBase):
             if not _VIEW_NAME.match(s.name):
                 raise ValueError(f"invalid table name {s.name!r}")
         self._registered = False
+        self._registered_fp = ""
 
     def _ensure_ready(self) -> None:
-        if self._registered:
+        # Spark keeps the file listing of a registered view, so a file added, removed or rewritten
+        # afterwards would not be seen. The fingerprint (stat calls only) tells us to re-register,
+        # which keeps query results in step with the data fingerprint the result cache keys on.
+        fingerprint = self.data_fingerprint()
+        if self._registered and fingerprint == self._registered_fp:
             return
         for src in self._sources.values():
             if not src.path.exists():
@@ -84,6 +92,7 @@ class SparkFilesConnector(SparkConnectorBase):
                 raise self._map_error(exc) from exc
             self._register(src.name, df)
         self._registered = True
+        self._registered_fp = fingerprint
 
     def list_tables(self) -> list[str]:
         return sorted(self._sources)
@@ -111,6 +120,47 @@ class SparkFilesConnector(SparkConnectorBase):
                 ErrorKind.SOURCE_UNAVAILABLE, f"path for table {name!r} does not exist"
             )
         return collect_partition_stats(src.path, _data_files(src))
+
+    def table_scale(self, name: str) -> TableScale:
+        """Row count, size and column min/max from file metadata (Parquet footers only)."""
+        if name not in self._sources:
+            raise ConnectorError(ErrorKind.NOT_FOUND, f"unknown table {name!r}")
+        src = self._sources[name]
+        if not src.path.exists():
+            raise ConnectorError(
+                ErrorKind.SOURCE_UNAVAILABLE, f"path for table {name!r} does not exist"
+            )
+        files = _data_files(src)
+        parts = iter_partition_columns(src.path, files) if src.path.is_dir() else []
+        if src.format != "parquet":  # CSV has no metadata: size and file count only
+            return TableScale(
+                table=name,
+                file_count=len(files),
+                size_bytes=sum(f.stat().st_size for f in files),
+                partition_columns=parts,
+            )
+        try:
+            return read_table_scale(name, files, partition_columns=parts)
+        except Exception as exc:  # unreadable footer, truncated file
+            raise ConnectorError(
+                ErrorKind.SOURCE_UNAVAILABLE, f"cannot read Parquet metadata of {name!r}"
+            ) from exc
+
+    def data_fingerprint(self) -> str:
+        """Id of the files behind every table (names, sizes, mtimes), from stat calls only: it
+        changes when a file is added, removed or rewritten."""
+        h = hashlib.sha256()
+        for name in sorted(self._sources):
+            src = self._sources[name]
+            h.update(f"{name}|{src.format}|{sorted(src.options.items())}\n".encode())
+            if not src.path.exists():
+                h.update(b"missing\n")
+                continue
+            root = src.path if src.path.is_dir() else src.path.parent
+            for f in _data_files(src):
+                st = f.stat()
+                h.update(f"{f.relative_to(root)}|{st.st_size}|{st.st_mtime_ns}\n".encode())
+        return h.hexdigest()[:16]
 
 
 def collect_partition_stats(root: Path, files: list[Path]) -> list[PartitionStat]:

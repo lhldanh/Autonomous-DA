@@ -41,7 +41,7 @@ def test_inventory_is_about_25_tools(ts: Toolset) -> None:
     assert names >= EXISTING
     assert 24 <= len(names) <= 28
     assert ts.registry.toolboxes() == [
-        "artifacts", "catalog", "data", "python", "reporting", "sql", "stats",
+        "artifacts", "catalog", "data", "python", "reporting", "rollup", "sql", "stats",
     ]  # fmt: skip
 
 

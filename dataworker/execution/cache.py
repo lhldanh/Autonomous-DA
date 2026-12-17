@@ -5,9 +5,10 @@ Parallel investigators of one run often ask the same question of the data (the s
 query a lookup: the connector runs it and the artifact store writes it once, every asker gets the
 same `ExecutionResult` (same artifact id).
 
-* Key: scope (workspace + run) + connector fingerprint + the validated, normalized SQL + the
-  effective row cap and head size (they change what the artifact holds). Two spellings of one
-  query (case, whitespace, aliases the normalizer canonicalises) share an entry.
+* Key: scope (workspace + run) + connector fingerprint (which includes a data fingerprint when
+  the connector has one, so changed source files invalidate entries) + the validated, normalized
+  SQL + the effective row cap and head size (they change what the artifact holds). Two spellings of
+  one query (case, whitespace, aliases the normalizer canonicalises) share an entry.
 * Scope: one cache instance belongs to exactly one run of one workspace and its scope is part of
   every key, so a result can never be served to another run or workspace even if an instance is
   shared by mistake (`for_scope` makes a sibling that shares nothing).
@@ -31,6 +32,17 @@ from dataworker.connectors.base import Connector
 DEFAULT_MAX_ENTRIES = 256
 
 
+def _data_fingerprint(connector: Connector) -> str:
+    """The connector's `data_fingerprint()` (ADA-172) or "" if it has none or it fails."""
+    fn = getattr(connector, "data_fingerprint", None)
+    if not callable(fn):
+        return ""
+    try:
+        return str(fn())
+    except Exception:  # an unreadable source must not break execution
+        return ""
+
+
 def connector_fingerprint(connector: Connector) -> str:
     """Stable id of *what* the connector reads: a connector may expose `fingerprint` (a string or
     a callable returning one); otherwise it is derived from its class, kind, dialect and tables.
@@ -51,6 +63,7 @@ def connector_fingerprint(connector: Connector) -> str:
             caps.kind,
             caps.dialect,
             ",".join(tables),
+            _data_fingerprint(connector),
         ]
     )
     return hashlib.sha256(raw.encode()).hexdigest()[:16]
@@ -94,7 +107,11 @@ class SqlResultCache:
         self._fingerprints: dict[int, tuple[Connector, str]] = {}
 
     def fingerprint_of(self, connector: Connector) -> str:
-        """`connector_fingerprint`, computed once per connector object for this cache."""
+        """`connector_fingerprint`, computed once per connector object for this cache. A connector
+        that reports a `data_fingerprint` is re-checked on every call (stat-cheap) so a cached
+        result never outlives a change of its source files."""
+        if callable(getattr(connector, "data_fingerprint", None)):
+            return connector_fingerprint(connector)
         with self._lock:
             known = self._fingerprints.get(id(connector))
         if known is not None and known[0] is connector:
