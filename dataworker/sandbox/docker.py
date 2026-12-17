@@ -64,6 +64,8 @@ def docker_args(
     return [
         "docker",
         "run",
+        "--pull",
+        "never",  # a missing image is an error, never a registry fetch
         "--name",
         name,
         "--network",
