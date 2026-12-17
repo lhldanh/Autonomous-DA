@@ -1,10 +1,12 @@
 # Documentation map
 
-Start with [architecture.md](architecture.md) (how the parts fit) and [status.md](status.md) (what
+Start with [core-agent.md](core-agent.md) (phases, agent roles, every flag and event kind in one place),
+[architecture.md](architecture.md) (how the parts fit) and [status.md](status.md) (what
 is really wired and measured). The project overview is the [README](../README.md).
 
 ## Overview
 
+- [core-agent.md](core-agent.md): phase diagram, one orchestrated run, agent roles, generated flag and event-kind tables
 - [architecture.md](architecture.md): end-to-end data flow and component roles
 - [status.md](status.md): capability table: implemented, wired by default, tested offline, run on a real model
 

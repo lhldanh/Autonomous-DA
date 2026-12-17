@@ -64,13 +64,23 @@ class PipelineConfig(BaseSettings):
 
     # -- fan-out ---------------------------------------------------------------------------
     fanout: bool = Field(default=False, description="Run the Execute phase with investigators.")
-    max_parallel_investigators: int = Field(default=3, ge=1, le=30)
+    max_parallel_investigators: int = Field(
+        default=3,
+        ge=1,
+        le=30,
+        description="Thread pool size of the fan-out: investigators running at the same time.",
+    )
     orchestrator_tools: bool = Field(
         default=False,
         description="Let an orchestrator agent decide what to spawn, cancel and when to stop "
         "(needs fanout); off keeps the deterministic wave scheduler.",
     )
-    orchestrator_max_turns: int = Field(default=12, ge=1, le=50)
+    orchestrator_max_turns: int = Field(
+        default=12,
+        ge=1,
+        le=50,
+        description="Orchestrator model calls per Execute pass; then the wave scheduler runs.",
+    )
     investigator_resume: bool = Field(
         default=False,
         description="Checkpoint each investigator with the run's checkpointer so a resumed "
@@ -81,22 +91,38 @@ class PipelineConfig(BaseSettings):
         description="Detect a stuck investigator (repeated calls, repeated errors, no progress, "
         "oscillation): corrective hint, then a narrowed toolset, then stop as inconclusive.",
     )
-    max_investigators_per_wave: int = Field(default=6, ge=1, le=30)
-    investigator_timeout_s: float = Field(default=120.0, gt=0)
+    max_investigators_per_wave: int = Field(
+        default=6,
+        ge=1,
+        le=30,
+        description="Investigators launched per wave; further ready steps wait for the next wave.",
+    )
+    investigator_timeout_s: float = Field(
+        default=120.0,
+        gt=0,
+        description="Cap in seconds per investigator (its share of the time left is often lower).",
+    )
     python_repair: bool = Field(
         default=False,
         description="Repair failed execute_python and statistics calls (PIPELINE_PYTHON_REPAIR): "
         "classify the failure, let a model fix the code or arguments under the AST gate, the "
         "gateway and the budgets; the investigator sees only the final outcome.",
     )
-    python_repair_max_attempts: int = Field(default=2, ge=1, le=5)
+    python_repair_max_attempts: int = Field(
+        default=2,
+        ge=1,
+        le=5,
+        description="Repair attempts per failed execute_python or statistics call.",
+    )
     max_sql_calls: int = Field(
         default=12, ge=0, description="Data queries per investigator; 0 means no cap."
     )
     shared_cache: bool = Field(
         default=True, description="Share identical SQL results between investigators of a run."
     )
-    cache_max_entries: int = Field(default=256, ge=1)
+    cache_max_entries: int = Field(
+        default=256, ge=1, description="Entries of the run-scoped SQL result cache."
+    )
     toolset: bool = Field(
         default=True, description="Investigators get build_registry's 27 tools, not just 5."
     )
@@ -104,7 +130,12 @@ class PipelineConfig(BaseSettings):
         default=False,
         description="Show investigators only the top-K tools for their task (plus a core set).",
     )
-    tool_retrieval_k: int = Field(default=8, ge=1, le=50)
+    tool_retrieval_k: int = Field(
+        default=8,
+        ge=1,
+        le=50,
+        description="Tools retrieved per investigator by tool_retrieval; core tools are extra.",
+    )
     # -- budgets and limits ----------------------------------------------------------------
     scan_budget_bytes: int = Field(
         default=50 * GIB, ge=0, description="Estimated scan per run (investigator SQL); 0 is off."
@@ -118,18 +149,37 @@ class PipelineConfig(BaseSettings):
     llm_max_concurrency: int = Field(
         default=4, ge=0, description="In-flight LLM requests through the shared queue; 0 is off."
     )
-    llm_requests_per_minute: float | None = Field(default=None, gt=0)
-    llm_tokens_per_minute: float | None = Field(default=None, gt=0)
-    llm_queue_max_wait_s: float = Field(default=120.0, gt=0)
+    llm_requests_per_minute: float | None = Field(
+        default=None,
+        gt=0,
+        description="Provider request rate limit of the shared LLM queue; unset means no limit.",
+    )
+    llm_tokens_per_minute: float | None = Field(
+        default=None,
+        gt=0,
+        description="Provider token rate limit of the shared LLM queue; unset means no limit.",
+    )
+    llm_queue_max_wait_s: float = Field(
+        default=120.0,
+        gt=0,
+        description="Seconds a call may wait in the shared LLM queue before it fails.",
+    )
     # -- learning and verification ---------------------------------------------------------
-    memory: bool = False
+    memory: bool = Field(default=False, description="Put approved workspace memory in the prompts.")
     brief_memory: bool = Field(
         default=False,
         description="Put relevant approved memories in each investigator brief (needs `memory`); "
         "an investigator whose brief carries memories reads memory only through it.",
     )
-    brief_memory_tokens: int = Field(default=600, gt=0)
-    reflect: bool = False
+    brief_memory_tokens: int = Field(
+        default=600,
+        gt=0,
+        description="Token budget of the memory section of an investigator brief.",
+    )
+    reflect: bool = Field(
+        default=False,
+        description="Run the Reflect phase that proposes candidate memories (one LLM call).",
+    )
     retrieval_mode: Literal["keyword", "hybrid"] = Field(
         default="keyword",
         description="hybrid adds embedding retrieval (EMBEDDING_* settings) to schema and memory.",
@@ -152,23 +202,49 @@ class PipelineConfig(BaseSettings):
         "`revise` verdict replans, at most `plan_critique_rounds` times, outside the replan "
         "budget.",
     )
-    plan_critique_rounds: int = Field(default=1, ge=1, le=3)
+    plan_critique_rounds: int = Field(
+        default=1, ge=1, le=3, description="Most critique rounds (plan revisions) per run."
+    )
     # -- context budgets (tokens; defaults never shrink a prompt the legacy clips let through) --
-    context_total_tokens: int = Field(default=40_000, gt=0)
-    context_system_tokens: int = Field(default=4_000, gt=0)
-    context_objective_tokens: int = Field(default=2_000, gt=0)
-    context_metrics_tokens: int = Field(default=3_000, gt=0)
-    context_schema_tokens: int = Field(default=10_000, gt=0)
-    context_plan_tokens: int = Field(default=3_000, gt=0)
-    context_plan_node_tokens: int = Field(default=1_000, gt=0)
-    context_findings_tokens: int = Field(default=8_000, gt=0)
-    context_tool_results_tokens: int = Field(default=6_000, gt=0)
+    context_total_tokens: int = Field(
+        default=40_000, gt=0, description="Token budget of a whole built prompt."
+    )
+    context_system_tokens: int = Field(
+        default=4_000, gt=0, description="Token budget of the system section."
+    )
+    context_objective_tokens: int = Field(
+        default=2_000, gt=0, description="Token budget of the objective section."
+    )
+    context_metrics_tokens: int = Field(
+        default=3_000, gt=0, description="Token budget of the metric definitions section."
+    )
+    context_schema_tokens: int = Field(
+        default=10_000, gt=0, description="Token budget of the schema section."
+    )
+    context_plan_tokens: int = Field(
+        default=3_000, gt=0, description="Token budget of the plan outline section."
+    )
+    context_plan_node_tokens: int = Field(
+        default=1_000, gt=0, description="Token budget of the step currently worked on."
+    )
+    context_findings_tokens: int = Field(
+        default=8_000, gt=0, description="Token budget of the findings section."
+    )
+    context_tool_results_tokens: int = Field(
+        default=6_000, gt=0, description="Token budget of the recent tool results section."
+    )
     brief_schema_tokens: int = Field(
         default=2_000, gt=0, description="Schema slice of an investigator brief (tokens)."
     )
-    context_memory_tokens: int = Field(default=8_000, gt=0)
-    context_reason_tokens: int = Field(default=600, gt=0)
-    context_last_k_tool_results: int = Field(default=5, gt=0)
+    context_memory_tokens: int = Field(
+        default=8_000, gt=0, description="Token budget of the memory section."
+    )
+    context_reason_tokens: int = Field(
+        default=600, gt=0, description="Token budget of the reason section (replan reason)."
+    )
+    context_last_k_tool_results: int = Field(
+        default=5, gt=0, description="How many recent tool results a prompt may carry."
+    )
 
     @classmethod
     def from_settings(cls, settings: Settings | None = None, **overrides: Any) -> PipelineConfig:
