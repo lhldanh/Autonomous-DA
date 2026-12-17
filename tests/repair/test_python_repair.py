@@ -508,7 +508,7 @@ def test_clean_traceback_hides_quoted_cell_values_but_keeps_names() -> None:
     kept = clean_traceback(
         "NameError: name 'total' is not defined\n"
         "AttributeError: 'DataFrame' object has no attribute 'groupby'\n"
-        "ColumnNotFoundError: unable to find column \"amount_usd\"",
+        'ColumnNotFoundError: unable to find column "amount_usd"',
         columns={"amount_usd"},
     )
     for name in ("'total'", "'DataFrame'", "'groupby'", '"amount_usd"'):

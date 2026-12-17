@@ -30,7 +30,9 @@ class RunOptions(BaseModel):
         budget, never raise it above the operator's `PIPELINE_MAX_COST_USD`."""
         out = self.model_dump(exclude_none=True, exclude={"datasource_id"})
         if operator_max_cost_usd is not None:
-            out["max_cost_usd"] = min(out.get("max_cost_usd", operator_max_cost_usd), operator_max_cost_usd)
+            out["max_cost_usd"] = min(
+                out.get("max_cost_usd", operator_max_cost_usd), operator_max_cost_usd
+            )
         return out
 
 

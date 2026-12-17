@@ -26,11 +26,11 @@ from dataworker.investigator.ledger import (
     finding_id,
 )
 from dataworker.investigator.scratchpad import (
-    EVENT_PREVIEW_CHARS,
     MAX_NOTE_REFS,
     MAX_NOTE_TEXT,
     NoteKind,
     numbers_backed_by,
+    preview,
 )
 from dataworker.memory.suggestions import (
     MAX_MEMORY_IDS,
@@ -219,7 +219,7 @@ def redact_note_event(kind: str, payload: dict[str, Any]) -> dict[str, Any]:
     if kind == "args":
         out = dict(payload)
         if isinstance(out.get("text"), str):
-            out["text"] = out["text"][:EVENT_PREVIEW_CHARS]
+            out["text"] = preview(out["text"])
         return out
     return payload
 

@@ -60,8 +60,12 @@ def canary(tmp_path: Path) -> Path:
 
 def _escapes(canary: Path, marker: Path) -> dict[str, str]:
     return {
-        "sql table function": f"print(pl.SQLContext().execute(\"SELECT * FROM read_csv('{canary}')\"))",
-        "pl.sql table function": f"print(pl.sql(\"SELECT * FROM read_csv('{canary}')\").collect())",
+        "sql table function": (
+            f"print(pl.SQLContext().execute(\"SELECT * FROM read_csv('{canary}')\"))"
+        ),
+        "pl.sql table function": (
+            f"print(pl.sql(\"SELECT * FROM read_csv('{canary}')\").collect())"
+        ),
         "frame sql table function": (
             f"print(pl.DataFrame({{'a': [1]}}).sql(\"SELECT * FROM read_csv('{canary}')\"))"
         ),

@@ -296,9 +296,7 @@ def check_code(code: str) -> list[GateViolation]:
         elif (
             isinstance(node, ast.Constant)
             and isinstance(node.value, str)
-            and any(
-                m not in _ALLOWED_DUNDER_STRINGS for m in _DUNDER_IN_STRING.findall(node.value)
-            )
+            and any(m not in _ALLOWED_DUNDER_STRINGS for m in _DUNDER_IN_STRING.findall(node.value))
         ):
             policy(f"dunder name in a string (line {line})")
     return found

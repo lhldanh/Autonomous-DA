@@ -457,3 +457,15 @@ def test_note_text_never_gets_system_authority(tmp_path: Path) -> None:
     for m in last_prompt:
         if isinstance(m, SystemMessage):
             assert evil not in str(m.content)
+
+
+def test_event_preview_is_redacted_before_it_is_clipped() -> None:
+    """vuln: clipping first left a half secret (`sk-abcdefg`) that no redactor pattern matches."""
+    from dataworker.investigator.scratchpad import event_payload
+    from dataworker.investigator.tools import redact_note_event
+
+    text = "n" * 70 + " sk-abcdefghijklmnopqrstuvwxyz0123456789"
+    outcome = pad().add("fact", text)
+    assert "sk-" not in event_payload(outcome, agent="investigator")["preview"]
+    clipped = redact_note_event("args", {"text": text})["text"]
+    assert "sk-" not in clipped
