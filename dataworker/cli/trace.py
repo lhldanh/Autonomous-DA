@@ -8,7 +8,7 @@ or an old fixture, must not leak through the printer) and clipped to one line.
 from __future__ import annotations
 
 import json
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from typing import Any
 
 from dataworker.db.models import EventType
@@ -55,6 +55,145 @@ def _tool_call_detail(p: dict[str, Any]) -> str:
     return f"{tool} {clip(p.get('input', ''), DETAIL_WIDTH)}".rstrip()
 
 
+def _num(value: Any, default: str = "?") -> str:
+    return default if value is None else str(value)
+
+
+def _list(value: Any) -> list[Any]:
+    return value if isinstance(value, list) else []
+
+
+def _usd(value: Any) -> str:
+    return "?" if not isinstance(value, int | float) else f"${value:.4f}".rstrip("0").rstrip(".")
+
+
+def _orchestrator_started(p: dict[str, Any]) -> tuple[str, str]:
+    return f"orchestrator started: up to {_num(p.get('max_turns'))} turns", ""
+
+
+def _orchestrator_decision(p: dict[str, Any]) -> tuple[str, str]:
+    head = f"orchestrator turn {_num(p.get('turn'))}: {p.get('tool', '?')}"
+    args = p.get("args")
+    if args:
+        head += f" {clip(json.dumps(args, default=str, sort_keys=True), 60)}"
+    if p.get("reason"):
+        head += f" - {clip(p['reason'], 80)}"
+    if p.get("ok") is False:
+        return f"{head} (refused: {p.get('code') or 'error'})", "retry"
+    return head, "ok"
+
+
+def _orchestrator_stopped(p: dict[str, Any]) -> tuple[str, str]:
+    detail = (
+        f"orchestrator stopped: {_num(p.get('reason'))} after {_num(p.get('turns'))} turns, "
+        f"{_num(p.get('spawned'))} spawned"
+    )
+    if p.get("fallback"):
+        detail += ", deterministic scheduler takes over"
+    return detail, "failed" if p.get("error") else "ok"
+
+
+def _investigator_cancelled(p: dict[str, Any]) -> tuple[str, str]:
+    detail = f"investigator {p.get('step_id', '?')} cancelled: {_num(p.get('reason'))}"
+    if not p.get("started"):
+        detail += ", before it started"
+    if p.get("interrupted"):
+        detail += f", interrupted {len(p['interrupted'])} operation(s)"
+    if p.get("abandoned"):
+        detail += ", abandoned (ignored the stop)"
+    return detail, "cancel"
+
+
+def _investigator_stuck(p: dict[str, Any]) -> tuple[str, str]:
+    detail = f"investigator stuck ({_num(p.get('detector'))}, rung {_num(p.get('rung'))})"
+    detail += f": {clip(p.get('pattern', ''), 80)}"
+    if p.get("narrowed_tools"):
+        detail += f"; narrowed tools: {', '.join(map(str, p['narrowed_tools']))}"
+    return detail, "retry"
+
+
+def _context_built(p: dict[str, Any]) -> tuple[str, str]:
+    truncated = p.get("truncated")
+    n = len(truncated) if isinstance(truncated, list) else 0
+    detail = (
+        f"context {p.get('agent', '?')}: {_num(p.get('total_tokens'))}/{_num(p.get('budget'))} "
+        f"tokens, {n} truncated"
+    )
+    return detail, ""
+
+
+def _cost_budget(p: dict[str, Any]) -> tuple[str, str]:
+    detail = f"cost after {p.get('phase', '?')}: {_usd(p.get('spent_usd'))}"
+    if p.get("max_usd") is not None:
+        detail += f" of {_usd(p['max_usd'])}"
+    if p.get("status") and p["status"] != "ok":
+        detail += f" ({p['status']})"
+    return detail, ""
+
+
+def _plan_critique(p: dict[str, Any]) -> tuple[str, str]:
+    if p.get("verdict") == "revise_failed":
+        return f"plan critique rev {_num(p.get('rev'))}: revision failed", "failed"
+    detail = (
+        f"plan critique round {_num(p.get('round'))} rev {_num(p.get('rev'))}: "
+        f"{_num(p.get('verdict'))}, {_num(p.get('n_issues'), '0')} issues"
+    )
+    return detail, "replan" if p.get("verdict") == "revise" else "ok"
+
+
+def _replan_triggered(p: dict[str, Any]) -> tuple[str, str]:
+    detail = f"replan triggered: {_num(p.get('trigger'))}"
+    if p.get("reason"):
+        detail += f" ({clip(p['reason'], 80)})"
+    return detail, "replan"
+
+
+def _verification_skipped(p: dict[str, Any]) -> tuple[str, str]:
+    return f"verification skipped: {_num(p.get('level'))} ({_num(p.get('reason'))})", ""
+
+
+def _memory_used(p: dict[str, Any]) -> tuple[str, str]:
+    memories = _list(p.get("memories"))
+    keys = ", ".join(str(m.get("key", "?")) for m in memories if isinstance(m, dict))
+    return f"used {len(memories)} memories: {clip(keys, DETAIL_WIDTH)}".rstrip(": "), "ok"
+
+
+def _scratchpad_note(p: dict[str, Any]) -> tuple[str, str]:
+    text = p.get("note") or p.get("text") or p.get("content") or ""
+    return f"scratchpad note: {clip(text, DETAIL_WIDTH)}".rstrip(": "), ""
+
+
+def _sql_cache_hit(p: dict[str, Any]) -> tuple[str, str]:
+    how = "coalesced with an in-flight query" if p.get("coalesced") else "served from cache"
+    return f"sql cache hit ({how}), artifact {p.get('artifact_id', '-')}", "ok"
+
+
+def _tool_narrowing(p: dict[str, Any]) -> tuple[str, str]:
+    selected = _list(p.get("selected"))
+    shown = clip(", ".join(map(str, selected)), 80)
+    head = f"tools narrowed to {len(selected)} of {_num(p.get('allowed'))} (k={_num(p.get('k'))})"
+    return f"{head}: {shown}", ""
+
+
+# kind -> (detail, status) for tool_result events; unknown kinds use the generic line.
+_KIND_RENDERERS: dict[str, Callable[[dict[str, Any]], tuple[str, str]]] = {
+    "orchestrator_started": _orchestrator_started,
+    "orchestrator_decision": _orchestrator_decision,
+    "orchestrator_stopped": _orchestrator_stopped,
+    "investigator_cancelled": _investigator_cancelled,
+    "investigator_stuck": _investigator_stuck,
+    "context_built": _context_built,
+    "cost_budget": _cost_budget,
+    "plan_critique": _plan_critique,
+    "replan_triggered": _replan_triggered,
+    "verification_skipped": _verification_skipped,
+    "memory_used": _memory_used,
+    "scratchpad_note": _scratchpad_note,
+    "sql_cache_hit": _sql_cache_hit,
+    "tool_narrowing": _tool_narrowing,
+}
+
+
 def _kind_detail(p: dict[str, Any]) -> tuple[str, str]:
     """(detail, status) for a tool_result carrying a pipeline-level `kind`."""
     kind = p["kind"]
@@ -64,7 +203,8 @@ def _kind_detail(p: dict[str, Any]) -> tuple[str, str]:
         if isinstance(p.get("replan"), dict):
             detail += f" (replan: {p['replan'].get('trigger')})"
     elif kind == "repair_attempt":
-        detail = f"repair attempt {p.get('index')}: {p.get('outcome')} ({p.get('class')})"
+        tool = f" [{p['tool']}]" if p.get("tool") else ""
+        detail = f"repair attempt {p.get('index')}{tool}: {p.get('outcome')} ({p.get('class')})"
         status = "ok" if p.get("outcome") == "success" else "retry"
     elif kind == "repair_escalated":
         detail = f"repair gave up: {clip(p.get('reason', ''), DETAIL_WIDTH)}"
@@ -81,6 +221,8 @@ def _kind_detail(p: dict[str, Any]) -> tuple[str, str]:
         status = "ok" if p.get("report_kind") == "full" else "partial"
     elif kind == "ambiguity_assumed":
         detail = f"assumed: {clip('; '.join(p.get('notes', [])), DETAIL_WIDTH)}"
+    elif kind in _KIND_RENDERERS:
+        detail, status = _KIND_RENDERERS[kind](p)
     else:
         rest = {k: v for k, v in p.items() if k != "kind"}
         detail = f"{kind} {clip(json.dumps(rest, default=str), DETAIL_WIDTH)}".rstrip()

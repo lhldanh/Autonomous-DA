@@ -3,8 +3,10 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+import pytest
+
 from dataworker.cli import render_trace
-from dataworker.cli.trace import run_outcome
+from dataworker.cli.trace import describe, run_outcome
 from dataworker.db.models import EventType
 from dataworker.events import EventRecord, InMemoryEventSink
 
@@ -142,3 +144,150 @@ def test_kind_events_and_unknown_kinds():
     assert "plan rev 2: 3 steps (replan: step_failed)" in text
     assert "repair gave up: gave up" in text
     assert 'brand_new {"a": 1}' in text
+
+
+def _kind(kind: str, **payload: Any) -> EventRecord:
+    return ev(1, EventType.TOOL_RESULT, "x", payload={"kind": kind, **payload})
+
+
+# (payload kind, payload, golden (detail, status)); the payloads follow what the emitters send
+GOLDEN: list[tuple[str, dict[str, Any], tuple[str, str]]] = [
+    (
+        "orchestrator_started",
+        {"max_turns": 12, "tools": ["spawn_investigation"]},
+        ("orchestrator started: up to 12 turns", ""),
+    ),
+    (
+        "orchestrator_decision",
+        {
+            "turn": 2,
+            "tool": "spawn_investigation",
+            "args": {"step_id": "s1"},
+            "reason": "s1 has no dependencies",
+            "ok": True,
+        },
+        (
+            'orchestrator turn 2: spawn_investigation {"step_id": "s1"} - s1 has no dependencies',
+            "ok",
+        ),
+    ),
+    (
+        "orchestrator_decision",
+        {"turn": 3, "tool": "cancel_investigation", "ok": False, "code": "not_found"},
+        ("orchestrator turn 3: cancel_investigation (refused: not_found)", "retry"),
+    ),
+    (
+        "orchestrator_stopped",
+        {"reason": "no_progress", "turns": 4, "spawned": 0, "fallback": True, "error": None},
+        (
+            "orchestrator stopped: no_progress after 4 turns, 0 spawned, "
+            "deterministic scheduler takes over",
+            "ok",
+        ),
+    ),
+    (
+        "investigator_cancelled",
+        {
+            "step_id": "s2",
+            "reason": "replan",
+            "started": True,
+            "interrupted": [{"kind": "query", "target": "q1", "ok": True}],
+            "abandoned": False,
+        },
+        ("investigator s2 cancelled: replan, interrupted 1 operation(s)", "cancel"),
+    ),
+    (
+        "investigator_stuck",
+        {
+            "detector": "repeated_call",
+            "rung": 2,
+            "pattern": "same query 3 times",
+            "narrowed_tools": ["execute_sql"],
+        },
+        (
+            "investigator stuck (repeated_call, rung 2): same query 3 times; "
+            "narrowed tools: execute_sql",
+            "retry",
+        ),
+    ),
+    (
+        "repair_attempt",
+        {"tool": "execute_python", "index": 1, "class": "runtime", "outcome": "failed"},
+        ("repair attempt 1 [execute_python]: failed (runtime)", "retry"),
+    ),
+    (
+        "context_built",
+        {
+            "agent": "planner",
+            "total_tokens": 5200,
+            "budget": 40000,
+            "truncated": ["schema", "findings"],
+        },
+        ("context planner: 5200/40000 tokens, 2 truncated", ""),
+    ),
+    (
+        "cost_budget",
+        {"phase": "plan", "spent_usd": 0.0123, "max_usd": 0.5, "status": "ok"},
+        ("cost after plan: $0.0123 of $0.5", ""),
+    ),
+    (
+        "plan_critique",
+        {"round": 1, "rev": 1, "verdict": "revise", "n_issues": 3},
+        ("plan critique round 1 rev 1: revise, 3 issues", "replan"),
+    ),
+    (
+        "replan_triggered",
+        {"trigger": "step_failed", "reason": "s2 failed twice"},
+        ("replan triggered: step_failed (s2 failed twice)", "replan"),
+    ),
+    (
+        "verification_skipped",
+        {"level": "report", "reason": "disabled by config"},
+        ("verification skipped: report (disabled by config)", ""),
+    ),
+    (
+        "memory_used",
+        {"memories": [{"id": "m1", "key": "orders.status"}, {"id": "m2", "key": "fx.rate"}]},
+        ("used 2 memories: orders.status, fx.rate", "ok"),
+    ),
+    (
+        "scratchpad_note",
+        {"note": "orders.total is net"},
+        ("scratchpad note: orders.total is net", ""),
+    ),
+    (
+        "sql_cache_hit",
+        {"coalesced": True, "artifact_id": "art_1"},
+        ("sql cache hit (coalesced with an in-flight query), artifact art_1", "ok"),
+    ),
+    (
+        "sql_cache_hit",
+        {"coalesced": False, "artifact_id": "art_2"},
+        ("sql cache hit (served from cache), artifact art_2", "ok"),
+    ),
+    (
+        "tool_narrowing",
+        {"k": 8, "allowed": 27, "selected": ["execute_sql", "record_finding"]},
+        ("tools narrowed to 2 of 27 (k=8): execute_sql, record_finding", ""),
+    ),
+]
+
+
+@pytest.mark.parametrize(("kind", "payload", "golden"), GOLDEN, ids=[g[0] for g in GOLDEN])
+def test_new_event_kinds_render_one_readable_line(kind, payload, golden):
+    event = _kind(kind, **payload)
+    assert describe(event) == golden
+    assert render_trace([event]).splitlines()[-1].endswith(golden[0])
+
+
+def test_new_kinds_tolerate_missing_keys_and_unknown_kinds_stay_generic():
+    for kind in {g[0] for g in GOLDEN} - {"repair_attempt"}:  # that one predates the table
+        detail, _ = describe(_kind(kind))
+        assert detail and "None" not in detail
+    assert describe(_kind("brand_new", a=1)) == ('brand_new {"a": 1}', "")
+
+
+def test_new_kind_payloads_are_redacted_before_rendering():
+    secret = "sk-abcdefghijklmnop1234"
+    event = _kind("orchestrator_decision", turn=1, tool="t", reason=f"use {secret}", ok=True)
+    assert secret not in render_trace([event])

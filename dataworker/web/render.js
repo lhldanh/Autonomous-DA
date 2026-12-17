@@ -27,6 +27,8 @@ export const RESULT_KINDS = [
   "replan_blocked", "repair_attempt", "repair_escalated", "verification", "verified", "final_report",
   "fan_out_started", "investigator_started", "investigator_finished", "fan_out_collected",
   "memory_used", "memory_decision",
+  "orchestrator_started", "orchestrator_decision", "orchestrator_stopped", "investigator_cancelled", "investigator_stuck",
+  "context_built", "cost_budget", "plan_critique", "verification_skipped", "sql_cache_hit", "tool_narrowing", "scratchpad_note",
 ];
 
 // `payload.kind` values carried by checkpoint events (dataworker/clarify/node.py).
@@ -265,11 +267,94 @@ function toolResult(st, ev, p, dur, tok) {
       });
       return;
     case "replan_triggered":
-    case "replan_blocked":
+    case "replan_blocked": {
+      const blocked = p.kind === "replan_blocked";
       addRow(st, ev, {
-        kind: "plan", title: p.kind === "replan_blocked" ? "Replan blocked" : "Replan triggered",
-        detail: clip(p.reason ?? "", 240), status: p.kind === "replan_blocked" ? "error" : "retry",
+        kind: "plan", title: `${blocked ? "Replan blocked" : "Replan triggered"}${p.trigger ? ` · ${clip(p.trigger, 60)}` : ""}`,
+        detail: clip(blocked && p.blocked_by ? `blocked by ${p.blocked_by}` : p.reason ?? "", 240), status: blocked ? "error" : "retry",
       });
+      return;
+    }
+    case "plan_critique": {
+      const failed = p.verdict === "revise_failed";
+      addRow(st, ev, {
+        kind: "plan", title: failed ? "Plan critique failed" : `Plan critique · ${p.verdict ?? "?"}`,
+        detail: clip(failed ? p.error ?? "" : `round ${p.round ?? "?"} · revision ${p.rev ?? "?"} · ${p.n_issues ?? 0} issue${p.n_issues === 1 ? "" : "s"}`, 240),
+        status: failed ? "error" : p.verdict === "revise" ? "retry" : "ok",
+      });
+      return;
+    }
+    case "orchestrator_started":
+      addRow(st, ev, { kind: "agent", title: "Orchestrator started", detail: `up to ${p.max_turns ?? "?"} turns`, status: "ok" });
+      return;
+    case "orchestrator_decision": {
+      const refused = p.ok === false;
+      addRow(st, ev, {
+        kind: "agent", title: `Orchestrator turn ${p.turn ?? "?"} · ${clip(p.tool ?? "?", 60)}`,
+        detail: clip(refused ? `refused: ${p.code ?? "error"}${p.message ? ` · ${p.message}` : ""}` : p.reason ?? "", 240),
+        status: refused ? "retry" : "ok",
+      });
+      return;
+    }
+    case "orchestrator_stopped":
+      addRow(st, ev, {
+        kind: "agent", title: `Orchestrator stopped · ${clip(p.reason ?? "?", 60)}`,
+        detail: clip(`${p.turns ?? "?"} turns · ${p.spawned ?? "?"} spawned${p.fallback ? " · deterministic scheduler takes over" : ""}${p.error ? ` · ${p.error}` : ""}`, 240),
+        status: p.error ? "error" : "ok",
+      });
+      return;
+    case "investigator_cancelled": {
+      const n = Array.isArray(p.interrupted) ? p.interrupted.length : 0;
+      addRow(st, ev, {
+        kind: "agent", title: `Investigator cancelled · step ${p.step_id ?? "?"}`,
+        detail: clip(`${p.reason ?? "?"}${p.started === false ? " · before it started" : ""}${n ? ` · ${n} operation${n === 1 ? "" : "s"} interrupted` : ""}${p.abandoned ? " · abandoned" : ""}`, 240),
+        status: "error",
+      });
+      return;
+    }
+    case "investigator_stuck":
+      addRow(st, ev, {
+        kind: "agent", title: `Investigator stuck · ${clip(p.detector ?? "?", 60)} · rung ${p.rung ?? "?"}`,
+        detail: clip(`${p.pattern ?? ""}${Array.isArray(p.narrowed_tools) && p.narrowed_tools.length ? ` · narrowed: ${p.narrowed_tools.join(", ")}` : ""}`, 240),
+        status: "retry",
+      });
+      return;
+    case "context_built": {
+      const n = Array.isArray(p.truncated) ? p.truncated.length : 0;
+      addRow(st, ev, {
+        kind: "info", title: `Context built · ${clip(p.agent ?? "?", 60)}`,
+        detail: `${fmtNumber(p.total_tokens ?? 0)} / ${fmtNumber(p.budget ?? 0)} tokens · ${n} truncated`, status: "ok",
+      });
+      return;
+    }
+    case "cost_budget": {
+      const usd = (v) => (typeof v === "number" ? `$${v.toFixed(4)}` : "?");
+      addRow(st, ev, {
+        kind: "info", title: `Cost after ${clip(p.phase ?? "?", 60)}`,
+        detail: `${usd(p.spent_usd)}${p.max_usd != null ? ` of ${usd(p.max_usd)}` : ""}${p.status && p.status !== "ok" ? ` · ${clip(p.status, 40)}` : ""}`,
+        status: p.status === "ok" || p.status == null ? "ok" : "retry",
+      });
+      return;
+    }
+    case "verification_skipped":
+      addRow(st, ev, { kind: "verify", title: `Verification skipped · ${clip(p.level ?? "?", 60)}`, detail: clip(p.reason ?? "", 200), status: "retry" });
+      return;
+    case "sql_cache_hit":
+      addRow(st, ev, {
+        kind: "info", title: "SQL cache hit", status: "ok",
+        detail: p.coalesced ? "coalesced with an in-flight query" : "served from the run's cache",
+      });
+      return;
+    case "tool_narrowing": {
+      const sel = Array.isArray(p.selected) ? p.selected : [];
+      addRow(st, ev, {
+        kind: "tool", title: `Tools narrowed · ${sel.length} of ${p.allowed ?? "?"}`,
+        detail: clip(sel.join(", "), 200), status: "ok",
+      });
+      return;
+    }
+    case "scratchpad_note":
+      addRow(st, ev, { kind: "info", title: "Scratchpad note", detail: clip(p.note ?? p.text ?? p.content ?? "", 240), status: "ok" });
       return;
     case "repair_attempt":
       addRow(st, ev, {
