@@ -58,6 +58,7 @@ from dataworker.pipeline.fanout_wiring import build_fanout, queue_for, with_queu
 from dataworker.pipeline.memory import MemoryPlanner
 from dataworker.pipeline.nodes import PipelineParts, make_nodes
 from dataworker.pipeline.reflect import RunEvidenceChecker, reflect_factory
+from dataworker.pipeline.verifier_wiring import CRITIC_CALLER, build_verifier
 from dataworker.planning import InMemoryPlanRepository, Planner, PlanRepository
 from dataworker.retrieval import HybridRetrieval, make_hybrid
 from dataworker.runs import RunManager, memory_checkpointer
@@ -296,6 +297,7 @@ def build_pipeline(
         return with_queue(chat_model_factory(caller), queue)  # a no-op without a queue
 
     ledger = ledger if ledger is not None else InMemoryFindingsLedger()
+    agents = agent_repo if agent_repo is not None else InMemoryAgentRunRepository()
     if retrieval is None and cfg.retrieval_mode == "hybrid":
         retrieval = make_hybrid()  # EMBEDDING_* / VECTOR_STORE settings
     if memory is None and (cfg.memory or (cfg.reflect and reflect is None)):
@@ -310,8 +312,8 @@ def build_pipeline(
     if reflect is None and cfg.reflect and memory is not None:
         reflector = Reflector(memory, model=model_factory(REFLECT_CALLER), sink=sink)
         reflect = reflect_factory(reflector, memory_workspace_id)
-    if cfg.verifier_agent:
-        log.warning("PIPELINE_VERIFIER_AGENT is set but the verifier agent is not available")
+    if critic is None and cfg.critic and cfg.verify_finding:
+        critic = LlmCritic(model_factory(CRITIC_CALLER))
     plan_model = _with_events(model_factory, PLAN_CALLER, sink, run_id)
     sql_model = _with_events(model_factory, SQL_CALLER, sink, run_id)
     cache: SqlResultCache | None = None
@@ -358,7 +360,15 @@ def build_pipeline(
         memory=memory,
         memory_workspace_id=memory_workspace_id if memory is not None else None,
         memory_budget_tokens=memory_budget_tokens,
+        verify_step=cfg.verify_step,
+        verify_finding=cfg.verify_finding,
+        verify_report=cfg.verify_report,
+        agents=agents,
     )
+    if cfg.verifier_agent and cfg.verify_finding:
+        parts.verifier, parts.verifier_ctx = build_verifier(
+            parts, cfg, chat_model_factory=model_factory, sandbox=sandbox
+        )
     nodes: OrchestratorNodes = make_nodes(
         parts,
         understand=understand,
@@ -373,7 +383,6 @@ def build_pipeline(
         return hit
 
     fan: FanOut | None = None
-    agents = agent_repo if agent_repo is not None else InMemoryAgentRunRepository()
     if cfg.fanout:
         fan = build_fanout(
             parts,
@@ -411,7 +420,7 @@ def build_pipeline(
         artifact_store=artifact_store,
         config=config,
         fanout=fan,
-        agents=agents if fan is not None else None,
+        agents=agents if fan is not None or parts.verifier is not None else None,
         cache=cache,
         queue=queue,
         ledger=ledger,

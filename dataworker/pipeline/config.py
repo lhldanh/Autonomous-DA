@@ -20,7 +20,12 @@ that calls tools is off.
   memory                      off     approved workspace memory in the prompts
   reflect                     off     Reflect phase proposing candidate memories (1 LLM call)
   retrieval_mode              keyword `hybrid`: keyword + vector (RRF) for schema and memory
-  verifier_agent              off     reserved; no effect until the verifier agent is merged
+  verify_step                 on      L1 deterministic checks on each finding (off: ablation)
+  verify_finding              on      finding level: L2 critic / verifier agent when enabled
+  verify_report               on      L3 audit of the report's figures against the evidence
+  critic                      off     build the L2 LLM critic (caller `critic`, verifier tier)
+  verifier_agent              off     isolated verifier agent re-derives each finding (caller
+                              `verifier`, read-only tools through the policy gateway)
 """
 
 from __future__ import annotations
@@ -77,7 +82,17 @@ class PipelineConfig(BaseSettings):
         default="keyword",
         description="hybrid adds embedding retrieval (EMBEDDING_* settings) to schema and memory.",
     )
-    verifier_agent: bool = False  # placeholder: the verifier agent is not part of this branch
+    verify_step: bool = Field(default=True, description="Level 1: deterministic step checks.")
+    verify_finding: bool = Field(
+        default=True, description="Level 2: finding checks (critic, verifier agent), if built."
+    )
+    verify_report: bool = Field(default=True, description="Level 3: audit of the final report.")
+    critic: bool = Field(
+        default=False, description="Build the L2 LLM critic when `critic=` is not passed."
+    )
+    verifier_agent: bool = Field(
+        default=False, description="Build the isolated verifier agent (needs `verify_finding`)."
+    )
 
     @classmethod
     def from_settings(cls, settings: Settings | None = None, **overrides: Any) -> PipelineConfig:

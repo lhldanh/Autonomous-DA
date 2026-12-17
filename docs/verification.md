@@ -113,6 +113,33 @@ with severity, non-info L1 results and the critic verdict), idempotency key
 `verification:<finding>:<step>`; the same convention as `plan_saved`. No new `EventType` was added
 (that would need a migration).
 
+## In the real pipeline (`PipelineConfig`, docs/pipeline.md)
+
+`build_pipeline` wires the verify node; the levels map to flags, all defaulting to today's
+behavior:
+
+| Flag (`PIPELINE_*`) | Default | Level |
+|---|---|---|
+| `VERIFY_STEP` | on | step: L1 deterministic checks of each finding (off: findings pass L1 unchecked) |
+| `VERIFY_FINDING` | on | finding: the L2 critic and the verifier agent, when built (off: neither runs) |
+| `VERIFY_REPORT` | on | report: L3 audit of the report's figures against the evidence (off: no audit, no coverage line) |
+| `CRITIC` | off | build an `LlmCritic` (caller `critic`) when `critic=` is not passed. Off by default: a default critic would add one LLM call per finding to every run |
+| `VERIFIER_AGENT` | off | build the isolated verifier agent (below) |
+
+Each skipped level is recorded: one `tool_result` event (`kind="verification_skipped"`,
+`level`, `reason`) from the verify (or report) node, and `skipped_levels` in the `verified`
+event. An explicit `critic=` argument always wins over the flag, but not over `VERIFY_FINDING=0`.
+
+With `VERIFIER_AGENT=true` the pipeline builds `VerifierAgent` on the `verifier` model caller
+(`LLM_MODEL_VERIFIER`, else `LLM_MODEL`; `dataworker/llm/tiers.py`). Its gateway is separate from
+the investigators': the registry's `verifier` allowlist (read-only SQL via `execute_sql`, stats,
+artifact reads, `execute_python`), the run's scan budget, a private findings ledger (it cannot
+write findings) and no memory. Every finding that passed L1/L2 gets one verification with its own
+`agent_run` (role `verifier`) and a `kind="verifier"` event. A `contradicted` verdict rejects the
+step (`rejected`, reason prefixed `verifier:`) and makes the Verify verdict `replan`, which
+becomes the planner's `check_finding_rejected` trigger; `confirmed` and `inconclusive` keep the
+earlier verdict (inconclusive is never reported as confirmed).
+
 ## L2b: isolated verifier agent (off by default)
 
 `dataworker/verification/agent.py`. A second, independent look at a finding: a small agent that
@@ -194,11 +221,10 @@ ids behind a counted claim). A test asserts the benign false-positive count does
 
 ## Not done / follow-ups
 
-- Wiring `make_verify_node` into the real run pipeline and feeding `audit_report` into the Report
-  phase (and its caveats) is left to the pipeline work; `on_result` exposes the per-finding results
-  for that.
+- A verifier that contradicts a claim resting on a workspace memory does not yet feed memory
+  staleness automatically from the pipeline (the manager has the hook, the verifier has no memory).
 - Static fan-out detection is syntactic; it cannot tell a join on a unique key from a one-to-many
   one. A catalog-aware version (known keys per table) would remove those warnings.
-- Ablation hooks: `critic=None` gives L1-only; passing `checks=[...]` to `verify_deterministic`
+- Ablation hooks: the `verify_step` / `verify_finding` / `verify_report` flags above; `critic=None` gives L1-only; passing `checks=[...]` to `verify_deterministic`
   runs a subset. A whole-node "no verification" baseline is the orchestrator's default
   `pass_verify`.

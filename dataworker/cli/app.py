@@ -98,8 +98,12 @@ def _add_pipeline_flags(p: argparse.ArgumentParser) -> None:
     g.add_argument("--memory", action=flag, default=None, help="workspace memory in prompts (off)")
     g.add_argument("--reflect", action=flag, default=None, help="Reflect phase (off)")
     g.add_argument(
-        "--verifier-agent", action=flag, default=None, help="reserved, no effect yet (off)"
+        "--verifier-agent", action=flag, default=None, help="isolated verifier agent (off)"
     )
+    g.add_argument("--critic", action=flag, default=None, help="L2 LLM critic (off)")
+    g.add_argument("--verify-step", action=flag, default=None, help="L1 step checks (on)")
+    g.add_argument("--verify-finding", action=flag, default=None, help="L2 finding checks (on)")
+    g.add_argument("--verify-report", action=flag, default=None, help="L3 report audit (on)")
 
 
 def config_from_args(args: argparse.Namespace) -> PipelineConfig:
@@ -115,6 +119,10 @@ def config_from_args(args: argparse.Namespace) -> PipelineConfig:
         ("memory", "memory"),
         ("reflect", "reflect"),
         ("verifier_agent", "verifier_agent"),
+        ("critic", "critic"),
+        ("verify_step", "verify_step"),
+        ("verify_finding", "verify_finding"),
+        ("verify_report", "verify_report"),
     ):
         value = getattr(args, dest, None)
         if value is not None:
