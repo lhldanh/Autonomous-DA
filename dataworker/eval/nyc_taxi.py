@@ -213,13 +213,27 @@ class _PeakRss:
         self._stop = threading.Event()
         self._thread = threading.Thread(target=self._run, daemon=True)
 
-    def _run(self) -> None:
-        while not self._stop.is_set():
+    def _rss_kb(self) -> int | None:
+        try:  # Linux (also minimal containers without `ps`)
+            with open(f"/proc/{self._pid}/status") as fh:
+                for line in fh:
+                    if line.startswith("VmRSS:"):
+                        return int(line.split()[1])
+        except OSError:
+            pass
+        try:
             out = subprocess.run(
                 ["ps", "-o", "rss=", "-p", str(self._pid)], capture_output=True, text=True
             ).stdout.strip()
-            if out.isdigit():
-                self.peak_kb = max(self.peak_kb, int(out))
+        except OSError:
+            return None
+        return int(out) if out.isdigit() else None
+
+    def _run(self) -> None:
+        while not self._stop.is_set():
+            kb = self._rss_kb()
+            if kb is not None:
+                self.peak_kb = max(self.peak_kb, kb)
             self._stop.wait(0.2)
 
     def __enter__(self) -> _PeakRss:
