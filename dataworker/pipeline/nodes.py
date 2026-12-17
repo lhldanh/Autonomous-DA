@@ -282,6 +282,8 @@ class PipelineNodes:
             brief=parts.verifier_brief,
             agents=parts.agents,
             l1=parts.verify_step,
+            memory=parts.memory,
+            memory_workspace_id=parts.memory_workspace_id,
         )
 
     # -- clarification result ------------------------------------------------------------
