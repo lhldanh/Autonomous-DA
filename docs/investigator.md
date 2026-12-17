@@ -56,14 +56,24 @@ are unchanged, the stored state is shrunk as well, and digesting is idempotent.
 
 ## Findings ledger
 
-`record_finding(claim, evidence_artifact_ids, caveat, confidence)` is a registered tool
+`record_finding(claim, evidence_artifact_ids, caveat, confidence, status, suggested_followups)` is a registered tool
 (`investigator/tools.py`, next to the ledger and not in `dataworker/tools`, because it needs the
 ledger and artifact store and `tools` must not depend on the investigator). Allowed for the
 investigator in explore, execute and verify. The gateway validates the arguments (claim at most
 300 characters, 1-10 evidence ids, confidence low/medium/high); the handler additionally requires
 each evidence id to be an existing artifact of this run (provenance `query_id` starts with the run
 id) and otherwise returns a repairable `unknown_evidence` error. The finding id is derived from
-run id and tool-call id, so a replayed call stores one finding. `FindingsLedger` is a protocol;
+run id and tool-call id, so a replayed call stores one finding.
+
+`Finding` also has `status` (`supported` default, `refuted`, `inconclusive`: what the evidence says
+about the hypothesis), `suggested_followups` (at most 5 short sentences), `usage` (tokens, steps,
+SQL calls: the producing investigator run's share, set by fan-out, not by the model) and `step_id`
+(the plan step, set by fan-out). All are optional with defaults that keep the old meaning, so
+findings stored before they existed still load. Evidence ids stay mandatory (the tool and the
+model) except for an `inconclusive` finding: the orchestrator writes one without evidence when an
+investigator crashes or times out. A caveat or follow-up containing `schema_assumption_invalid`
+tells the orchestrator the schema is not what the plan assumed and triggers a replan.
+`FindingsLedger` is a protocol;
 `InMemoryFindingsLedger` is the only implementation so far (Postgres later).
 
 ## Orchestrator integration and single-agent mode

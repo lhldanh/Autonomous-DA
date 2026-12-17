@@ -13,10 +13,13 @@ from dataworker.execution import ArtifactStore
 from dataworker.investigator.ledger import (
     MAX_CAVEAT,
     MAX_EVIDENCE,
+    MAX_FOLLOWUPS,
     ArtifactId,
     Confidence,
     Finding,
     FindingsLedger,
+    FindingStatus,
+    Followup,
     finding_id,
 )
 from dataworker.orchestrator.state import MAX_CLAIM
@@ -47,6 +50,18 @@ class RecordFindingArgs(BaseModel):
         description="What limits the claim: sampling, truncation, assumptions, missing data.",
     )
     confidence: Confidence = Field(description="low, medium or high.")
+    status: FindingStatus = Field(
+        default="supported",
+        description="supported: the evidence backs the hypothesis; refuted: it contradicts it; "
+        "inconclusive: it cannot tell.",
+    )
+    suggested_followups: list[Followup] = Field(
+        default_factory=list,
+        max_length=MAX_FOLLOWUPS,
+        description="Next checks worth running (one short sentence each). If the schema turned "
+        "out different from what the plan assumed, say so in the caveat and include the tag "
+        "'schema_assumption_invalid'.",
+    )
 
 
 class RecordFindingResult(BaseModel):
@@ -54,6 +69,7 @@ class RecordFindingResult(BaseModel):
     claim: str
     evidence_artifact_ids: list[str]
     recorded: bool  # False when the same call was replayed and the finding already existed
+    status: FindingStatus = "supported"
 
 
 def _artifact_problem(store: ArtifactStore, run_id: str, artifact_id: str) -> str | None:
@@ -90,6 +106,8 @@ def register_finding_tools(
             evidence_artifact_ids=list(dict.fromkeys(args.evidence_artifact_ids)),
             caveat=args.caveat,
             confidence=args.confidence,
+            status=args.status,
+            suggested_followups=list(dict.fromkeys(args.suggested_followups)),
             agent=ctx.agent,
             phase=ctx.phase.value,
         )
@@ -99,13 +117,15 @@ def register_finding_tools(
             claim=finding.claim,
             evidence_artifact_ids=finding.evidence_artifact_ids,
             recorded=added,
+            status=finding.status,
         )
 
     registry.register(
         ToolSpec(
             name=RECORD_FINDING,
             description="Record one conclusion in the findings ledger, with the artifact ids "
-            "that prove it, a caveat and your confidence. Only findings recorded here are kept; "
+            "that prove it, its status (supported, refuted or inconclusive), a caveat, your "
+            "confidence and optional follow-ups. Only findings recorded here are kept; "
             "your final message is not.",
             args_model=RecordFindingArgs,
             result_model=RecordFindingResult,

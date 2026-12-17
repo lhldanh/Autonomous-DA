@@ -12,7 +12,7 @@ import threading
 from datetime import UTC, datetime
 from typing import Annotated, Literal, Protocol, runtime_checkable
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from dataworker.orchestrator.state import MAX_CLAIM, FindingRef
 
@@ -20,6 +20,20 @@ Confidence = Literal["low", "medium", "high"]
 MAX_CAVEAT = 300
 MAX_EVIDENCE = 10
 ArtifactId = Annotated[str, Field(min_length=1, max_length=64)]
+FindingStatus = Literal["supported", "refuted", "inconclusive"]
+MAX_FOLLOWUPS = 5
+MAX_FOLLOWUP = 200
+Followup = Annotated[str, Field(min_length=1, max_length=MAX_FOLLOWUP)]
+
+
+class FindingUsage(BaseModel):
+    """What producing a finding cost (the investigator run's share), set by the orchestrator."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    tokens: int = Field(default=0, ge=0)
+    steps: int = Field(default=0, ge=0)
+    sql_calls: int = Field(default=0, ge=0)
 
 
 class Finding(BaseModel):
@@ -28,12 +42,25 @@ class Finding(BaseModel):
     id: str
     run_id: str
     claim: str = Field(min_length=1, max_length=MAX_CLAIM)
-    evidence_artifact_ids: list[ArtifactId] = Field(min_length=1, max_length=MAX_EVIDENCE)
+    # Never empty, except for an `inconclusive` finding (the orchestrator records one when an
+    # investigator crashed or timed out and so has nothing to cite).
+    evidence_artifact_ids: list[ArtifactId] = Field(max_length=MAX_EVIDENCE)
     caveat: str | None = Field(default=None, max_length=MAX_CAVEAT)
     confidence: Confidence
     agent: str
     phase: str
     created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
+    # Optional, so findings stored before they existed still load (and default to the old meaning).
+    status: FindingStatus = "supported"
+    suggested_followups: list[Followup] = Field(default_factory=list, max_length=MAX_FOLLOWUPS)
+    usage: FindingUsage | None = None
+    step_id: str | None = Field(default=None, max_length=64)  # plan step it answers, if known
+
+    @model_validator(mode="after")
+    def _evidence_required(self) -> Finding:
+        if not self.evidence_artifact_ids and self.status != "inconclusive":
+            raise ValueError("a finding needs at least one evidence artifact id")
+        return self
 
     def ref(self) -> FindingRef:
         return FindingRef(id=self.id, claim=self.claim)

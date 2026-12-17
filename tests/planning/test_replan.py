@@ -21,11 +21,14 @@ from dataworker.planning import (
     to_planner_input,
 )
 from dataworker.planning.replan import (
+    SchemaNote,
     check_finding_rejected,
     check_hypothesis_refuted,
+    check_schema_assumption_invalid,
     check_step_failed,
     count_replans,
     emit_replan_verdict,
+    has_schema_tag,
 )
 from dataworker.repair import FailureClass, RepairOutcome
 from tests.planning.helpers import small_tree
@@ -244,3 +247,40 @@ def test_events_are_emitted_once_and_never_raise():
             raise RuntimeError("db down")
 
     emit_replan_verdict(cast(Any, Broken()), "run", v, rev=1)  # swallowed
+
+
+# -- schema_assumption_invalid ---------------------------------------------------------------
+def test_schema_tag_is_found_in_caveats_and_followups_case_insensitively():
+    assert has_schema_tag(None, "orders.state renamed: Schema_Assumption_Invalid")
+    assert not has_schema_tag(None, "sampling only", "check refunds")
+
+
+def test_schema_assumption_invalid_trigger():
+    assert check_schema_assumption_invalid([]) is None
+    d = check_schema_assumption_invalid(
+        [SchemaNote("f1", "s1", "orders.state is now orders.status"), SchemaNote("f2", "s1", "x")]
+    )
+    assert d is not None and d.trigger is ReplanTrigger.SCHEMA_ASSUMPTION_INVALID
+    assert d.affected_step_ids == ["s1"] and "orders.status" in d.reason and d.keep_findings
+
+
+def test_schema_trigger_is_evaluated_after_the_other_three():
+    notes = [SchemaNote("f1", "s1", "renamed")]
+    alone = evaluate_replan(
+        small_tree(), budget_config=CFG, usage=FRESH, replans_done=0, schema_notes=notes
+    )
+    assert alone.choice is ReplanChoice.REPLAN and alone.decision is not None
+    assert alone.decision.trigger is ReplanTrigger.SCHEMA_ASSUMPTION_INVALID
+    both = evaluate_replan(
+        small_tree(),
+        budget_config=CFG,
+        usage=FRESH,
+        replans_done=0,
+        verdict=Verdict.REPLAN,
+        schema_notes=notes,
+    )
+    assert both.decision is not None and both.decision.trigger is ReplanTrigger.FINDING_REJECTED
+    blocked = evaluate_replan(
+        small_tree(), budget_config=CFG, usage=FRESH, replans_done=2, schema_notes=notes
+    )
+    assert blocked.choice is ReplanChoice.PARTIAL and blocked.blocked_by is BlockReason.REPLAN_LIMIT

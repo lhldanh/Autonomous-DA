@@ -134,6 +134,12 @@ with `ReplanDecision(trigger, reason, affected_step_ids, keep_findings)`. Checke
 | `step_failed` | the repair loop returned `status="escalate"` for a step that is `failed` with `attempts >= max_step_attempts` (default 2). Not for `source_unavailable`: a new plan cannot fix an outage | true |
 | `finding_rejected` | the verifier's verdict is `REPLAN` (`RETRY_EXECUTE` is not a replan) | false: findings of the affected steps are removed from the planner's context |
 | `hypothesis_refuted` | a hypothesis is `refuted` and no `open` hypothesis has pending/running steps left | true |
+| `schema_assumption_invalid` | a finding of the latest Execute pass carries the tag `schema_assumption_invalid` in its caveat or a suggested follow-up (minimal form: the investigator reports it, there is no schema diffing). `evaluate_replan(schema_notes=[SchemaNote(...)])` | true |
+
+Fan-out sets hypothesis status: after Verify, an `open` hypothesis whose steps have all settled
+and whose findings are all `refuted` (or whose steps the verifier rejected) is marked `refuted`
+through `update_hypothesis`, which is what makes `hypothesis_refuted` fire with real arguments
+(`docs/orchestrator-fanout.md`).
 
 Guards: a fired trigger is not obeyed when it would exceed `max_replans` (default 2, counted as
 saved revisions minus one: `count_replans`), or when fewer than `min_remaining_steps` (4)

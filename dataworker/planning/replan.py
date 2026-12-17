@@ -1,10 +1,12 @@
 """Explicit replan triggers (pure functions) and the adapter from a decision to the Planner.
 
-Three triggers, checked in this order, then two guards:
+Four triggers, checked in this order, then two guards:
 
 1. `step_failed`: the repair loop escalated a step AND the step is out of attempts.
 2. `finding_rejected`: the verifier returned REPLAN (the orchestrator's verdict).
 3. `hypothesis_refuted`: evidence refuted hypotheses and no open hypothesis has work left.
+4. `schema_assumption_invalid`: a finding says the schema is not what the plan assumed (its
+   caveat or a follow-up carries the tag `schema_assumption_invalid`).
 
 Guards (a trigger that fires is still not obeyed when): the run is out of replans
 (`max_replans`), or too little step / token budget remains for a new plan to be worth executing.
@@ -39,12 +41,14 @@ EVENT_KIND_REPLAN_BLOCKED = "replan_blocked"
 EVENT_KIND_PLAN_SAVED = "plan_saved"
 MAX_REASON = 300
 MAX_AFFECTED = 30
+SCHEMA_ASSUMPTION_TAG = "schema_assumption_invalid"
 
 
 class ReplanTrigger(enum.StrEnum):
     STEP_FAILED = "step_failed"
     FINDING_REJECTED = "finding_rejected"
     HYPOTHESIS_REFUTED = "hypothesis_refuted"
+    SCHEMA_ASSUMPTION_INVALID = "schema_assumption_invalid"
 
 
 class ReplanDecision(BaseModel):
@@ -75,6 +79,15 @@ class ReplanPolicy:
     max_step_attempts: int = 2  # a failed step is retried until it has run this many times
     min_remaining_steps: int = 4  # orchestrator steps (plan + execute + verify + a spare)
     min_remaining_tokens: int = 20_000
+
+
+@dataclass(frozen=True)
+class SchemaNote:
+    """A finding that reports a wrong schema assumption (built from the finding by the caller)."""
+
+    finding_id: str
+    step_id: str | None
+    text: str
 
 
 @dataclass(frozen=True)
@@ -169,6 +182,25 @@ def check_hypothesis_refuted(tree: PlanTree) -> ReplanDecision | None:
     )
 
 
+def has_schema_tag(*texts: str | None) -> bool:
+    """True when any of the texts (a caveat, a follow-up) carries the schema-assumption tag."""
+    return any(t is not None and SCHEMA_ASSUMPTION_TAG in t.lower() for t in texts)
+
+
+def check_schema_assumption_invalid(notes: Sequence[SchemaNote]) -> ReplanDecision | None:
+    """New schema knowledge invalidates an assumption the plan was built on (minimal form: the
+    investigator tagged its finding; there is no schema diffing)."""
+    if not notes:
+        return None
+    first = notes[0]
+    steps = list(dict.fromkeys(n.step_id for n in notes if n.step_id))
+    return ReplanDecision(
+        trigger=ReplanTrigger.SCHEMA_ASSUMPTION_INVALID,
+        reason=_clip(f"schema assumption invalid (finding {first.finding_id}): {first.text}"),
+        affected_step_ids=steps[:MAX_AFFECTED],
+    )
+
+
 def count_replans(revisions: int) -> int:
     """Replans made so far, from the number of saved plan revisions (the first is not a replan)."""
     return max(0, revisions - 1)
@@ -185,11 +217,13 @@ def evaluate_replan(
     verdict: Verdict | None = None,
     rejected_step_ids: Sequence[str] = (),
     verdict_reason: str = "",
+    schema_notes: Sequence[SchemaNote] = (),
 ) -> ReplanVerdict:
     decision = (
         check_step_failed(tree, step_failures, policy.max_step_attempts)
         or check_finding_rejected(verdict, rejected_step_ids, verdict_reason)
         or check_hypothesis_refuted(tree)
+        or check_schema_assumption_invalid(schema_notes)
     )
     if decision is None:
         return ReplanVerdict(choice=ReplanChoice.CONTINUE)

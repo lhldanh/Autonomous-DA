@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import contextlib
 import dataclasses
+import math
 import threading
 import time
 from collections.abc import Callable, Sequence
@@ -45,21 +46,36 @@ from dataworker.events import RunCancelled, agent_scope
 from dataworker.events.sink import EventSink
 from dataworker.investigator.execute_node import to_node_result
 from dataworker.investigator.graph import Investigator
-from dataworker.investigator.ledger import FindingsLedger, InMemoryFindingsLedger
+from dataworker.investigator.ledger import (
+    MAX_CAVEAT,
+    Finding,
+    FindingsLedger,
+    FindingUsage,
+    InMemoryFindingsLedger,
+    finding_id,
+)
 from dataworker.investigator.pg_ledger import StepScopedLedger
 from dataworker.investigator.state import InvestigatorConfig, InvestigatorResult
 from dataworker.orchestrator.budget import BudgetConfig, BudgetUsage
 from dataworker.orchestrator.nodes import Node, OrchestratorNodes
-from dataworker.orchestrator.state import FindingRef, GraphState, NodeResult, Verdict
-from dataworker.planning.models import PlanStep, PlanTree, StepStatus, next_ready_steps
+from dataworker.orchestrator.state import MAX_CLAIM, FindingRef, GraphState, NodeResult, Verdict
+from dataworker.planning.models import (
+    HypothesisStatus,
+    PlanStep,
+    PlanTree,
+    StepStatus,
+    next_ready_steps,
+)
 from dataworker.planning.replan import (
     ReplanChoice,
     ReplanDecision,
     ReplanPolicy,
+    SchemaNote,
     StepFailure,
     count_replans,
     emit_replan_verdict,
     evaluate_replan,
+    has_schema_tag,
 )
 from dataworker.planning.repository import PlanRepository
 from dataworker.repair.classify import FailureClass
@@ -71,6 +87,8 @@ EVENT_FAN_OUT_STARTED = "fan_out_started"
 EVENT_INVESTIGATOR_STARTED = "investigator_started"
 EVENT_INVESTIGATOR_FINISHED = "investigator_finished"
 EVENT_COLLECTED = "fan_out_collected"
+EVENT_HYPOTHESIS_REFUTED = "hypothesis_refuted"
+SYNTHETIC_AGENT = "orchestrator"  # `Finding.agent` of a finding the orchestrator wrote itself
 ORCHESTRATOR_KEY = "orchestrator"
 MAX_WAVE_SLOTS = 30  # invocation numbers: base + wave * 30 + index, so waves * 30 < 1000
 _MAX_WAVES = 30
@@ -85,7 +103,7 @@ class FanOutConfig:
     max_parallel: int = 3  # investigators running at once
     max_investigators: int = 6  # launched per wave (ready steps beyond it wait for the next wave)
     max_waves: int = 4  # a wave is the ready steps; later waves run steps unlocked by earlier ones
-    timeout_s: float = 120.0  # per investigator, measured from when it starts running
+    timeout_s: float = 120.0  # cap per investigator (its share of the time left is usually lower)
     reserve_fraction: float = 0.25  # of the remaining run budget, kept for verify / report
     per_agent_max_tokens: int = 60_000  # hard cap per investigator, whatever the run has left
     per_agent_max_steps: int = 12  # hard cap on model calls per investigator
@@ -108,25 +126,55 @@ class FanOutConfig:
 
 @dataclass(frozen=True)
 class SubBudgets:
-    """How many investigators may start and what each gets. `launch == 0`: nothing may start."""
+    """How many investigators may start and what each gets. `launch == 0`: nothing may start.
+
+    `per_agent` is the equal share (what each gets if all of them spend their whole grant).
+    The wave itself hands out grants from `pool_tokens` when each investigator starts, so
+    tokens an earlier one did not spend go to the ones still waiting; `pool_seconds` is the wall
+    time the wave may use and `timeout_s` the per-investigator share of it, capped at
+    `FanOutConfig.timeout_s`.
+    """
 
     launch: int
     per_agent: AgentBudget = field(default_factory=AgentBudget)
     timeout_s: float = 0.0
     note: str | None = None
+    pool_tokens: int = 0
+    pool_seconds: float = 0.0
+
+
+def share_timeout(remaining_s: float, unstarted: int, config: FanOutConfig) -> float:
+    """Per-investigator timeout: its share of the wall time left, capped at `config.timeout_s`.
+
+    The `unstarted` investigators still to run go in rounds of `max_parallel`, so each round may
+    use `remaining_s / rounds`.
+    """
+    rounds = max(1, math.ceil(max(1, unstarted) / config.max_parallel))
+    return min(config.timeout_s, max(0.0, remaining_s) / rounds)
 
 
 def carve_sub_budgets(
-    ready: int, config: FanOutConfig, budgets: BudgetConfig, usage: BudgetUsage
+    ready: int,
+    config: FanOutConfig,
+    budgets: BudgetConfig,
+    usage: BudgetUsage,
+    *,
+    release_reserve: bool = False,
 ) -> SubBudgets:
     """Split what is left of the run budget over the investigators about to start.
 
     `reserve_fraction` of the remaining tokens and seconds is never handed out (verify / report
-    still need it). The rest is shared equally, capped per agent; when it cannot give every ready
-    step `min_agent_tokens`, fewer start and the others wait. The sum of sub-budgets never
-    exceeds the spendable part, so parallel agents cannot overspend the run in aggregate.
+    still need it), unless `release_reserve`: no later wave will run, so the reserve joins the
+    pool the investigators draw their grants from (each is still capped by
+    `per_agent_max_tokens`, and whether any start is still decided with the reserve held back,
+    so a run that is nearly out of budget does not start agents it could not afford). The rest
+    is shared equally, capped per agent; when it cannot give every ready step
+    `min_agent_tokens`, fewer start and the others wait. The sum of grants never exceeds the
+    spendable part, so parallel agents cannot overspend the run in aggregate. `usage` must
+    include what earlier waves spent: tokens they did not use are back in the pool.
     """
-    spendable = int(max(0, budgets.max_tokens - usage.tokens) * (1.0 - config.reserve_fraction))
+    left = max(0, budgets.max_tokens - usage.tokens)
+    spendable = int(left * (1.0 - config.reserve_fraction))
     seconds = max(0.0, budgets.max_seconds - usage.elapsed_s) * (1.0 - config.reserve_fraction)
     if ready <= 0:
         return SubBudgets(0)
@@ -135,13 +183,42 @@ def carve_sub_budgets(
     if seconds <= 0:
         return SubBudgets(0, note="time budget used up")
     launch = min(ready, config.max_investigators, spendable // config.min_agent_tokens)
+    if release_reserve:  # whether to start was decided with the reserve held back, grants are not
+        spendable = left
+        seconds = max(0.0, budgets.max_seconds - usage.elapsed_s)
     per_tokens = min(config.per_agent_max_tokens, spendable // launch)
     return SubBudgets(
         launch=launch,
         per_agent=AgentBudget(max_tokens=per_tokens, max_steps=config.per_agent_max_steps),
-        timeout_s=min(config.timeout_s, seconds),
+        timeout_s=share_timeout(seconds, launch, config),
         note=f"{ready - launch} ready step(s) deferred" if launch < ready else None,
+        pool_tokens=spendable,
+        pool_seconds=seconds,
     )
+
+
+class _TokenPool:
+    """Tokens one wave may spend. Grants are made as investigators start; what a finished
+    investigator did not use becomes available again."""
+
+    def __init__(self, tokens: int) -> None:
+        self.total = tokens
+        self.committed = 0  # grants of the investigators running now
+        self.spent = 0  # actually used by the finished ones
+
+    def available(self) -> int:
+        return max(0, self.total - self.spent - self.committed)
+
+    def grant_for(self, waiting: int, config: FanOutConfig) -> int:
+        """An equal share of what is available over the `waiting` investigators, capped."""
+        return min(config.per_agent_max_tokens, self.available() // max(1, waiting))
+
+    def take(self, grant: int) -> None:
+        self.committed += grant
+
+    def give_back(self, grant: int, used: int) -> None:
+        self.committed = max(0, self.committed - grant)
+        self.spent += used
 
 
 # -- brief ----------------------------------------------------------------------------------
@@ -243,6 +320,8 @@ class _Ticket:
     brief: InvestigatorBrief
     invocation: int
     ctx: AgentContext
+    timeout_s: float = 0.0
+    grant: int = 0  # tokens taken from the wave's pool
     started_at: float | None = None
     timed_out: bool = False
     stop_requested_at: float | None = None
@@ -318,6 +397,7 @@ class FanOut:
         self._decision: ReplanDecision | None = None
         self._cancelled_flag = False
         self._fail_class: dict[str, FailureClass] = {}
+        self._pass_findings: list[str] = []  # ids merged by the latest Execute pass
         self.orchestrator_id = agent_run_id(run_id, None, ORCHESTRATOR_KEY)
 
     # -- wiring ---------------------------------------------------------------------------
@@ -361,6 +441,7 @@ class FanOut:
         if tree is None:
             return NodeResult(errors=["execute: there is no plan"])
         self._cancelled_flag = False
+        self._pass_findings = []
         if self._cancelled():
             self._cancel_run()
         tree = self._recover_interrupted(tree)
@@ -386,30 +467,31 @@ class FanOut:
                     "elapsed_s": usage.elapsed_s + (self._clock() - t_node),
                 }
             )
-            sub = carve_sub_budgets(len(ready), self.config, self.budgets, spent)
+            more = [
+                st
+                for st in tree.steps
+                if st.status is StepStatus.PENDING
+                and st.id not in attempted
+                and st.id not in {r.id for r in ready[: self.config.max_investigators]}
+            ]
+            last_wave = wave + 1 >= self.config.max_waves or not more
+            sub = carve_sub_budgets(
+                len(ready), self.config, self.budgets, spent, release_reserve=last_wave
+            )
             if sub.note:
                 acc.errors.append(f"fan-out: {sub.note}")
             if sub.launch == 0:
                 break
             chosen = ready[: sub.launch]
             attempted.update(s.id for s in chosen)
-            tickets = self._tickets(chosen, tree, state, sub, base, wave)
-            self._emit(
-                EVENT_FAN_OUT_STARTED,
-                {
-                    "wave": wave,
-                    "step_ids": [t.step.id for t in tickets],
-                    "agent_run_ids": [t.agent_id for t in tickets],
-                    "max_parallel": self.config.max_parallel,
-                    "sub_budget": sub.per_agent.model_dump(),
-                    "timeout_s": round(sub.timeout_s, 3),
-                    "deferred": len(ready) - len(chosen),
-                },
-                key=f"fanout:{base}:{wave}:started",
-            )
-            settled = self._run_wave(tickets, sub.timeout_s)
+            settled, unlaunched = self._run_wave(chosen, tree, state, sub, base, wave, len(ready))
+            attempted.difference_update(s.id for s in unlaunched)
+            if unlaunched:
+                acc.errors.append(
+                    f"fan-out: token budget ran low, {len(unlaunched)} step(s) not started"
+                )
             self._collect(settled, acc)
-            if self._cancelled_flag:
+            if self._cancelled_flag or (unlaunched and not settled):
                 break
         return self._finish(state, acc)
 
@@ -449,45 +531,42 @@ class FanOut:
             if s.id not in state.done_step_ids and s.id not in acc.done:
                 acc.done.append(s.id)
 
-    def _tickets(
+    def _ticket(
         self,
-        steps: Sequence[PlanStep],
+        step: PlanStep,
         tree: PlanTree,
         state: GraphState,
-        sub: SubBudgets,
+        budget: AgentBudget,
         base: int,
         wave: int,
-    ) -> list[_Ticket]:
-        tickets: list[_Ticket] = []
-        for i, step in enumerate(steps):
-            brief = self.brief_builder(step, tree, state.objective, sub.per_agent)
-            invocation = base + wave * MAX_WAVE_SLOTS + i
-            row = None
-            for attempt in range(_ATTEMPTS):
-                row = self.agents.create(
-                    self.run_id,
-                    AgentRole.INVESTIGATOR,
-                    id=agent_run_id(
-                        self.run_id, self.orchestrator_id, f"{step.id}:{invocation}:{attempt}"
-                    ),
-                    parent_agent_run_id=self.orchestrator_id,
-                    brief=brief.to_record(),
-                    budget=brief.budget,
-                )
-                if row.status not in TERMINAL:  # a finished row is history: use the next slot
-                    break
-            assert row is not None and row.status not in TERMINAL
-            stop = threading.Event()
-            ctx = AgentContext(
-                run_id=self.run_id,
-                agent_run_id=row.id,
-                invocation=invocation,
-                ledger=InMemoryFindingsLedger(),
-                run_ledger=self.ledger,
-                stop=stop,
+        index: int,
+    ) -> _Ticket:
+        brief = self.brief_builder(step, tree, state.objective, budget)
+        invocation = base + wave * MAX_WAVE_SLOTS + index
+        row = None
+        for attempt in range(_ATTEMPTS):
+            row = self.agents.create(
+                self.run_id,
+                AgentRole.INVESTIGATOR,
+                id=agent_run_id(
+                    self.run_id, self.orchestrator_id, f"{step.id}:{invocation}:{attempt}"
+                ),
+                parent_agent_run_id=self.orchestrator_id,
+                brief=brief.to_record(),
+                budget=brief.budget,
             )
-            tickets.append(_Ticket(step, row.id, brief, invocation, ctx))
-        return tickets
+            if row.status not in TERMINAL:  # a finished row is history: use the next slot
+                break
+        assert row is not None and row.status not in TERMINAL
+        ctx = AgentContext(
+            run_id=self.run_id,
+            agent_run_id=row.id,
+            invocation=invocation,
+            ledger=InMemoryFindingsLedger(),
+            run_ledger=self.ledger,
+            stop=threading.Event(),
+        )
+        return _Ticket(step, row.id, brief, invocation, ctx)
 
     # -- one wave -------------------------------------------------------------------------
     def _work(self, t: _Ticket) -> _Done:
@@ -517,21 +596,91 @@ class FanOut:
         except Exception as exc:
             return _Done(started=True, error=f"{type(exc).__name__}: {exc}")
 
-    def _run_wave(self, tickets: list[_Ticket], timeout_s: float) -> list[_Settled]:
-        pool = ThreadPoolExecutor(
-            max_workers=self.config.max_parallel, thread_name_prefix=f"fanout-{self.run_id[:12]}"
+    def _run_wave(
+        self,
+        steps: Sequence[PlanStep],
+        tree: PlanTree,
+        state: GraphState,
+        sub: SubBudgets,
+        base: int,
+        wave: int,
+        n_ready: int,
+    ) -> tuple[list[_Settled], list[PlanStep]]:
+        """Run the steps on the pool. Investigators are started as slots free up and are granted
+        tokens and time then, from what the finished ones left over. Returns the settled runs and
+        the steps never started (the pool ran too low)."""
+        cfg = self.config
+        executor = ThreadPoolExecutor(
+            max_workers=cfg.max_parallel, thread_name_prefix=f"fanout-{self.run_id[:12]}"
         )
-        futures: dict[Future[_Done], _Ticket] = {pool.submit(self._work, t): t for t in tickets}
-        pending: set[Future[_Done]] = set(futures)
+        tokens = _TokenPool(sub.pool_tokens)
+        deadline = self._clock() + sub.pool_seconds
+        queue: list[tuple[int, PlanStep]] = list(enumerate(steps))
+        unlaunched: list[PlanStep] = []
+        futures: dict[Future[_Done], _Ticket] = {}
+        pending: set[Future[_Done]] = set()
         settled: list[_Settled] = []
+        launches = 0
         abandoned = False
+
+        def settle(t: _Ticket, done: _Done, *, gone: bool = False) -> None:
+            s = self._settle(t, done, abandoned=gone)
+            tokens.give_back(t.grant, s.result.tokens_used if s.result else 0)
+            settled.append(s)
+
+        def launch() -> None:
+            nonlocal launches
+            batch: list[_Ticket] = []
+            while queue and len(pending) + len(batch) < cfg.max_parallel:
+                grant = tokens.grant_for(len(queue), cfg)
+                if grant < cfg.min_agent_tokens:
+                    if not pending and not batch:  # nothing will give tokens back
+                        unlaunched.extend(st for _, st in queue)
+                        queue.clear()
+                    break
+                i, step = queue.pop(0)
+                t = self._ticket(
+                    step,
+                    tree,
+                    state,
+                    AgentBudget(max_tokens=grant, max_steps=cfg.per_agent_max_steps),
+                    base,
+                    wave,
+                    i,
+                )
+                t.grant = grant
+                t.timeout_s = share_timeout(deadline - self._clock(), len(queue) + 1, cfg)
+                tokens.take(grant)
+                batch.append(t)
+            if not batch:
+                return
+            self._emit(
+                EVENT_FAN_OUT_STARTED,
+                {
+                    "wave": wave,
+                    "step_ids": [t.step.id for t in batch],
+                    "agent_run_ids": [t.agent_id for t in batch],
+                    "max_parallel": cfg.max_parallel,
+                    "sub_budget": batch[0].brief.budget.model_dump(),
+                    "timeout_s": round(batch[0].timeout_s, 3),
+                    "deferred": n_ready - len(steps),
+                },
+                key=f"fanout:{base}:{wave}:started" + (f":{launches}" if launches else ""),
+            )
+            launches += 1
+            for t in batch:
+                f = executor.submit(self._work, t)
+                futures[f] = t
+                pending.add(f)
+
         try:
-            while pending:
+            launch()
+            while pending or queue:
                 done, pending = wait(
-                    pending, timeout=self.config.poll_interval_s, return_when=FIRST_COMPLETED
+                    pending, timeout=cfg.poll_interval_s, return_when=FIRST_COMPLETED
                 )
                 for f in done:
-                    settled.append(self._settle(futures[f], f.result()))
+                    settle(futures[f], f.result())
                 if not self._cancelled_flag and self._cancelled():
                     self._cancelled_flag = True
                     for f in list(pending):
@@ -540,7 +689,16 @@ class FanOut:
                         t.ctx.stop.set()
                         if f.cancel():  # never started
                             pending.discard(f)
-                            settled.append(self._settle(t, _Done(started=False)))
+                            settle(t, _Done(started=False))
+                if self._cancelled_flag:
+                    # steps not started get a cancelled agent run, so the tree shows them
+                    for i, step in queue:
+                        t = self._ticket(step, tree, state, AgentBudget(), base, wave, i)
+                        t.ctx.stop.set()
+                        settle(t, _Done(started=False))
+                    queue.clear()
+                else:
+                    launch()
                 now = self._clock()
                 for f in list(pending):
                     t = futures[f]
@@ -548,24 +706,24 @@ class FanOut:
                         t.started_at is not None
                         and not t.timed_out
                         and not t.ctx.stop.is_set()
-                        and now - t.started_at > timeout_s
+                        and now - t.started_at > t.timeout_s
                     ):
                         t.timed_out = True
                         t.stop_requested_at = now
                         t.ctx.stop.set()
                     if (
                         t.stop_requested_at is not None
-                        and now - t.stop_requested_at > self.config.stop_grace_s
+                        and now - t.stop_requested_at > cfg.stop_grace_s
                     ):  # does not honour stop: give up on the thread (documented limitation)
                         pending.discard(f)
                         abandoned = True
-                        settled.append(self._settle(t, _Done(started=True), abandoned=True))
+                        settle(t, _Done(started=True), gone=True)
         finally:
             for f in pending:  # only reachable on an unexpected error in the loop above
                 f.cancel()
                 futures[f].ctx.stop.set()
-            pool.shutdown(wait=not abandoned, cancel_futures=True)
-        return settled
+            executor.shutdown(wait=not abandoned, cancel_futures=True)
+        return settled, unlaunched
 
     def _settle(self, t: _Ticket, done: _Done, *, abandoned: bool = False) -> _Settled:
         """Finish the agent run and the step, emit the event. Runs on the node thread."""
@@ -573,7 +731,7 @@ class FanOut:
             s = _Settled(
                 t,
                 AgentStatus.FAILED,
-                error=f"timed out after {self.config.timeout_s:g}s"
+                error=f"timed out after {t.timeout_s:g}s"
                 + (" (did not stop)" if abandoned else ""),
                 fail_class=FailureClass.TIMEOUT_OR_COST,
             )
@@ -593,6 +751,8 @@ class FanOut:
             self.agents.finish(
                 t.agent_id, s.status, error=s.error, usage=AgentUsage(), findings_count=0
             )
+        if s.result is None and s.status is not AgentStatus.CANCELLED:
+            self._record_inconclusive(t, s.error or "failed")
         if t.step_running:
             self._settle_step_failure(s)
         self._emit(
@@ -634,14 +794,14 @@ class FanOut:
             if s.status is AgentStatus.CANCELLED:
                 acc.errors.append(f"step {sid}: cancelled")
                 continue
-            if s.result is None:
+            if s.result is None:  # crash or timeout: `_settle` already recorded it as inconclusive
                 acc.errors.append(f"step {sid}: investigator {s.error}")
                 acc.failed.append(sid)
                 continue
             acc.tokens += s.result.tokens_used
             acc.steps += s.result.steps
             partial = to_node_result(GraphState(plan_step_ids=[sid]), s.result)
-            refs = self._merge_into_ledger(t, partial.findings, acc.errors)
+            refs = self._merge_into_ledger(t, partial.findings, acc.errors, s.result)
             acc.findings.extend(refs)
             acc.errors.extend(f"step {sid}: {e}" for e in partial.errors)
             if partial.done_step_ids and refs:
@@ -658,6 +818,39 @@ class FanOut:
                     if "step_cap" in reason or "token_budget" in reason
                     else FailureClass.SEMANTIC
                 )
+                # out of budget or nothing recorded: the step is inconclusive, not lost
+                self._record_inconclusive(t, reason, s.result)
+
+    def _record_inconclusive(
+        self, t: _Ticket, reason: str, result: InvestigatorResult | None = None
+    ) -> None:
+        """A synthetic `inconclusive` finding in the run ledger for a step whose investigator
+        crashed, timed out or ran out of budget. It is not added to the graph state (nothing for
+        the verifier to check); it keeps the step's outcome in the ledger, reflect and the
+        hypothesis bookkeeping. Idempotent per agent run."""
+        text = _clip(f"step {t.step.id} inconclusive: investigator {reason}", MAX_CLAIM)
+        usage = (
+            FindingUsage(tokens=result.tokens_used, steps=result.steps, sql_calls=result.sql_calls)
+            if result is not None
+            else None
+        )
+        with contextlib.suppress(Exception):  # bookkeeping must not break the pass
+            self.ledger.add(
+                Finding(
+                    id=finding_id(self.run_id, f"inconclusive:{t.agent_id}"),
+                    run_id=self.run_id,
+                    claim=text,
+                    evidence_artifact_ids=[],
+                    caveat=_clip(reason, MAX_CAVEAT),
+                    confidence="low",
+                    agent=SYNTHETIC_AGENT,
+                    phase="execute",
+                    status="inconclusive",
+                    suggested_followups=["retry the step or test the hypothesis another way"],
+                    usage=usage,
+                    step_id=t.step.id,
+                )
+            )
 
     def _finish(self, state: GraphState, acc: _Acc) -> NodeResult:
         with contextlib.suppress(Exception):
@@ -685,15 +878,34 @@ class FanOut:
         )
 
     def _merge_into_ledger(
-        self, t: _Ticket, refs: Sequence[FindingRef], errors: list[str]
+        self,
+        t: _Ticket,
+        refs: Sequence[FindingRef],
+        errors: list[str],
+        result: InvestigatorResult | None = None,
     ) -> list[FindingRef]:
-        """Copy the agent's private findings into the run ledger. Refs the ledger does not know
+        """Copy the agent's private findings into the run ledger, tagged with the step and (when
+        the finding has none) the agent's usage, split evenly. Refs the ledger does not know
         (a runner that returned a ref it never recorded) are dropped and reported."""
-        private = t.ctx.ledger.list(self.run_id)
+        own = t.ctx.ledger.list(self.run_id)
+        stamped: list[Finding] = []
+        for i, f in enumerate(own):
+            upd: dict[str, Any] = {}
+            if f.step_id is None:
+                upd["step_id"] = t.step.id
+            if f.usage is None and result is not None:
+                n = len(own)
+                upd["usage"] = FindingUsage(
+                    tokens=result.tokens_used // n + (result.tokens_used % n if i == 0 else 0),
+                    steps=result.steps // n + (result.steps % n if i == 0 else 0),
+                    sql_calls=result.sql_calls // n + (result.sql_calls % n if i == 0 else 0),
+                )
+            stamped.append(f.model_copy(update=upd) if upd else f)
+            self._pass_findings.append(f.id)
         if isinstance(self.ledger, StepScopedLedger):
-            self.ledger.add_for_step(private, t.step.id)  # one transaction, tagged with the step
+            self.ledger.add_for_step(stamped, t.step.id)  # one transaction, tagged with the step
         else:
-            for f in private:
+            for f in stamped:
                 self.ledger.add(f)
         kept: list[FindingRef] = []
         for ref in refs:
@@ -723,33 +935,119 @@ class FanOut:
 
     # -- verify wrapper and replan --------------------------------------------------------
     def wrap_verify(self, inner: Node) -> Node:
-        """Run the real verify, then feed investigator failures to `evaluate_replan`.
+        """Run the real verify, update the hypotheses, then feed the outcome to `evaluate_replan`.
 
-        Only a PASS verdict is changed (a verdict the verifier already chose stays its own):
-        a failed step with attempts left goes back to pending and the verdict becomes
-        RETRY_EXECUTE; a step out of attempts asks `evaluate_replan`, whose REPLAN verdict
-        routes to Plan with the reason (`replan_decision`). When replanning is blocked
-        (`max_replans`, low budget) the run proceeds to the report and the reason is recorded as
-        an error and a `replan_blocked` event.
+        After the inner verify, an open hypothesis whose steps have all settled and whose
+        findings are all refuted (or whose steps the verifier rejected) becomes REFUTED
+        (`update_hypothesis`). Then:
+
+        - the verifier's own REPLAN (or RETRY_EXECUTE) verdict is kept. For REPLAN the trigger
+          (`finding_rejected`) is evaluated and logged so the planner gets the reason;
+        - on PASS, a failed step with attempts left goes back to pending and the verdict becomes
+          RETRY_EXECUTE;
+        - otherwise `evaluate_replan` sees the failed steps out of attempts, the refuted
+          hypotheses and the findings tagged `schema_assumption_invalid`. Its REPLAN verdict
+          routes to Plan with the reason (`replan_decision`); when replanning is blocked
+          (`max_replans`, low budget) the run proceeds to the report and the reason is recorded
+          as an error and a `replan_blocked` event.
         """
 
         def verify(state: GraphState, /) -> NodeResult:
             result = inner(state)
-            if (result.verdict or Verdict.PASS) is not Verdict.PASS:
-                return result
             tree = self.plans.get_current(self.run_id)
-            failed = [s for s in tree.steps if s.status is StepStatus.FAILED] if tree else []
-            if tree is None or not failed:
+            if tree is None:
                 return result
+            tree = self._refute_hypotheses(tree)
+            verdict = result.verdict or Verdict.PASS
+            if verdict is Verdict.RETRY_EXECUTE:
+                return result
+            if verdict is Verdict.REPLAN:
+                self._log_inner_replan(state, tree)
+                return result
+            failed = [s for s in tree.steps if s.status is StepStatus.FAILED]
             retry = [s for s in failed if s.attempts < self.replan_policy.max_step_attempts]
             spent = [s for s in failed if s.attempts >= self.replan_policy.max_step_attempts]
-            if spent:
+            if spent or not retry:
                 return self._replan_or_report(state, result, tree, spent)
             for s in retry:
                 self.plans.update_step(self.run_id, s.id, StepStatus.PENDING)
             return result.model_copy(update={"verdict": Verdict.RETRY_EXECUTE})
 
         return verify
+
+    # -- hypotheses -----------------------------------------------------------------------
+    def _belongs(self, f: Finding, step: PlanStep) -> bool:
+        if f.step_id is not None:
+            return f.step_id == step.id
+        return bool(set(f.evidence_artifact_ids) & set(step.artifact_ids))
+
+    def _refute_hypotheses(self, tree: PlanTree) -> PlanTree:
+        """Mark REFUTED each open hypothesis that has work behind it, nothing left pending, and
+        only refuted findings or verifier-rejected steps. A failed or inconclusive step keeps it
+        open: no evidence is not evidence against."""
+        findings = [f for f in self.ledger.list(self.run_id) if f.agent != SYNTHETIC_AGENT]
+        changed = False
+        for h in tree.hypotheses:
+            if h.status is not HypothesisStatus.OPEN:
+                continue
+            steps = [
+                s
+                for s in tree.steps
+                if s.hypothesis_id == h.id and s.status is not StepStatus.SKIPPED
+            ]
+            if not steps or any(
+                s.status in (StepStatus.PENDING, StepStatus.RUNNING) for s in steps
+            ):
+                continue
+            against: list[bool] = []  # per finding / rejected step: does it count against h?
+            for s in steps:
+                if s.status is StepStatus.REJECTED:
+                    against.append(True)
+                elif s.status is StepStatus.FAILED:
+                    against.append(False)
+                else:
+                    own = [f for f in findings if self._belongs(f, s)]
+                    against.extend(f.status == "refuted" for f in own) if own else against.append(
+                        False
+                    )
+            if not all(against):
+                continue
+            self.plans.update_hypothesis(self.run_id, h.id, HypothesisStatus.REFUTED)
+            changed = True
+            self._emit(
+                EVENT_HYPOTHESIS_REFUTED,
+                {"hypothesis_id": h.id, "steps": [s.id for s in steps]},
+                key=f"fanout:hypothesis:{h.id}:refuted",
+            )
+        return (self.plans.get_current(self.run_id) or tree) if changed else tree
+
+    def _schema_notes(self) -> list[SchemaNote]:
+        """Findings of the latest Execute pass that report a wrong schema assumption."""
+        notes: list[SchemaNote] = []
+        for fid in dict.fromkeys(self._pass_findings):
+            f = self.ledger.get(self.run_id, fid)
+            if f is not None and has_schema_tag(f.caveat, *f.suggested_followups):
+                notes.append(SchemaNote(f.id, f.step_id, _clip(f.caveat or f.claim, 200)))
+        return notes
+
+    def _log_inner_replan(self, state: GraphState, tree: PlanTree) -> None:
+        """The verifier chose REPLAN: evaluate and log the trigger so the planner has its reason."""
+        rejected = [s for s in tree.steps if s.status is StepStatus.REJECTED]
+        why = "; ".join(f"{s.id}: {s.caveat or 'rejected'}" for s in rejected[:3])
+        verdict = evaluate_replan(
+            tree,
+            policy=self.replan_policy,
+            budget_config=self.budgets,
+            usage=state.budget,
+            replans_done=count_replans(len(self.plans.list_revisions(self.run_id))),
+            verdict=Verdict.REPLAN,
+            rejected_step_ids=[s.id for s in rejected],
+            verdict_reason=why or "the verifier rejected a finding",
+            schema_notes=self._schema_notes(),
+        )
+        if verdict.choice is ReplanChoice.REPLAN:  # the verdict itself stays the verifier's
+            emit_replan_verdict(self.sink, self.run_id, verdict, rev=tree.rev)
+            self._decision = verdict.decision
 
     def _replan_or_report(
         self, state: GraphState, result: NodeResult, tree: PlanTree, spent: list[PlanStep]
@@ -773,15 +1071,22 @@ class FanOut:
             usage=state.budget,
             replans_done=count_replans(len(self.plans.list_revisions(self.run_id))),
             step_failures=failures,
+            schema_notes=self._schema_notes(),
         )
         emit_replan_verdict(self.sink, self.run_id, verdict, rev=rev)
         if verdict.choice is ReplanChoice.REPLAN:
             self._decision = verdict.decision
             return result.model_copy(update={"verdict": Verdict.REPLAN})
         if verdict.choice is ReplanChoice.PARTIAL and verdict.blocked_by is not None:
-            note = f"replan blocked ({verdict.blocked_by.value}): not replanning failed steps"
-            ids = ", ".join(s.id for s in spent)
-            return result.model_copy(update={"errors": [*result.errors, f"{note}: {ids}"]})
+            what = (
+                f"not replanning failed steps: {', '.join(s.id for s in spent)}"
+                if spent
+                else f"not replanning ({verdict.decision.trigger.value})"
+                if verdict.decision
+                else "not replanning"
+            )
+            note = f"replan blocked ({verdict.blocked_by.value}): {what}"
+            return result.model_copy(update={"errors": [*result.errors, note]})
         return result
 
 
