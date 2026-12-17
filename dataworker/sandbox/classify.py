@@ -180,6 +180,14 @@ FORBIDDEN_CALLS = frozenset(
 )  # fmt: skip
 _REFLECTION = frozenset({"getattr", "setattr", "delattr"})
 _ALLOWED_DUNDER = frozenset({"__name__", "__doc__", "__len__", "__init__"})
+# Re-exports of dangerous modules on allowed ones (``typing.sys``, ``random._os``, ``pl.io``) and
+# string based attribute lookup (``operator.attrgetter('__class__')``) reach the same objects the
+# name checks above refuse, so the names themselves are refused as attributes and import targets.
+_SENSITIVE_ATTRS = FORBIDDEN_MODULES - {"select", "code", "signal", "resource", "http", "glob"}
+_BY_NAME_LOOKUPS = frozenset({"attrgetter", "methodcaller"})
+_NAMEDTUPLE_HELPERS = frozenset({"_replace", "_asdict", "_fields", "_make", "_field_defaults"})
+_DUNDER_IN_STRING = re.compile(r"__[A-Za-z][A-Za-z0-9_]*__")
+_ALLOWED_DUNDER_STRINGS = _ALLOWED_DUNDER | {"__main__"}
 
 
 @dataclass(frozen=True, slots=True)
@@ -190,6 +198,10 @@ class GateViolation:
 
 def _dunder(name: str) -> bool:
     return name.startswith("__") and name.endswith("__")
+
+
+def _private(name: str) -> bool:
+    return name.startswith("_") and not _dunder(name) and name not in _NAMEDTUPLE_HELPERS
 
 
 def check_code(code: str) -> list[GateViolation]:
@@ -221,11 +233,22 @@ def check_code(code: str) -> list[GateViolation]:
                 GateViolation(PythonFailure.IMPORT_NOT_ALLOWED, f"import of '{top}' (line {line})")
             )
 
+    def policy(detail: str) -> None:
+        found.append(GateViolation(PythonFailure.POLICY_VIOLATION, detail))
+
+    def submodules(name: str, line: int) -> None:
+        for part in name.split(".")[1:]:
+            if part in _SENSITIVE_ATTRS or _private(part):
+                policy(f"import of submodule '{part}' (line {line})")
+
+    called = {id(n.func) for n in ast.walk(tree) if isinstance(n, ast.Call)}
+
     for node in ast.walk(tree):
         line = getattr(node, "lineno", 0)
         if isinstance(node, ast.Import):
             for alias in node.names:
                 module(alias.name, line)
+                submodules(alias.name, line)
         elif isinstance(node, ast.ImportFrom):
             if node.level:
                 found.append(
@@ -233,6 +256,12 @@ def check_code(code: str) -> list[GateViolation]:
                 )
             else:
                 module(node.module or "", line)
+                submodules(node.module or "", line)
+                for alias in node.names:
+                    if alias.name in _SENSITIVE_ATTRS or _private(alias.name):
+                        policy(f"import of '{alias.name}' (line {line})")
+                    elif alias.name in _BY_NAME_LOOKUPS:
+                        policy(f"import of {alias.name} (line {line})")
         elif isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
             fn = node.func.id
             if fn in FORBIDDEN_CALLS:
@@ -248,20 +277,30 @@ def check_code(code: str) -> list[GateViolation]:
                             PythonFailure.POLICY_VIOLATION, f"dynamic {fn}() (line {line})"
                         )
                     )
-        elif (
-            isinstance(node, ast.Attribute)
-            and _dunder(node.attr)
-            and node.attr not in _ALLOWED_DUNDER
+        elif isinstance(node, ast.Attribute) and (
+            (_dunder(node.attr) and node.attr not in _ALLOWED_DUNDER)
+            or _private(node.attr)
+            or node.attr in _SENSITIVE_ATTRS
+            or node.attr in _BY_NAME_LOOKUPS
         ):
-            found.append(
-                GateViolation(
-                    PythonFailure.POLICY_VIOLATION, f"attribute {node.attr} (line {line})"
-                )
-            )
+            policy(f"attribute {node.attr} (line {line})")
         elif isinstance(node, ast.Name) and _dunder(node.id) and node.id not in _ALLOWED_DUNDER:
-            found.append(
-                GateViolation(PythonFailure.POLICY_VIOLATION, f"name {node.id} (line {line})")
+            policy(f"name {node.id} (line {line})")
+        elif (
+            isinstance(node, ast.Name)
+            and isinstance(node.ctx, ast.Load)
+            and node.id in FORBIDDEN_CALLS | _REFLECTION
+            and id(node) not in called
+        ):  # an alias or a callback (``g = getattr``, ``map(eval, ...)``): the call is not seen
+            policy(f"reference to {node.id} (line {line})")
+        elif (
+            isinstance(node, ast.Constant)
+            and isinstance(node.value, str)
+            and any(
+                m not in _ALLOWED_DUNDER_STRINGS for m in _DUNDER_IN_STRING.findall(node.value)
             )
+        ):
+            policy(f"dunder name in a string (line {line})")
     return found
 
 
