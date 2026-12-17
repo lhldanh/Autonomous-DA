@@ -16,6 +16,7 @@ is really wired and measured). The project overview is the [README](../README.md
 - [planning.md](planning.md): plan tree, hypotheses, steps, replanning
 - [clarification.md](clarification.md): asking before guessing an ambiguous metric
 - [run-events.md](run-events.md): event tables, checkpoints, cancel and resume
+- [persistence.md](persistence.md): durable findings ledger and what a resume restores
 
 ## Agents and tools
 

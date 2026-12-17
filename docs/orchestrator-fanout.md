@@ -131,7 +131,9 @@ emit each once.
 
 Agent runs are created idempotently. On re-entry, a row still `pending`/`running` is reused; a
 row already finished is history and the next attempt slot is used, so nothing is lost or counted
-twice. Plan steps left `running` by a crash are reset to `pending`.
+twice. Plan steps left `running` by a crash are reset to `pending`, unless the run's ledger
+already holds findings for that step: then the step is marked `done` and not run again (see
+[persistence.md](persistence.md)).
 
 ## Wiring and known gaps
 

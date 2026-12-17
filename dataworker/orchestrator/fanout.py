@@ -46,6 +46,7 @@ from dataworker.events.sink import EventSink
 from dataworker.investigator.execute_node import to_node_result
 from dataworker.investigator.graph import Investigator
 from dataworker.investigator.ledger import FindingsLedger, InMemoryFindingsLedger
+from dataworker.investigator.pg_ledger import StepScopedLedger
 from dataworker.investigator.state import InvestigatorConfig, InvestigatorResult
 from dataworker.orchestrator.budget import BudgetConfig, BudgetUsage
 from dataworker.orchestrator.nodes import Node, OrchestratorNodes
@@ -373,6 +374,7 @@ class FanOut:
         t_node = self._clock()
         attempted: set[str] = set()
         acc = _Acc()
+        self._adopt_stored_steps(tree, state, acc)
         for wave in range(self.config.max_waves):
             tree = self.plans.get_current(self.run_id) or tree
             ready = [s for s in next_ready_steps(tree) if s.id not in attempted]
@@ -412,14 +414,40 @@ class FanOut:
         return self._finish(state, acc)
 
     def _recover_interrupted(self, tree: PlanTree) -> PlanTree:
-        """A step left `running` by a crashed process would never be offered again."""
+        """A step left `running` by a crashed process would never be offered again. One whose
+        findings are already in the ledger is finished (never re-run); the rest go back to pending.
+        """
         stuck = [s for s in tree.steps if s.status is StepStatus.RUNNING]
         for s in stuck:
+            refs = self._stored_refs(s.id)
+            if refs:
+                self._mark_done(s.id, refs)
+                continue
             self.plans.update_step(
                 self.run_id, s.id, StepStatus.FAILED, caveat="interrupted before it finished"
             )
             self.plans.update_step(self.run_id, s.id, StepStatus.PENDING)
         return (self.plans.get_current(self.run_id) or tree) if stuck else tree
+
+    def _stored_refs(self, step_id: str) -> list[FindingRef]:
+        """Findings a durable ledger holds for this step (none for the in-memory ledger)."""
+        if not isinstance(self.ledger, StepScopedLedger):
+            return []
+        return [f.ref() for f in self.ledger.step_findings(self.run_id, step_id)]
+
+    def _adopt_stored_steps(self, tree: PlanTree, state: GraphState, acc: _Acc) -> None:
+        """Done steps whose findings never reached graph state (the node died before returning)
+        report them now, so Verify sees them and the step is not run again."""
+        known = {f.id for f in state.findings}
+        for s in tree.steps:
+            if s.status is not StepStatus.DONE:
+                continue
+            refs = [r for r in self._stored_refs(s.id) if r.id not in known]
+            if not refs:
+                continue
+            acc.findings.extend(refs)
+            if s.id not in state.done_step_ids and s.id not in acc.done:
+                acc.done.append(s.id)
 
     def _tickets(
         self,
@@ -661,8 +689,12 @@ class FanOut:
     ) -> list[FindingRef]:
         """Copy the agent's private findings into the run ledger. Refs the ledger does not know
         (a runner that returned a ref it never recorded) are dropped and reported."""
-        for f in t.ctx.ledger.list(self.run_id):
-            self.ledger.add(f)
+        private = t.ctx.ledger.list(self.run_id)
+        if isinstance(self.ledger, StepScopedLedger):
+            self.ledger.add_for_step(private, t.step.id)  # one transaction, tagged with the step
+        else:
+            for f in private:
+                self.ledger.add(f)
         kept: list[FindingRef] = []
         for ref in refs:
             if self.ledger.get(self.run_id, ref.id) is None:

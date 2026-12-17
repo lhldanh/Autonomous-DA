@@ -26,7 +26,7 @@ from dataworker.datasources.relations import infer
 from dataworker.db.engine import make_engine, make_session_factory
 from dataworker.events import PostgresEventSink
 from dataworker.execution import ArtifactStore, LocalArtifactStore, S3ArtifactStore
-from dataworker.investigator.ledger import InMemoryFindingsLedger
+from dataworker.investigator.pg_ledger import PostgresFindingsLedger
 from dataworker.llm import InMemoryUsageRecorder, PriceTable, get_chat_model
 from dataworker.memory import MemoryManager, PostgresMemoryStore
 from dataworker.orchestrator import BudgetConfig
@@ -166,7 +166,7 @@ def build_default_deps(api: ApiSettings, core: Settings | None = None) -> ApiDep
             assert shared.connector is not None
             connector, linker, workspace = shared.connector, shared.linker, "olist"
             semantic, fewshot = default_layer(), FewShotStore.load()
-        ledger = InMemoryFindingsLedger()
+        ledger = PostgresFindingsLedger(sf)  # durable: a resumed run keeps its findings
         memory = (  # workspace memory in Postgres; evidence is checked against this run's ledger
             MemoryManager(
                 PostgresMemoryStore(sf), evidence=RunEvidenceChecker(ledger, sink), sink=sink
