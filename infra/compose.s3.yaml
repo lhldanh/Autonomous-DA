@@ -1,0 +1,30 @@
+# S3-compatible artifact storage (stretch, ADA-357/359). Combine with the main file:
+#   docker compose -f infra/compose.yaml -f infra/compose.s3.yaml up -d --build
+# The server is SeaweedFS (`weed server -s3`): MinIO no longer publishes public images, and the
+# artifact store only needs the S3 API, so any S3 server works (set S3_ENDPOINT_URL for another).
+services:
+  s3:
+    image: chrislusf/seaweedfs:latest
+    command: server -s3 -dir=/data
+    ports:
+      - "${S3_PORT:-8333}:8333"
+    volumes:
+      - s3data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1:8333/ || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+  api:
+    environment:
+      ARTIFACT_BACKEND: s3
+      S3_ENDPOINT_URL: http://s3:8333
+      S3_BUCKET: dataworker
+      S3_ACCESS_KEY: dataworker
+      S3_SECRET_KEY: dataworker
+      S3_CREATE_BUCKET: "true"
+    depends_on:
+      s3:
+        condition: service_healthy
+volumes:
+  s3data:

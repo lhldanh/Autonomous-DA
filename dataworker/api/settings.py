@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
+from typing import Literal
 
-from pydantic import Field
+from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 _CSP_SOURCE = re.compile(r"(https?|wss?)://[A-Za-z0-9.*:\[\]-]+")
@@ -32,6 +33,15 @@ class ApiSettings(BaseSettings):
     artifact_preview_rows: int = Field(default=20, ge=1)
     artifact_preview_max_rows: int = Field(default=100, ge=1)
     artifacts_dir: Path = Path(".dataworker/artifacts")
+    # artifact backend: local files, or any S3-compatible bucket (MinIO, `pip install .[s3]`)
+    artifact_backend: Literal["local", "s3"] = "local"
+    s3_endpoint_url: str = ""  # empty = AWS; MinIO: http://minio:9000
+    s3_bucket: str = ""
+    s3_prefix: str = "artifacts/"
+    s3_region: str = "us-east-1"
+    s3_access_key: str = ""
+    s3_secret_key: SecretStr = SecretStr("")
+    s3_create_bucket: bool = False
     max_concurrent_runs: int = Field(default=4, ge=1)
     # replay demo (DEMO_REPLAY_ONLY=1), see docs/replay.md
     replay_fixtures_dir: Path = Path("demo/fixtures")

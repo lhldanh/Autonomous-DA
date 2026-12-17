@@ -5,10 +5,10 @@ COPY --from=ghcr.io/astral-sh/uv:latest /uv /usr/local/bin/uv
 WORKDIR /app
 ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy
 COPY pyproject.toml uv.lock README.md LICENSE ./
-RUN uv sync --frozen --no-dev --no-install-project --extra spark --extra llm
+RUN uv sync --frozen --no-dev --no-install-project --extra spark --extra llm --extra s3
 COPY dataworker ./dataworker
 COPY apps ./apps
-RUN uv sync --frozen --no-dev --extra spark --extra llm
+RUN uv sync --frozen --no-dev --extra spark --extra llm --extra s3
 
 FROM python:3.12-slim-bookworm AS runtime
 RUN apt-get update \

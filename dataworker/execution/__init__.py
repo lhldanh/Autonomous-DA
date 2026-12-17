@@ -21,6 +21,7 @@ from dataworker.execution.executor import (
     ResultSummary,
     SafeExecutor,
 )
+from dataworker.execution.s3_store import S3ArtifactStore
 
 __all__ = [
     "EXECUTOR_VERSION",
@@ -38,6 +39,7 @@ __all__ = [
     "PlanStatsCostGate",
     "Provenance",
     "ResultSummary",
+    "S3ArtifactStore",
     "SafeExecutor",
     "SqlResultCache",
     "connector_fingerprint",
