@@ -120,3 +120,36 @@ into the outcome event.
   guards investigator SQL on the gateway path (fan-out), not the single-agent `run_sql` loop. A cache
   hit (`docs/pipeline.md`, shared SQL cache) is charged like a miss.
 - Neither has been run against a real provider or Spark by the author.
+
+## Model tiers and LLM cost (ADA-276)
+
+Plan §6: the orchestrator and verifier can run on a stronger model than the investigators. All
+models are OpenAI ids; each tier variable falls back to `LLM_MODEL`, so **with none set every call
+uses `LLM_MODEL` exactly as before**.
+
+| Variable | Callers (`get_chat_model(..., caller=)`) |
+| --- | --- |
+| `LLM_MODEL_PLANNER` | `plan`, `planner`, `clarifier` |
+| `LLM_MODEL_INVESTIGATOR` | `investigator*`, `text2sql` (SQL generation) |
+| `LLM_MODEL_ORCHESTRATOR` | `reflect`, `reporter`, `orchestrator` |
+| `LLM_MODEL_VERIFIER` | `verifier*`, `critic`, `fault_critic`, `eval_judge` |
+
+Any other label (`probe`, `naive_text2sql`, `tool_selection`, ...) is the `default` tier: `LLM_MODEL`.
+`get_chat_model` resolves the model with `ModelTiers.model_for(caller)` (`dataworker/llm/tiers.py`),
+so `UsageEvent.model` and the `llm_call` event's `payload.model` hold the model actually used.
+A tier variable alone is enough for its callers; other callers still need `LLM_MODEL`.
+
+Cost: `PriceTable` holds USD per 1M input/output tokens for a few OpenAI models (check the
+provider's price page) and matches dated snapshots by prefix (`gpt-4.1-mini-2025-04-14` is
+`gpt-4.1-mini`). Add or override with `LLM_PRICES='{"my-model": [1.0, 4.0]}'`. A model without a
+price has cost `null`, which makes its tier and the run total `null` too; nothing is guessed.
+
+```python
+recorder.by_tier(run_id)                  # {tier: TierUsage(calls, tokens, cost_usd, models)}
+summarize_by_tier(rows, PriceTable.from_settings(settings))
+```
+
+API: `GET /runs/{id}/usage` returns tokens, cost and models per tier for the run, built from its
+persisted `llm_call` events (tier from the event's node, price from its model):
+`{"run_id", "tiers": [{"tier", "calls", "input_tokens", "output_tokens", "cost_usd", "models"}],
+"total_tokens", "total_cost_usd"}`.

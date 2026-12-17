@@ -27,7 +27,7 @@ from dataworker.db.engine import make_engine, make_session_factory
 from dataworker.events import PostgresEventSink
 from dataworker.execution import ArtifactStore, LocalArtifactStore, S3ArtifactStore
 from dataworker.investigator.ledger import InMemoryFindingsLedger
-from dataworker.llm import InMemoryUsageRecorder, get_chat_model
+from dataworker.llm import InMemoryUsageRecorder, PriceTable, get_chat_model
 from dataworker.memory import MemoryManager, PostgresMemoryStore
 from dataworker.orchestrator import BudgetConfig
 from dataworker.pipeline import Pipeline, RunEvidenceChecker, build_pipeline
@@ -211,6 +211,7 @@ def build_default_deps(api: ApiSettings, core: Settings | None = None) -> ApiDep
         artifacts=artifacts,
         agents=agents,
         datasources=registry,
+        prices=PriceTable.from_settings(core),
         on_shutdown=shared.close,
     )
 

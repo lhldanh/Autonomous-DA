@@ -261,3 +261,42 @@ def test_fixture_export_keeps_agent_tags_and_plain_events_stay_unchanged():
     assert len(tagged) == 7 and "agent_run_id" not in fx["events"][0]
     back = parse_fixture(fx)
     assert [e.agent_run_id for e in back.events] == [e.agent_run_id for e in fanout_events()]
+
+
+def test_usage_is_summarised_per_tier_with_cost(env: Env):
+    from types import SimpleNamespace
+
+    import pytest
+
+    from dataworker.api.service import RunService
+    from dataworker.events import InMemoryEventSink
+
+    sink = InMemoryEventSink()  # a clean stream: only the calls below
+    for key, node, model, tin, tout in (
+        ("u1", "plan", "gpt-4.1", 1000, 100),
+        ("u2", "investigator.model", "gpt-4.1-mini-2025-04-14", 2000, 200),
+        ("u3", "reflect", "unpriced", 1, 1),
+    ):
+        sink.emit(
+            "r",
+            EventType.LLM_CALL,
+            node=node,
+            payload={"model": model},
+            input_tokens=tin,
+            output_tokens=tout,
+            idempotency_key=key,
+        )
+    body = RunService(SimpleNamespace(sink=sink, prices=None), lambda job: None).usage("r")  # type: ignore[arg-type]
+    tiers = {t.tier: t for t in body.tiers}
+    assert tiers["planner"].cost_usd == pytest.approx(0.0028)
+    assert tiers["investigator"].models == ["gpt-4.1-mini-2025-04-14"]
+    assert tiers["orchestrator"].cost_usd is None and body.total_cost_usd is None
+    assert body.total_tokens == 3302
+
+
+def test_usage_route_exists_and_404s_for_unknown_runs(env: Env):
+    client = client_with(env, None)
+    run_id = client.post("/runs", json={"objective": "Which statuses?"}).json()["run_id"]
+    body = client.get(f"/runs/{run_id}/usage").json()
+    assert body["run_id"] == run_id and body["total_tokens"] > 0
+    assert client.get("/runs/nope/usage").status_code == 404

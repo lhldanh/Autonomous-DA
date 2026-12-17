@@ -28,6 +28,7 @@ from dataworker.api.models import (
     EventsPage,
     RunAccepted,
     RunView,
+    UsageSummary,
 )
 from dataworker.api.ratelimit import InMemoryRateLimiter
 from dataworker.api.replay import CreateReplayRequest, ReplayAccepted, ReplayHub
@@ -315,6 +316,10 @@ def create_app(
         if hub is not None and hub.owns(run_id):
             return hub.agents(run_id)
         return service.agents(load(run_id).id)
+
+    @app.get("/runs/{run_id}/usage", response_model=UsageSummary)
+    def run_usage(run_id: str) -> UsageSummary:
+        return service.usage(load(run_id).id)
 
     # --- artifacts ---
     @app.get("/runs/{run_id}/artifacts", response_model=ArtifactList)

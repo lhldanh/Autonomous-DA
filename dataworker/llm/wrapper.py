@@ -101,6 +101,8 @@ class ManagedChatModel(BaseChatModel):
                 sp.set(attempts=attempts, duration_s=self.clock() - start)
                 sp.status(False, type(exc).__name__)
                 raise
+            if not (result.llm_output or {}).get("model_name"):  # name the model for event logs
+                result.llm_output = {**(result.llm_output or {}), "model_name": self.model_name}
             tin, tout = extract_token_counts(result)
             self._record(tin, tout, self.clock() - start, attempts, True, None)
             sp.set(
