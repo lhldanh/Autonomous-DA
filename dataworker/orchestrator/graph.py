@@ -60,6 +60,9 @@ def _step(
         if phase is Phase.UNDERSTAND:  # re-evaluated on every pass so an answer clears the flag
             update["needs_clarification"] = result.needs_clarification
             update["clarification_question"] = result.clarification_question
+        elif phase is Phase.EXECUTE and result.needs_clarification:  # the orchestrator's question
+            update["needs_clarification"] = True
+            update["clarification_question"] = result.clarification_question
         if phase is Phase.VERIFY:
             update["verdict"] = result.verdict
         if result.report is not None:
@@ -87,6 +90,10 @@ def _route(state: GraphState) -> str:
     return state.next_phase.value
 
 
+def _after_pause(state: GraphState) -> str:
+    return Phase.EXECUTE.value if state.phase is Phase.EXECUTE else Phase.UNDERSTAND.value
+
+
 def _make_await_clarification(
     payload: Callable[[GraphState], dict[str, Any]] | None,
 ) -> Callable[[GraphState], dict[str, Any]]:
@@ -102,7 +109,10 @@ def _await_clarification(
     """Pause until the user answers. Deliberately NOT wrapped by `instrument_node`: interrupt()
     works by raising, which that wrapper would record as a node error. It is also untimed, so
     the user's thinking time is not charged to the wall-clock budget."""
-    answer = interrupt(payload(state) if payload else {"question": state.clarification_question})
+    default: dict[str, Any] = {"question": state.clarification_question}
+    if state.phase is Phase.EXECUTE:  # the orchestrator's question (resumes Execute)
+        default["phase"] = Phase.EXECUTE.value
+    answer = interrupt(payload(state) if payload else default)
     return {"clarification_answer": str(answer)[:MAX_TEXT], "needs_clarification": False}
 
 
@@ -144,12 +154,20 @@ def build_graph(
         if not targets:
             g.add_edge(phase.value, END)
             continue
-        # CLARIFY -> UNDERSTAND goes through the pause node; the table still sees one edge.
+        # CLARIFY -> UNDERSTAND and EXECUTE -> EXECUTE go through the pause node; the table
+        # still sees one edge each.
         path_map: dict[Hashable, str] = {t.value: t.value for t in targets}
         if phase is Phase.CLARIFY:
             path_map[Phase.UNDERSTAND.value] = AWAIT_CLARIFICATION
+        if phase is Phase.EXECUTE:
+            path_map[Phase.EXECUTE.value] = AWAIT_CLARIFICATION
         g.add_conditional_edges(phase.value, _route, path_map)
-    g.add_edge(AWAIT_CLARIFICATION, Phase.UNDERSTAND.value)
+    # The pause returns to the phase that asked (`state.phase` is the last node that ran).
+    g.add_conditional_edges(
+        AWAIT_CLARIFICATION,
+        _after_pause,
+        {Phase.UNDERSTAND.value: Phase.UNDERSTAND.value, Phase.EXECUTE.value: Phase.EXECUTE.value},
+    )
 
     compiled = g.compile(checkpointer=checkpointer or InMemorySaver())
     return compiled.with_config(recursion_limit=budgets.max_steps + _RECURSION_HEADROOM)

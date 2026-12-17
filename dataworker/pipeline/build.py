@@ -299,6 +299,9 @@ def build_pipeline(
                     tiering applies) spawns, collects and cancels investigators through four
                     dispatch tools instead of the fixed waves; a failed or capped loop falls back
                     to the waves (`dataworker.orchestrator.agent`)
+      investigator_resume  with fanout, each investigator is compiled with the run's checkpointer
+                    on a thread of its own, so a resumed Execute continues an interrupted one
+                    from its last node (default off: it restarts, as before)
       toolset       investigators get the 27-tool registry (`build_registry`), per-tool call
                     budgets and, with `scan_budget_bytes`, the `ScanBudgetHook`
       shared_cache  identical SQL of the run's investigators runs and is stored once
@@ -307,6 +310,7 @@ def build_pipeline(
       memory/reflect  build a default in-memory `MemoryManager` / `Reflector` when none is given
     """
     cfg = config if config is not None else PipelineConfig()
+    saver = checkpointer if checkpointer is not None else memory_checkpointer()
     sink = sink if sink is not None else InMemoryEventSink()
     repo = plan_repo if plan_repo is not None else InMemoryPlanRepository()
     queue = llm_queue if llm_queue is not None else queue_for(cfg)
@@ -441,8 +445,11 @@ def build_pipeline(
             queue=queue,
             sandbox=sandbox,
             cost_meter=meter,
+            checkpointer=saver,
         )
         parts.replan_source = fan.replan_decision  # the fan-out's replan trigger and reason
+        # A question of the orchestrator agent pauses the graph only where the run can ask.
+        fan.interactive = interactive and clarification
         if cfg.orchestrator_tools:
             fan.orchestrator_loop = OrchestratorAgent(
                 _with_events(model_factory, ORCHESTRATOR_CALLER, sink, run_id),
@@ -465,7 +472,7 @@ def build_pipeline(
         graph = build_graph(
             nodes,
             budgets,
-            checkpointer if checkpointer is not None else memory_checkpointer(),
+            saver,
             sink=sink,
             cancel_check=cancelled if cancel_check is not None else None,
             clarification_payload=flow.pause_payload if flow is not None else None,

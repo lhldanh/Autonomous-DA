@@ -46,6 +46,11 @@ class SqlCallLimit:
         with self._lock:
             self._used = 0
 
+    def restore(self, used: int) -> None:
+        """Continue an investigation from a checkpoint: `used` calls were already made."""
+        with self._lock:
+            self._used = used
+
     def __call__(self, spec: ToolSpec, args: BaseModel, ctx: RunContext) -> HookDenial | None:
         if spec.name not in self.tools:
             return None

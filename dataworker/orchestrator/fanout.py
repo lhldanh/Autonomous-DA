@@ -41,6 +41,12 @@ from dataworker.agents import (
     run_with_brief,
 )
 from dataworker.agents.models import TERMINAL
+from dataworker.clarify import (
+    load_execute_clarified,
+    pending_execute_question,
+    record_execute_answer,
+    record_execute_question,
+)
 from dataworker.db.models import AgentRole, AgentStatus, EventType
 from dataworker.events import RunCancelled, agent_scope
 from dataworker.events.sink import EventSink
@@ -60,7 +66,15 @@ from dataworker.investigator.state import InvestigatorConfig, InvestigatorResult
 from dataworker.llm.cost import CostMeter, cost_scope
 from dataworker.orchestrator.budget import BudgetConfig, BudgetUsage
 from dataworker.orchestrator.nodes import Node, OrchestratorNodes
-from dataworker.orchestrator.state import MAX_CLAIM, FindingRef, GraphState, NodeResult, Verdict
+from dataworker.orchestrator.phases import Phase
+from dataworker.orchestrator.state import (
+    MAX_CLAIM,
+    MAX_TEXT,
+    FindingRef,
+    GraphState,
+    NodeResult,
+    Verdict,
+)
 from dataworker.planning.models import (
     HypothesisStatus,
     PlanStep,
@@ -376,10 +390,14 @@ class OrchestratorOutcome:
     `fallback`: the loop failed or hit its cap, run the deterministic scheduler for the steps
     that are still pending. `skip`: steps the deterministic scheduler must not start (the
     orchestrator cancelled them on purpose). Without `fallback` Execute ends here.
+    `pause_question`: the orchestrator asked the user something in an interactive run; the
+    investigators it had running have settled, and Execute hands the question to the graph, which
+    pauses and runs Execute again with the answer.
     """
 
     fallback: bool = False
     skip: frozenset[str] = frozenset()
+    pause_question: str | None = None
 
 
 class OrchestratorLoop(Protocol):
@@ -471,6 +489,7 @@ class FanOut:
         clock: Callable[[], float] = time.monotonic,
         orchestrator_loop: OrchestratorLoop | None = None,
         cost_meter: CostMeter | None = None,
+        interactive: bool = False,
     ) -> None:
         self.run_id = run_id
         self.cost_meter = cost_meter  # dollars: None without `BudgetConfig.max_cost_usd`
@@ -489,6 +508,13 @@ class FanOut:
         # PIPELINE_ORCHESTRATOR_TOOLS): the orchestrator agent decides what to spawn and the
         # scheduler only covers what a failed or capped loop leaves.
         self.orchestrator_loop = orchestrator_loop
+        # True: the run can pause for the user, so a question of the orchestrator agent pauses
+        # the graph after the running investigators settle. False: it is recorded as an
+        # assumption and the agent carries on.
+        self.interactive = interactive
+        self._objective: str | None = None  # objective with the Execute answers (this pass)
+        self._waiting: set[str] = set()  # steps of a wave that have no ticket yet
+        self._cancel_waiting: dict[str, tuple[CancelReason, str]] = {}
         self._decision: ReplanDecision | None = None
         self._cancelled_flag = False
         self._fail_class: dict[str, FailureClass] = {}
@@ -542,10 +568,19 @@ class FanOut:
         decision, e.g. the plan changed and the step is moot). Thread-safe, callable from any
         thread while `execute` runs. Sets only that investigator's token: its in-flight query is
         cancelled at the connector, its sandbox process killed, its queued LLM calls dropped;
-        siblings are untouched. Returns the agent run ids cancelled (empty when none runs it)."""
+        siblings are untouched.
+
+        A step still waiting for a slot is reached too: it is never started and its plan step
+        becomes `cancelled` (terminal). Returns the agent run ids cancelled; a waiting step has
+        no agent run yet and is reported as `queued:<step id>`. Empty when nothing runs or waits
+        for the step."""
         with self._active_lock:
             targets = [t for t in self._active.values() if t.step.id == step_id]
-        return [t.agent_id for t in targets if t.ctx.token.cancel(reason, detail)]
+            waiting = step_id in self._waiting and step_id not in self._cancel_waiting
+            if waiting:
+                self._cancel_waiting[step_id] = (reason, detail)
+        hit = [t.agent_id for t in targets if t.ctx.token.cancel(reason, detail)]
+        return [*hit, f"queued:{step_id}"] if waiting else hit
 
     # -- execute --------------------------------------------------------------------------
     def execute(self, state: GraphState, /) -> NodeResult:
@@ -556,6 +591,7 @@ class FanOut:
         self._pass_findings = []
         if self._cancelled():
             self._cancel_run()
+        self._absorb_answer(state)
         tree = self._recover_interrupted(tree)
         self.agents.create(
             self.run_id, AgentRole.ORCHESTRATOR, id=self.orchestrator_id, brief={"role": "root"}
@@ -576,7 +612,7 @@ class FanOut:
             )
             attempted.update(outcome.skip)
             if not outcome.fallback:
-                return self._finish(state, acc)
+                return self._finish(state, acc, question=outcome.pause_question)
             tree = self.plans.get_current(self.run_id) or tree
         for wave in range(self.config.max_waves):
             tree = self.plans.get_current(self.run_id) or tree
@@ -632,6 +668,42 @@ class FanOut:
     def _agent_cost(self, t: _Ticket) -> float:
         return self.cost_meter.agent_spent(t.agent_id) if self.cost_meter is not None else 0.0
 
+    # -- clarification during Execute -----------------------------------------------------
+    def can_pause(self) -> bool:
+        """May a question of the orchestrator agent pause the graph? Needs an interactive run
+        and the event log (the question and the answer are events, so a resume finds them)."""
+        return self.interactive and self.sink is not None
+
+    def objective_for(self, state: GraphState) -> str:
+        """The objective investigators and the orchestrator see: `state.objective`, with the
+        `Clarifications` section once the user has answered a question asked during Execute."""
+        return self._objective or state.objective
+
+    def _absorb_answer(self, state: GraphState) -> None:
+        """First thing in Execute: when the graph resumed after this node asked a question, the
+        answer (`state.clarification_answer`) goes into the clarified objective once, as a
+        `Clarifications` line, and every ticket of this pass sees it."""
+        self._objective = None
+        if self.sink is None:
+            return
+        pending = pending_execute_question(self.sink, self.run_id)
+        if (
+            pending is not None
+            and state.phase is Phase.EXECUTE  # the node before this one was Execute: it asked
+            and state.clarification_answer is not None
+        ):
+            record_execute_answer(
+                self.sink,
+                self.run_id,
+                pending[0],
+                pending[1],
+                state.clarification_answer,
+                state.objective,
+            )
+        clarified = load_execute_clarified(self.sink, self.run_id, answered_only=True)
+        if clarified is not None:
+            self._objective = clarified.objective
+
     def _recover_interrupted(self, tree: PlanTree) -> PlanTree:
         """A step left `running` by a crashed process would never be offered again. One whose
         findings are already in the ledger is finished (never re-run); the rest go back to pending.
@@ -678,7 +750,7 @@ class FanOut:
         wave: int,
         index: int,
     ) -> _Ticket:
-        brief = self.brief_builder(step, tree, state.objective, budget)
+        brief = self.brief_builder(step, tree, self.objective_for(state), budget)
         invocation = base + wave * MAX_WAVE_SLOTS + index
         row = None
         for attempt in range(_ATTEMPTS):
@@ -755,12 +827,15 @@ class FanOut:
         tokens = _TokenPool(sub.pool_tokens, sub.pool_usd)
         deadline = self._clock() + sub.pool_seconds
         queue: list[tuple[int, PlanStep]] = list(enumerate(steps))
+        all_steps = list(queue)
         unlaunched: list[PlanStep] = []
         futures: dict[Future[_Done], _Ticket] = {}
         pending: set[Future[_Done]] = set()
         settled: list[_Settled] = []
         launches = 0
         abandoned = False
+        with self._active_lock:  # `cancel_investigation` can reach these until they have a ticket
+            self._waiting.update(st.id for _, st in queue)
 
         def settle(t: _Ticket, done: _Done, *, gone: bool = False) -> None:
             with self._active_lock:
@@ -774,8 +849,24 @@ class FanOut:
             )
             settled.append(s)
 
+        def purge() -> None:
+            """Steps the orchestrator cancelled while they waited: never started, `cancelled`."""
+            with self._active_lock:
+                hits = [
+                    (i, st, self._cancel_waiting.pop(st.id))
+                    for i, st in queue
+                    if st.id in self._cancel_waiting
+                ]
+                self._waiting.difference_update(st.id for _, st, _ in hits)
+            for i, st, (reason, detail) in hits:
+                queue.remove((i, st))
+                t = self._ticket(st, tree, state, AgentBudget(), base, wave, i)
+                t.ctx.token.cancel(reason, detail)
+                settle(t, _Done(started=False))
+
         def launch() -> None:
             nonlocal launches
+            purge()
             batch: list[_Ticket] = []
             while queue and len(pending) + len(batch) < cfg.max_parallel:
                 grant = tokens.grant_for(len(queue), cfg)
@@ -803,6 +894,10 @@ class FanOut:
                 t.grant_usd = usd or 0.0
                 with self._active_lock:
                     self._active[t.agent_id] = t
+                    self._waiting.discard(step.id)
+                    late = self._cancel_waiting.pop(step.id, None)
+                if late is not None:  # cancelled between purge and here: it never starts
+                    t.ctx.token.cancel(*late)
                 t.timeout_s = share_timeout(deadline - self._clock(), len(queue) + 1, cfg)
                 tokens.take(grant, t.grant_usd)
                 batch.append(t)
@@ -880,6 +975,10 @@ class FanOut:
                         abandoned = True
                         settle(t, _Done(started=True), gone=True)
         finally:
+            with self._active_lock:
+                for _, st in all_steps:
+                    self._waiting.discard(st.id)
+                    self._cancel_waiting.pop(st.id, None)
             for f in pending:  # only reachable on an unexpected error in the loop above
                 f.cancel()
                 futures[f].ctx.token.cancel(CancelReason.USER)
@@ -919,6 +1018,13 @@ class FanOut:
             self._record_inconclusive(t, s.error or "failed")
         if t.step_running:
             self._settle_step_failure(s)
+        elif self._dropped_before_start(t, s, done):
+            self.plans.update_step(
+                self.run_id,
+                t.step.id,
+                StepStatus.CANCELLED,
+                caveat=_clip(f"cancelled before it started: {t.ctx.token.detail or 'replan'}", 300),
+            )
         if t.ctx.token.cancelled and (s.status is AgentStatus.CANCELLED or t.timed_out):
             self._emit_cancelled(t, s, done, abandoned)
         self._emit(
@@ -935,6 +1041,16 @@ class FanOut:
             agent_id=t.agent_id,
         )
         return s
+
+    def _dropped_before_start(self, t: _Ticket, s: _Settled, done: _Done) -> bool:
+        """The orchestrator dropped this step while it waited: it is `cancelled` for good. A
+        run-level cancel or a budget stop leaves the step pending so a resume can run it."""
+        return (
+            s.status is AgentStatus.CANCELLED
+            and not done.started
+            and not self._cancelled_flag
+            and t.ctx.token.reason is CancelReason.REPLAN
+        )
 
     def _emit_cancelled(self, t: _Ticket, s: _Settled, done: _Done, abandoned: bool) -> None:
         """`investigator_cancelled`: why it was stopped and what was in flight when it was.
@@ -1040,7 +1156,7 @@ class FanOut:
                 )
             )
 
-    def _finish(self, state: GraphState, acc: _Acc) -> NodeResult:
+    def _finish(self, state: GraphState, acc: _Acc, *, question: str | None = None) -> NodeResult:
         with contextlib.suppress(Exception):
             self.agents.add_usage(
                 self.orchestrator_id, AgentUsage(tokens=acc.tokens, steps=acc.steps)
@@ -1058,11 +1174,19 @@ class FanOut:
         )
         if self._cancelled_flag:
             self._cancel_run()
+        ask: dict[str, Any] = {}
+        if question is not None and self.sink is not None:
+            # The graph pauses on this; the answer comes back through `_absorb_answer`.
+            record_execute_question(
+                self.sink, self.run_id, state.clarification_rounds + 1, question
+            )
+            ask = {"needs_clarification": True, "clarification_question": _clip(question, MAX_TEXT)}
         return NodeResult(
             findings=acc.findings,
             done_step_ids=acc.done,
             tokens_used=acc.tokens,
             errors=acc.errors[:_MAX_ERRORS],
+            **ask,
         )
 
     def _merge_into_ledger(
@@ -1181,7 +1305,8 @@ class FanOut:
             steps = [
                 s
                 for s in tree.steps
-                if s.hypothesis_id == h.id and s.status is not StepStatus.SKIPPED
+                if s.hypothesis_id == h.id
+                and s.status not in (StepStatus.SKIPPED, StepStatus.CANCELLED)
             ]
             if not steps or any(
                 s.status in (StepStatus.PENDING, StepStatus.RUNNING) for s in steps

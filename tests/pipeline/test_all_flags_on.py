@@ -55,6 +55,7 @@ TERMINAL = {
 ALL_ON: dict[str, Any] = {
     "fanout": True,
     "orchestrator_tools": True,
+    "investigator_resume": True,
     "tool_retrieval": True,
     "memory": True,
     "brief_memory": True,
@@ -75,7 +76,14 @@ def the_flags() -> set[str]:
 def test_all_flags_on_covers_every_default_off_switch() -> None:
     assert the_flags() <= set(ALL_ON), the_flags() - set(ALL_ON)
     c = PipelineConfig(**ALL_ON)
-    assert c.fanout and c.orchestrator_tools and c.tool_retrieval and c.memory and c.brief_memory
+    assert (
+        c.fanout
+        and c.orchestrator_tools
+        and c.investigator_resume
+        and c.tool_retrieval
+        and c.memory
+        and c.brief_memory
+    )
     assert c.reflect and c.critic and c.verifier_agent and c.plan_critique
     assert c.retrieval_mode == "hybrid"
 

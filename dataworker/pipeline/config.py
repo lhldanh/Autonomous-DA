@@ -14,6 +14,10 @@ that calls tools is off.
                               the fan-out instead of fixed waves (needs `fanout`)
   orchestrator_max_turns      12      model calls of that agent per Execute pass, then the
                               deterministic scheduler takes over
+  investigator_resume         off     investigators checkpoint after every node (the run's
+                              checkpointer, a thread per agent run): a resumed Execute continues
+                              an interrupted investigator from its last node, with its step and
+                              token counters, instead of starting it over (needs `fanout`)
   max_sql_calls               12      data queries per investigator (0: no cap)
   shared_cache                on      run-scoped cache of identical SQL (fan-out only)
   scan_budget_bytes           50 GiB  estimated scan per run for investigator SQL (0: off)
@@ -65,6 +69,11 @@ class PipelineConfig(BaseSettings):
         "(needs fanout); off keeps the deterministic wave scheduler.",
     )
     orchestrator_max_turns: int = Field(default=12, ge=1, le=50)
+    investigator_resume: bool = Field(
+        default=False,
+        description="Checkpoint each investigator with the run's checkpointer so a resumed "
+        "Execute continues it from its last node (needs fanout); off: it restarts from scratch.",
+    )
     max_investigators_per_wave: int = Field(default=6, ge=1, le=30)
     investigator_timeout_s: float = Field(default=120.0, gt=0)
     max_sql_calls: int = Field(

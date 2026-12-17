@@ -146,7 +146,7 @@ class RequestClarificationArgs(StrictArgs):
 
 
 class RequestClarificationResult(BaseModel):
-    status: Literal["asked", "deferred"]
+    status: Literal["asked", "pending", "deferred"]
     answer: str | None = None
     note: str
 

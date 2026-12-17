@@ -292,7 +292,7 @@ class PipelineNodes:
     # -- clarification result ------------------------------------------------------------
     def clarified(self) -> ClarifiedObjective | None:
         """The run's resolved clarification (answered or assumed); None if none was needed."""
-        if self._clarified is None and self.p.clarification:
+        if self.p.clarification:  # re-read: an answer given during Execute adds to it
             self._clarified = load_clarified_objective(self.p.sink, self.p.run_id)
         return self._clarified
 

@@ -76,6 +76,9 @@ Tools:
 - cancel_investigation(handle, reason): stop one that is stuck, repeating itself or whose step
   stopped being worth its cost (for example its hypothesis was already refuted).
 - request_clarification(question): only when the objective cannot be pursued without the user.
+  In an interactive run the run pauses for the answer once the running investigations settle
+  (start nothing new, collect, then reply in plain text); otherwise you continue on the
+  assumption you stated in the question.
 
 How to work:
 1. Start the ready steps that matter, in parallel up to the slot limit. Keep the shared token
@@ -104,7 +107,7 @@ class OrchestratorAgentConfig:
 
 @dataclass
 class _Stop:
-    reason: str  # complete | finished | budget | turn_cap | failed
+    reason: str  # complete | finished | budget | clarification | turn_cap | failed
     turns: int
     fallback: bool
     error: str | None = None
@@ -236,7 +239,7 @@ class OrchestratorAgent:
                     spawned=session.counters.spawned,
                     tokens=session.counters.own_tokens,
                 )
-                sp.status(stop.reason in ("complete", "finished", "budget"))
+                sp.status(stop.reason in ("complete", "finished", "budget", "clarification"))
         finally:
             session.close()
         if stop.fallback:
@@ -245,7 +248,11 @@ class OrchestratorAgent:
                 + (f" ({_clip(stop.error, 120)})" if stop.error else "")
                 + "; the deterministic scheduler runs the remaining steps"
             )
-        return OrchestratorOutcome(fallback=stop.fallback, skip=frozenset(session.cancelled_steps))
+        return OrchestratorOutcome(
+            fallback=stop.fallback,
+            skip=frozenset(session.cancelled_steps),
+            pause_question=session.pause_question if not session.user_cancelled else None,
+        )
 
     # -- turns ----------------------------------------------------------------------------
     def _turns(
@@ -335,6 +342,8 @@ class OrchestratorAgent:
                     )
                 )
             history.append([reply, *out])
+            if session.pause_question is not None:  # the user is asked: no further decisions
+                return _Stop("clarification", turn, False)
             if len(history) > cfg.history_turns:
                 del history[: len(history) - cfg.history_turns]
         return _Stop("turn_cap", cfg.max_turns, True, f"{cfg.max_turns} turns used")
@@ -352,7 +361,7 @@ class OrchestratorAgent:
         entries = [LedgerEntry.from_finding(f) for f in fan.ledger.list(fan.run_id)]
         built = build_orchestrator_context(
             system_rules=self.rules,
-            objective=state.objective,
+            objective=fan.objective_for(state),
             plan_outline=render_for_prompt(tree, self.budgets.plan * 3) if tree else "",
             findings=entries,
             budgets=self.budgets,
