@@ -61,8 +61,9 @@ def test_jdbc_source_defaults_per_dialect() -> None:
 
 
 def test_secret_box_round_trip_and_wrong_key() -> None:
-    token = SecretBox(KEY).seal("pw")
-    assert "pw" not in token and SecretBox(KEY).open(token) == "pw"
+    secret = "correct-horse-battery-staple"  # long enough that a base64 collision is impossible
+    token = SecretBox(KEY).seal(secret)
+    assert secret not in token and SecretBox(KEY).open(token) == secret
     with pytest.raises(LiveError):
         SecretBox(Fernet.generate_key().decode()).open(token)
     with pytest.raises(LiveError):
