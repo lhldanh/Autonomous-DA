@@ -12,6 +12,7 @@ real model output or real Olist data.
 from __future__ import annotations
 
 import json
+import re
 import sys
 import tempfile
 from pathlib import Path
@@ -91,6 +92,9 @@ def _run(run_id: str, objective: str, model: Any, answer: str | None) -> dict[st
     return build_fixture(sink.list_events(run_id))
 
 
+_MEASURED_MS = re.compile(r"(row\(s\),) \d+ ms,")
+
+
 def _stabilise(fx: dict[str, Any], tag: str) -> dict[str, Any]:
     """Replace generated artifact ids (random per run) by stable ones, everywhere."""
     events = fx["events"] + [e for b in fx.get("branches", []) for e in b["events"]]
@@ -98,6 +102,9 @@ def _stabilise(fx: dict[str, Any], tag: str) -> dict[str, Any]:
         e["payload"]["artifact_id"] for e in events if "artifact_id" in e["payload"]
     )
     text = json.dumps(fx)
+    # The report states each query's wall-clock time ("5 ms"): real, so it varies with machine
+    # load (0 ms on a quiet run, 5 ms under load). The samples promise synthetic timings only.
+    text = _MEASURED_MS.sub(r"\1 0 ms,", text)
     for n, old in enumerate(ids, 1):
         text = text.replace(old, f"art-{tag}-{n}")
     return json.loads(text)

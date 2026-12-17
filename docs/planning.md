@@ -148,7 +148,17 @@ orchestrator steps or `min_remaining_tokens` (20 000) tokens remain. The verdict
 do not return `Verdict.REPLAN`, report what is known.
 
 Adapter: `to_planner_input(decision, previous, ...)` builds the `PlannerInput` (previous plan,
-reason text naming trigger and affected steps). `emit_replan_verdict` writes `tool_result` events
+reason text from `describe_reason(decision, previous)`: the trigger, its reason, the affected
+steps and the affected hypotheses, plus one line of advice for `hypothesis_refuted` (do not test
+the refuted ones again) and `schema_assumption_invalid` (re-plan against the real schema)). The
+affected hypotheses are those of the affected steps and, for a refutation, the `refuted` ones of
+the previous plan.
+
+In the pipeline, `PipelineNodes.replan_decision` asks `PipelineParts.replan_source` first
+(`build_pipeline` sets it to `FanOut.replan_decision`, which hands a decision over once) and only
+then falls back to its own checks (verifier-rejected steps, failed steps). So the re-plan prompt
+carries the fan-out's `hypothesis_refuted` / `schema_assumption_invalid` trigger and reason, not
+the generic "replan requested by the orchestrator". `emit_replan_verdict` writes `tool_result` events
 from node `plan` with `kind` `replan_triggered` or `replan_blocked` (idempotent per revision);
 `make_plan_node` writes `plan_saved` (with the replan details on a replan). Event failures never
 break planning.

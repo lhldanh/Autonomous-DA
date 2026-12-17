@@ -40,7 +40,6 @@ from langchain_core.messages import (
     AIMessage,
     BaseMessage,
     HumanMessage,
-    SystemMessage,
     ToolMessage,
 )
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -48,6 +47,9 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from dataworker.agents.models import AgentBudget, AgentUsage
 from dataworker.agents.models import agent_run_id as make_agent_run_id
 from dataworker.agents.repository import AgentRunRepository
+from dataworker.context.budgets import DEFAULT_BUDGETS, ContextBudgets
+from dataworker.context.events import emit_context_built
+from dataworker.context.tokens import DEFAULT_COUNTER, TokenCounter
 from dataworker.db.models import AgentRole, AgentStatus, EventType
 from dataworker.events import EventCallbackHandler, EventSink, agent_scope
 from dataworker.execution.artifacts import ArtifactStore
@@ -60,6 +62,7 @@ from dataworker.tools.gateway import PolicyGateway
 from dataworker.tools.langgraph_adapter import to_structured_tools
 from dataworker.tools.results import ToolError, ToolResult
 from dataworker.tools.spec import Agent, Phase
+from dataworker.verification.context import OnContext, build_verification_prompt
 from dataworker.verification.critic import (
     FindingVerification,
     LlmCritic,
@@ -140,6 +143,9 @@ class VerifierInput(BaseModel):
     brief: VerificationBrief = Field(default_factory=VerificationBrief)
 
 
+_EVIDENCE_MARK = "EVIDENCE ARTIFACT IDS"
+
+
 def render_user_message(inp: VerifierInput) -> str:
     b = inp.brief
     lines = [
@@ -168,9 +174,27 @@ def render_user_message(inp: VerifierInput) -> str:
     return "\n".join(lines)
 
 
-def build_verifier_messages(inp: VerifierInput) -> list[BaseMessage]:
-    """The first model request, exactly: one system message and one human message."""
-    return [SystemMessage(content=SYSTEM), HumanMessage(content=render_user_message(inp))]
+def build_verifier_messages(
+    inp: VerifierInput,
+    *,
+    budgets: ContextBudgets = DEFAULT_BUDGETS,
+    counter: TokenCounter = DEFAULT_COUNTER,
+    on_context: OnContext | None = None,
+) -> list[BaseMessage]:
+    """The first model request, exactly: one system message and one human message, built through
+    the isolated verifier context: the question and claim as the claim section, the evidence
+    handles and the verification brief (focus, tolerance, budget) as the evidence section."""
+    text = render_user_message(inp)
+    head, sep, rest = text.partition(_EVIDENCE_MARK)
+    return build_verification_prompt(
+        system=SYSTEM,
+        claim_text=head.rstrip("\n"),
+        evidence_text=sep + rest,
+        separator="\n",
+        budgets=budgets,
+        counter=counter,
+        on_context=on_context,
+    )
 
 
 # -- verdict ---------------------------------------------------------------------------------
@@ -386,7 +410,11 @@ class VerifierAgent:
         clock: Callable[[], float] = time.monotonic,
         agent: str = Agent.VERIFIER,
         phase: Phase = Phase.VERIFY,
+        budgets: ContextBudgets = DEFAULT_BUDGETS,
+        counter: TokenCounter = DEFAULT_COUNTER,
     ) -> None:
+        self.budgets = budgets
+        self.counter = counter
         self.model = model
         self.gateway = gateway
         self.sink = sink
@@ -407,7 +435,16 @@ class VerifierAgent:
         invocation: int = 0,
     ) -> VerifierVerdict:
         """Never raises for model or tool problems: they become an `inconclusive` verdict."""
-        run = _Run(messages=build_verifier_messages(inp))
+        run = _Run(
+            messages=build_verifier_messages(
+                inp,
+                budgets=self.budgets,
+                counter=self.counter,
+                on_context=lambda built: emit_context_built(
+                    self.sink, run_id, built, node=VERIFIER_NODE, agent="verifier"
+                ),
+            )
+        )
         with agent_scope(agent_run_id) if agent_run_id is not None else contextlib.nullcontext():
             stop, reply, notes = self._loop(inp, run, run_id, run_ctx, agent_run_id, invocation)
         return self._finish(inp, run, stop, reply, notes)

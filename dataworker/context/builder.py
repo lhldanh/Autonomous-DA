@@ -408,8 +408,9 @@ class ContextBuilder:
             if st.dead:
                 continue
             text = st.render()
+            sep = SEPARATOR if st.section.separator is None else st.section.separator
             if out and out[-1].role == st.section.role:
-                out[-1] = Message(st.section.role, out[-1].content + SEPARATOR + text)
+                out[-1] = Message(st.section.role, out[-1].content + sep + text)
             else:
                 out.append(Message(st.section.role, text))
         return out

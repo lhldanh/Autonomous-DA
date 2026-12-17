@@ -56,7 +56,12 @@ def build_verifier(
         hooks.append(hook)
         observers.append(hook.observe)
     gateway = PolicyGateway(registry, parts.sink, hooks=hooks, observers=observers)
-    agent = VerifierAgent(chat_model_factory(VERIFIER_CALLER), gateway, sink=parts.sink)
+    agent = VerifierAgent(
+        chat_model_factory(VERIFIER_CALLER),
+        gateway,
+        sink=parts.sink,
+        budgets=config.context_budgets(),
+    )
     return agent, RunContext(parts.run_id, budget=toolset_budget())
 
 

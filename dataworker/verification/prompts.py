@@ -22,11 +22,16 @@ REPAIR = """Your reply was not valid. Errors:
 Reply again with ONLY the JSON object described above."""
 
 
+def render_claim(question: str, claim: str) -> str:
+    return f"QUESTION:\n{question}\n\nCLAIM:\n{claim}"
+
+
+def render_evidence(sql: str, artifact_preview: str) -> str:
+    return f"SQL:\n{sql}\n\nRESULT PREVIEW:\n{artifact_preview}"
+
+
 def render_input(question: str, claim: str, sql: str, artifact_preview: str) -> str:
-    return (
-        f"QUESTION:\n{question}\n\nCLAIM:\n{claim}\n\nSQL:\n{sql}\n\n"
-        f"RESULT PREVIEW:\n{artifact_preview}"
-    )
+    return f"{render_claim(question, claim)}\n\n{render_evidence(sql, artifact_preview)}"
 
 
 def build_messages(user_text: str) -> list[BaseMessage]:

@@ -8,7 +8,7 @@
     "report_kind": "full",
     "report_markdown": "# Report: Which order statuses are most common and what do they bring in?\n\n## Findings\n\n1. **Count orders per status** - 3 rows [status, n]: (delivered, 3); (shipped, 1); (canceled, 1) (`r1.s1`)\n\nKey results:\n\n| status | n |\n| --- | --- |\n| delivered | 3 |\n| shipped | 1 |\n| canceled | 1 |\n\n2. **Total order amount per status** - 3 rows [status, total]: (canceled, 10); (delivered, 400); (shipped, 45.50) (`r1.s2`)\n\nKey results:\n\n| status | total |\n| --- | --- |\n| canceled | 10 |\n| delivered | 400 |\n| shipped | 45.50 |\n\n## Hypotheses investigated\n\n- Orders are concentrated in a few statuses [r1.s1 (done), r1.s2 (done)]\n\n## SQL used\n\n### r1.s1: Count orders per status\n\n```sql\nSELECT status, COUNT(*) AS n FROM orders GROUP BY status ORDER BY n DESC\n```\n_3 row(s), 0 ms, artifact `art-os-1`_\n\n### r1.s2: Total order amount per status\n\n```sql\nSELECT status, ROUND(SUM(amount), 2) AS total FROM orders GROUP BY status\n```\n_3 row(s), 0 ms, artifact `art-os-2`_\n\n## Caveats\n\n- The SQL was written by a language model. The check applied was that each query ran and returned data; the results were not independently re-derived.\n\n## Run\n\n- plan revision 1\n- tokens: 90, orchestrator steps: 5\n- LLM latency, plan: 1 call(s), 0.0 s\n- LLM latency, text2sql: 2 call(s), 0.0 s, 0.0 s\n- claim coverage: 8/8 quantitative statements trace to a stored result (100%)\n",
     "report_truncated": false,
-    "duration_ms": 17490,
+    "duration_ms": 17740,
     "note": "Scripted sample run: replies come from a canned test model over a tiny toy orders table, with synthetic timings. Not real model output and not real data."
   },
   "events": [
@@ -118,6 +118,76 @@
       "payload": {
         "type": "context.built",
         "budget": 40000,
+        "total_tokens": 86,
+        "framing_tokens": 8,
+        "dropped": [],
+        "compacted": [],
+        "sections": [
+          {
+            "name": "system_rules",
+            "tokens": 56,
+            "original_tokens": 56,
+            "max_tokens": 4000,
+            "status": "kept",
+            "actions": [],
+            "actions_total": 0
+          },
+          {
+            "name": "objective",
+            "tokens": 22,
+            "original_tokens": 22,
+            "max_tokens": 2000,
+            "status": "kept",
+            "actions": [],
+            "actions_total": 0
+          },
+          {
+            "name": "metrics",
+            "tokens": 0,
+            "original_tokens": 0,
+            "max_tokens": 3000,
+            "status": "empty",
+            "actions": [],
+            "actions_total": 0
+          },
+          {
+            "name": "plan_outline",
+            "tokens": 0,
+            "original_tokens": 0,
+            "max_tokens": 3000,
+            "status": "empty",
+            "actions": [],
+            "actions_total": 0
+          },
+          {
+            "name": "findings",
+            "tokens": 0,
+            "original_tokens": 0,
+            "max_tokens": 8000,
+            "status": "empty",
+            "actions": [],
+            "actions_total": 0
+          }
+        ],
+        "truncated": [],
+        "kind": "context_built",
+        "agent": "orchestrator",
+        "source": "prompt",
+        "excluded": []
+      },
+      "payload_truncated": false,
+      "input_tokens": null,
+      "output_tokens": null,
+      "duration_ms": null
+    },
+    {
+      "seq": 10,
+      "t_ms": 1790,
+      "type": "tool_result",
+      "node": "plan",
+      "payload": {
+        "type": "context.built",
+        "budget": 40000,
         "total_tokens": 633,
         "framing_tokens": 8,
         "dropped": [],
@@ -208,8 +278,8 @@
       "duration_ms": null
     },
     {
-      "seq": 10,
-      "t_ms": 5740,
+      "seq": 11,
+      "t_ms": 5990,
       "type": "llm_call",
       "node": "plan",
       "payload": {
@@ -221,8 +291,8 @@
       "duration_ms": 4200
     },
     {
-      "seq": 11,
-      "t_ms": 5990,
+      "seq": 12,
+      "t_ms": 6240,
       "type": "tool_result",
       "node": "plan",
       "payload": {
@@ -236,19 +306,19 @@
       "duration_ms": null
     },
     {
-      "seq": 12,
-      "t_ms": 6110,
+      "seq": 13,
+      "t_ms": 6360,
       "type": "node_end",
       "node": "plan",
       "payload": {},
       "payload_truncated": false,
       "input_tokens": null,
       "output_tokens": null,
-      "duration_ms": 4820
+      "duration_ms": 5070
     },
     {
-      "seq": 13,
-      "t_ms": 6310,
+      "seq": 14,
+      "t_ms": 6560,
       "type": "node_start",
       "node": "execute",
       "payload": {},
@@ -258,8 +328,8 @@
       "duration_ms": null
     },
     {
-      "seq": 14,
-      "t_ms": 8910,
+      "seq": 15,
+      "t_ms": 9160,
       "type": "llm_call",
       "node": "text2sql",
       "payload": {
@@ -271,8 +341,8 @@
       "duration_ms": 2600
     },
     {
-      "seq": 15,
-      "t_ms": 9210,
+      "seq": 16,
+      "t_ms": 9460,
       "type": "tool_call",
       "node": "execute",
       "payload": {
@@ -287,8 +357,8 @@
       "duration_ms": null
     },
     {
-      "seq": 16,
-      "t_ms": 10610,
+      "seq": 17,
+      "t_ms": 10860,
       "type": "tool_result",
       "node": "execute",
       "payload": {
@@ -324,8 +394,8 @@
       "duration_ms": 1400
     },
     {
-      "seq": 17,
-      "t_ms": 10860,
+      "seq": 18,
+      "t_ms": 11110,
       "type": "tool_result",
       "node": "repair",
       "payload": {
@@ -342,8 +412,8 @@
       "duration_ms": null
     },
     {
-      "seq": 18,
-      "t_ms": 13460,
+      "seq": 19,
+      "t_ms": 13710,
       "type": "llm_call",
       "node": "text2sql",
       "payload": {
@@ -355,8 +425,8 @@
       "duration_ms": 2600
     },
     {
-      "seq": 19,
-      "t_ms": 13760,
+      "seq": 20,
+      "t_ms": 14010,
       "type": "tool_call",
       "node": "execute",
       "payload": {
@@ -371,8 +441,8 @@
       "duration_ms": null
     },
     {
-      "seq": 20,
-      "t_ms": 15160,
+      "seq": 21,
+      "t_ms": 15410,
       "type": "tool_result",
       "node": "execute",
       "payload": {
@@ -408,8 +478,8 @@
       "duration_ms": 1400
     },
     {
-      "seq": 21,
-      "t_ms": 15410,
+      "seq": 22,
+      "t_ms": 15660,
       "type": "tool_result",
       "node": "repair",
       "payload": {
@@ -426,8 +496,8 @@
       "duration_ms": null
     },
     {
-      "seq": 22,
-      "t_ms": 15530,
+      "seq": 23,
+      "t_ms": 15780,
       "type": "node_end",
       "node": "execute",
       "payload": {},
@@ -437,8 +507,8 @@
       "duration_ms": 9220
     },
     {
-      "seq": 23,
-      "t_ms": 15730,
+      "seq": 24,
+      "t_ms": 15980,
       "type": "node_start",
       "node": "verify",
       "payload": {},
@@ -448,8 +518,8 @@
       "duration_ms": null
     },
     {
-      "seq": 24,
-      "t_ms": 15980,
+      "seq": 25,
+      "t_ms": 16230,
       "type": "tool_result",
       "node": "verify",
       "payload": {
@@ -464,8 +534,8 @@
       "duration_ms": null
     },
     {
-      "seq": 25,
-      "t_ms": 16230,
+      "seq": 26,
+      "t_ms": 16480,
       "type": "tool_result",
       "node": "verify",
       "payload": {
@@ -480,8 +550,8 @@
       "duration_ms": null
     },
     {
-      "seq": 26,
-      "t_ms": 16480,
+      "seq": 27,
+      "t_ms": 16730,
       "type": "tool_result",
       "node": "verify",
       "payload": {
@@ -503,8 +573,8 @@
       "duration_ms": null
     },
     {
-      "seq": 27,
-      "t_ms": 16600,
+      "seq": 28,
+      "t_ms": 16850,
       "type": "node_end",
       "node": "verify",
       "payload": {},
@@ -514,8 +584,8 @@
       "duration_ms": 870
     },
     {
-      "seq": 28,
-      "t_ms": 16800,
+      "seq": 29,
+      "t_ms": 17050,
       "type": "node_start",
       "node": "report",
       "payload": {},
@@ -525,8 +595,8 @@
       "duration_ms": null
     },
     {
-      "seq": 29,
-      "t_ms": 17050,
+      "seq": 30,
+      "t_ms": 17300,
       "type": "tool_result",
       "node": "pipeline",
       "payload": {
@@ -541,8 +611,8 @@
       "duration_ms": null
     },
     {
-      "seq": 30,
-      "t_ms": 17170,
+      "seq": 31,
+      "t_ms": 17420,
       "type": "node_end",
       "node": "report",
       "payload": {},
@@ -552,8 +622,8 @@
       "duration_ms": 370
     },
     {
-      "seq": 31,
-      "t_ms": 17370,
+      "seq": 32,
+      "t_ms": 17620,
       "type": "node_start",
       "node": "reflect",
       "payload": {},
@@ -563,8 +633,8 @@
       "duration_ms": null
     },
     {
-      "seq": 32,
-      "t_ms": 17490,
+      "seq": 33,
+      "t_ms": 17740,
       "type": "node_end",
       "node": "reflect",
       "payload": {},

@@ -8,7 +8,9 @@ from __future__ import annotations
 
 import shutil
 import subprocess
+import uuid
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -91,11 +93,22 @@ def test_memory_bomb_is_oom_killed(tmp_path: Path) -> None:
         assert res.error_kind is ErrorKind.OOM
 
 
-def test_infinite_loop_is_killed_and_container_removed(tmp_path: Path) -> None:
+def test_infinite_loop_is_killed_and_container_removed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Look only for THIS run's container: a global `name=dw-sbx-` filter also matches containers
+    # of sandbox runs in other processes (parallel suites, other checkouts) that are still alive.
+    marker = uuid.uuid4().hex[:12]
+    monkeypatch.setattr(
+        "dataworker.sandbox.docker.uuid",
+        SimpleNamespace(uuid4=lambda: SimpleNamespace(hex=marker)),
+    )
     with _sb(tmp_path).run("while True:\n    pass\n", {}, limits(timeout_s=3, cpu_s=60)) as res:
         assert res.error_kind is ErrorKind.TIMEOUT
     left = subprocess.run(
-        ["docker", "ps", "-a", "--filter", "name=dw-sbx-", "-q"], capture_output=True, text=True
+        ["docker", "ps", "-a", "--filter", f"name=dw-sbx-{marker}", "-q"],
+        capture_output=True,
+        text=True,
     )
     assert left.stdout.strip() == ""
 
