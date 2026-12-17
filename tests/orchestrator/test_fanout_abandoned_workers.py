@@ -8,6 +8,7 @@ from typing import Any
 
 from dataworker.agents import InvestigatorBrief
 from dataworker.db.models import AgentRole, AgentStatus
+from dataworker.execution.cancel import CancelReason
 from dataworker.investigator import InvestigatorResult
 from dataworker.orchestrator.fanout import AgentContext, FanOutConfig
 from tests.orchestrator.test_fanout import RUN, Harness, finding_for, sid
@@ -91,3 +92,32 @@ def test_session_runs_a_spawn_after_a_worker_was_abandoned() -> None:
         release.set()
         session.close()
         t.join(JOIN_S)
+
+
+def test_a_cancel_that_wins_the_race_with_the_timeout_is_not_reported_as_a_timeout() -> None:
+    def runner(brief: InvestigatorBrief, ctx: AgentContext) -> InvestigatorResult:
+        while not ctx.should_stop():
+            threading.Event().wait(0.005)
+        ctx.check()
+        return finding_for(ctx, sid(brief))
+
+    cfg = FanOutConfig(timeout_s=0.05, stop_grace_s=5.0, poll_interval_s=0.01)
+    h = Harness(("s1",), runner, config=cfg)
+    make_ticket = h.fan._ticket
+
+    def ticket(*args: Any, **kwargs: Any) -> Any:
+        t = make_ticket(*args, **kwargs)
+        cancel = t.ctx.token.cancel
+
+        def racing_cancel(reason: CancelReason, detail: str = "") -> bool:
+            if reason is CancelReason.TIMEOUT:  # cancel_investigation lands in the gap
+                cancel(CancelReason.REPLAN, "plan changed")
+            return cancel(reason, detail)
+
+        t.ctx.token.cancel = racing_cancel  # type: ignore[method-assign]
+        return t
+
+    h.fan._ticket = ticket  # type: ignore[method-assign]
+    h.fan.execute(h.state())
+    row = h.investigators()[0]
+    assert row.status is AgentStatus.CANCELLED, (row.status, row.error)

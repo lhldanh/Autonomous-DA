@@ -962,9 +962,12 @@ class FanOut:
                         and not t.ctx.token.cancelled
                         and now - t.started_at > t.timeout_s
                     ):
-                        t.timed_out = True
                         t.stop_requested_at = now
-                        t.ctx.token.cancel(CancelReason.TIMEOUT, f"after {t.timeout_s:g}s")
+                        # first reason wins: an orchestrator cancel that got in between is not
+                        # a timeout
+                        t.timed_out = t.ctx.token.cancel(
+                            CancelReason.TIMEOUT, f"after {t.timeout_s:g}s"
+                        )
                     elif (
                         t.started_at is not None and not t.ctx.token.cancelled and now > deadline
                     ):  # the wave's time pool is spent: nothing it draws from is left

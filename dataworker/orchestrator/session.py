@@ -241,9 +241,8 @@ class OrchestratorSession:
                 and not t.ctx.token.cancelled
                 and now - t.started_at > t.timeout_s
             ):
-                t.timed_out = True
                 t.stop_requested_at = now
-                t.ctx.token.cancel(CancelReason.TIMEOUT, f"after {t.timeout_s:g}s")
+                t.timed_out = t.ctx.token.cancel(CancelReason.TIMEOUT, f"after {t.timeout_s:g}s")
             if t.ctx.token.cancelled and t.stop_requested_at is None:
                 t.stop_requested_at = now  # cancelled from outside (cancel_investigation)
             if h.future.done():
