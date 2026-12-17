@@ -139,6 +139,39 @@ A finding with `memory_ids` whose fresh re-derivation completes without confirmi
 event (ids only). With a manager the same call records `record_negative_feedback`, so repeated
 vetoes retire the memory through the manager's own threshold (stale, see below).
 
+### Reflect from run signals (`signals.py`, `pipeline/memory.py`)
+
+Behind `PIPELINE_REFLECT` (no new flag; with it off nothing here runs). The first Reflect read only
+SQL repair attempts, verification results, clarifications and finding suggestions. It now also
+reads the newer run signals, turned into facts by `pipeline.memory.collect_signal_facts` (ids,
+closed-vocabulary classes and counters from events; never their free text) and into lessons by
+`memory.signals.extract_signal_candidates`. A run with none of these signals reflects exactly as
+before.
+
+| Signal | Lesson |
+|---|---|
+| `python_repair` attempt (`repair_attempt`, node `python_repair`) that succeeded, and the step of that agent produced a verified finding | `query_pattern` `python_repair_<class>`: error class and an abstract fix pattern (for example "cast the column to a numeric type before aggregating"); environment classes (backend, cancelled, policy, other) are skipped |
+| `investigator_stuck` at rung 1 or 2 (hint, narrowing) and then a verified finding; rung 3 is not a lesson | `query_pattern` `unstuck_<detector>`: what kind of loop, that a corrective change of approach got out of it |
+| `memory_deprecation_proposed` (verifier veto) | not a candidate: `MemoryManager.record_negative_feedback` (system actor), once per memory per run, skipped when the verifier already counted it (`feedback_recorded` on the event). The manager alone retires a memory |
+| `hypothesis_refuted` with verified findings of status `refuted` | `caveat` "hypothesis does not hold for this workspace's dataset (finding ids)"; `structured.last_validated_at`, dataset hash, evidence = refuting findings and their artifacts |
+| a finding tagged `schema_assumption_invalid` | `data_quirk` naming only identifier-shaped `table.column` names found in it; dropped without names or when verification rejected the finding |
+| `cost_budget_exhausted` partial run | `caveat` episodic plan-shape summary: spend, costliest phases and steps (ids, intent, tokens), "records no result"; needs a finding of the run to cite |
+
+`plan_critique` issues are not consumed: a critique revises the plan before any evidence exists, so
+there is nothing verified to remember.
+
+Guarantees: every candidate is built from fixed text plus ids (the refuted hypothesis statement, a
+planner-written sentence, is clipped and screened); `memory.safety` screens key, content and every
+`structured` string, and a candidate that trips it is dropped before `propose`. Each carries
+provenance in the row (`source_run_id`, `source_agent_run_id` when an investigator produced the
+signal, evidence refs) and in `structured` (`origin` `signal:<name>`, `run_id`, `agent_run_id`,
+`evidence_ids`). At most 3 signal candidates per run, after the rules and inside the existing
+`max_candidates`; at most 5 veto feedbacks. Reflect never approves: a candidate waits for the write
+gate and a human like any other. Dedupe: a lesson the gate finds already stored (`duplicate` or
+`near_duplicate`) is not stored twice; `MemoryManager.record_recurrence` adds one to the live row's
+`structured.occurrences` (manager-owned like `negative_feedback`; no status change, no new
+version). Memories stay hints: retrieval quotes them as untrusted data and the verifier can veto.
+
 ## Access rules (ADA-297, `access.py`)
 
 `MemoryAccessPolicy` is an explicit table (default `DEFAULT_POLICY`, default deny); the manager

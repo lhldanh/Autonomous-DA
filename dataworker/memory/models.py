@@ -23,6 +23,9 @@ MAX_EVIDENCE = 20
 # Reserved key of `Memory.structured`: how many times the memory was served and the verifier
 # rejected the claim that rested on it. Owned by the manager; never taken from a proposal or edit.
 FEEDBACK_KEY = "negative_feedback"
+# Reserved key of `Memory.structured`: how many later runs proposed the same lesson again (merged
+# instead of stored twice). Owned by the manager, like FEEDBACK_KEY.
+OCCURRENCES_KEY = "occurrences"
 
 
 class MemoryKind(enum.StrEnum):
