@@ -291,7 +291,14 @@ class SimModel(BaseChatModel):
         return f"```sql\n{sql}\n```\nRationale: {desc}."
 
     def _investigate(self, messages: list[BaseMessage]) -> AIMessage:
-        brief = next((_text(m) for m in messages[1:] if isinstance(m, HumanMessage)), "")
+        brief = next(
+            (
+                _text(m)
+                for m in messages[1:]
+                if isinstance(m, HumanMessage) and not m.additional_kwargs.get("pinned")
+            ),
+            "",
+        )
         found = self._step_sql(brief)
         if found is None:
             raise RuntimeError("the offline model has no SQL for this brief")

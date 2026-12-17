@@ -142,13 +142,15 @@ def build_scratchpad_context(
     budgets: ContextBudgets = DEFAULT_BUDGETS,
     counter: TokenCounter = DEFAULT_COUNTER,
 ) -> BuiltContext:
-    """The investigator's pinned working notes as one system message under their own budget
-    (``budgets.scratchpad``). Items shrink lowest score first, so if the notes are over budget the
-    least valuable one is dropped and the rest stays verbatim. Not offered to any other agent."""
+    """The investigator's pinned working notes as one user-role (data) message under their own
+    budget (``budgets.scratchpad``). The notes are model text written after reading query results,
+    so they are never given system authority. Items shrink lowest score first, so if the notes are
+    over budget the least valuable one is dropped and the rest stays verbatim. Not offered to any
+    other agent."""
     section = Section(
         SCRATCHPAD,
         items=tuple(items),
-        role="system",
+        role="user",
         title=title,
         preamble=hint,
         priority=95,
