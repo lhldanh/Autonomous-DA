@@ -121,6 +121,7 @@ that calls tools is off.
 | `max_parallel_investigators` | 3 | `--max-parallel N` | thread-pool size of the fan-out (also `max_investigators_per_wave`, `investigator_timeout_s`) |
 | `max_sql_calls` | 12 (on) | `--max-sql-calls N` | data queries (`execute_sql`, `sample_table`, `count_rows_where`, `distinct_values`) per investigator; 0 = no cap |
 | `shared_cache` | on (fan-out only) | `--cache` / `--no-cache` | identical SQL of one run runs and is stored once (below) |
+| `tool_retrieval` / `tool_retrieval_k` | off / 8 | env only (`PIPELINE_TOOL_RETRIEVAL`, `PIPELINE_TOOL_RETRIEVAL_K`) | investigators see allowlist ∩ top-K tools for their task plus `record_finding` (see docs/tools.md) |
 | `toolset` | on (fan-out only) | `--toolset` / `--no-toolset` | investigators get `build_registry`'s 27 tools and per-tool call budgets; off: the 5-tool minimal registry |
 | `scan_budget_bytes` | 50 GiB (on) | `--scan-budget-gib G` | estimated scan per run for investigator SQL (`ScanBudgetHook`; per query at most 10 GiB); 0 = off |
 | `llm_max_concurrency` | 4 (on) | `--llm-concurrency N` | in-flight provider requests through one shared `LlmCallQueue`; 0 = no queue (also `llm_requests_per_minute`, `llm_tokens_per_minute`, `llm_queue_max_wait_s`) |

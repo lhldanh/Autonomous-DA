@@ -157,6 +157,27 @@ over 2,000 files the totals are extrapolated and `exact=false`). CSV has size an
 a `-- scale:` line (rows, size, partitions, temporal/numeric ranges, a "large" warning from 10M
 rows) in each table's schema item; the shrunk variants keep a `~N rows` hint.
 
+## Tool retrieval (ADA-274)
+
+Off by default. With `PIPELINE_TOOL_RETRIEVAL=1` (`PipelineConfig.tool_retrieval`, K from
+`PIPELINE_TOOL_RETRIEVAL_K`, default 8) each investigator is bound to **allowlist ∩ top-K tools
+for its task**, plus a core set (`record_finding`). With it off the model sees the whole
+allowlist, as before.
+
+- `dataworker/tools/retrieval.py`: `ToolRetriever` is BM25 over each spec's name (weighted x3),
+  description, `ToolSpec.examples`, toolbox and argument names. Deterministic, offline, no
+  embeddings; ties break by name. The query is the investigator's first message (its task or
+  brief).
+- Retrieval only hides tools. Candidates come from `PolicyGateway.visible_tools(agent, phase)`,
+  so a tool the allowlist forbids is never selected, and the gateway still checks every call.
+  A model that calls a tool it was not shown is judged by the allowlist alone.
+- No query match leaves only the core set. Add `examples=("...",)` to a `ToolSpec` to make a
+  tool findable by phrasings its description lacks.
+- Each investigation logs one `tool_result` event with `kind: tool_narrowing`: `selected`,
+  `retrieved`, `core`, `dropped`, `spec_tokens_before`, `spec_tokens_after`.
+- Metrics: `spec_prompt_tokens(specs)` is the prompt cost of a tool list (JSON schema, chars / 4);
+  `narrow_tools(...)` returns `tokens_before`, `tokens_after`, `tokens_saved`.
+
 ## Allowlist matrix
 
 One table is the source of truth: `ALLOWLIST` in `dataworker/tools/toolset.py`. `build_registry`

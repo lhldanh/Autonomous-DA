@@ -230,6 +230,7 @@ class PipelineInvestigatorRunner:
             agent=Agent.INVESTIGATOR,
             config=brief.investigator_config(),
             cancel_check=lambda _run_id: ctx.should_stop(),
+            tool_retrieval_k=(self.config.tool_retrieval_k if self.config.tool_retrieval else None),
         )
         with span(
             "agent_run",
