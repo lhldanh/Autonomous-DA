@@ -25,6 +25,14 @@ class RunOptions(BaseModel):
     # an uploaded data source (`POST /datasources`); absent = the server's built-in dataset
     datasource_id: str | None = Field(default=None, pattern=r"^ds_[0-9a-f]{12}$")
 
+    def budget_kwargs(self, operator_max_cost_usd: float | None = None) -> dict[str, Any]:
+        """The budget fields of this request for `BudgetConfig`. A client may lower the dollar
+        budget, never raise it above the operator's `PIPELINE_MAX_COST_USD`."""
+        out = self.model_dump(exclude_none=True, exclude={"datasource_id"})
+        if operator_max_cost_usd is not None:
+            out["max_cost_usd"] = min(out.get("max_cost_usd", operator_max_cost_usd), operator_max_cost_usd)
+        return out
+
 
 class CreateRunRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
