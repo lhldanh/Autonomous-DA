@@ -10,6 +10,7 @@ import {
   AGENT_KINDS, AGENT_STATUS, buildAgentTree, visibleNodes, timelineBars, axisTicks, fmtOffset, agentLabel, budgetBars, totals, shortId,
 } from "./agents.js";
 import { chooseChart, renderChart, highlightRows } from "./charts.js";
+import { MEMORY_STATUSES, statusLabel, actionsFor, listQuery, provenance, runHref, memoryHref, memoryErrorText, MEMORY_OFF } from "./memory.js";
 import { coverageOf, matchRows, stepArtifactsOf } from "./evidence.js";
 
 // ---------- helpers ----------
@@ -151,6 +152,9 @@ function route() {
   if (parts[0] === "run" && parts[1]) {
     $('[data-nav="runs"]').setAttribute("aria-current", "page");
     teardown = viewRun(decodeURIComponent(parts[1]));
+  } else if (parts[0] === "memory") {
+    $('[data-nav="memory"]').setAttribute("aria-current", "page");
+    teardown = viewMemory(parts[1] ? decodeURIComponent(parts[1]) : null);
   } else if (parts[0] === "runs") {
     $('[data-nav="runs"]').setAttribute("aria-current", "page");
     viewRuns();
@@ -316,6 +320,86 @@ function runList(list) {
     h("span", { class: "runlist__meta" }, runChip(r.status), h("time", { class: "muted small", datetime: new Date(r.ts).toISOString(), text: new Date(r.ts).toLocaleString() }), h("code", { class: "id", text: r.id }))))));
 }
 
+// ---------- memory review (ADA-321): list, filter, provenance, approve / edit / delete ----------
+
+const KINDS = ["metric_definition", "schema_fact", "data_quirk", "user_preference", "query_pattern", "caveat"];
+
+function viewMemory(openId) {
+  document.title = "Memory · DataWorker";
+  const mem = client.memory;
+  let alive = true;
+  const F = { status: "", kind: "", text: "", offset: 0 };
+  const box = h("div", { class: "memlist", "aria-live": "polite" });
+  const note = h("p", { class: "form-error", role: "alert", hidden: true });
+  const say = (msg) => { note.textContent = msg || ""; note.hidden = !msg; };
+  const fail = (e) => {
+    const t = memoryErrorText(e.code);
+    if (MEMORY_OFF.has(e.code)) { box.replaceChildren(emptyState("Memory review is unavailable", t)); return; }
+    say(t || e.message);
+  };
+
+  function chrome() {
+    const sel = (label, opts, key) => h("select", { class: "field field--select", "aria-label": label, onchange: (e) => { F[key] = e.target.value; F.offset = 0; load(); } },
+      h("option", { value: "", text: `All ${label.toLowerCase()}` }), opts.map((o) => h("option", { value: o, text: key === "status" ? statusLabel(o) : o.replaceAll("_", " "), selected: F[key] === o })));
+    const search = h("input", { class: "field", type: "search", placeholder: "Search key or text", "aria-label": "Search memories", value: F.text });
+    const token = h("input", { class: "field", type: "password", placeholder: "Memory admin token", autocomplete: "off", "aria-label": "Memory admin token" });
+    return h("div", { class: "page" },
+      h("header", { class: "page__head" }, h("h1", { text: "Memory" })),
+      h("p", { class: "muted", text: "Notes the agents saved from earlier runs. Only approved memories are served to later runs." }),
+      h("form", { class: "memfilters", onsubmit: (e) => { e.preventDefault(); F.text = search.value; F.offset = 0; load(); } }, sel("Statuses", MEMORY_STATUSES, "status"), sel("Kinds", KINDS, "kind"), search, h("button", { class: "btn btn--secondary btn--sm", type: "submit", text: "Search" })),
+      h("form", { class: "source__token", onsubmit: (e) => { e.preventDefault(); mem.setToken(token.value.trim()); token.value = ""; load(); } }, token, h("button", { class: "btn btn--secondary btn--sm", type: "submit", text: mem.hasToken() ? "Replace token" : "Unlock" })),
+      note, box);
+  }
+
+  async function act(label, fn) {
+    say("");
+    try { await fn(); } catch (e) { fail(e); }
+    if (alive) load();
+    return label;
+  }
+
+  function card(m) {
+    const pv = provenance(m);
+    const a = actionsFor(m.status);
+    const edit = h("textarea", { class: "field", rows: "3", maxlength: "1000", "aria-label": `Edit ${m.key}`, hidden: true }); edit.value = m.content;
+    const btns = [];
+    if (a.approve) btns.push(h("button", { class: "btn btn--primary btn--sm", type: "button", text: m.status === "stale" ? "Re-approve" : "Approve", onclick: () => act("approve", () => mem.approve(m.id)) }));
+    if (a.reject) btns.push(h("button", { class: "btn btn--secondary btn--sm", type: "button", text: "Reject", onclick: () => act("reject", () => mem.reject(m.id)) }));
+    if (a.edit) {
+      const save = h("button", { class: "btn btn--primary btn--sm", type: "button", text: "Save", hidden: true, onclick: () => act("edit", () => mem.edit(m.id, edit.value.trim())) });
+      btns.push(h("button", { class: "btn btn--secondary btn--sm", type: "button", text: "Edit", onclick: (e) => { edit.hidden = false; save.hidden = false; e.currentTarget.hidden = true; edit.focus(); } }), save);
+    }
+    btns.push(h("button", { class: "btn btn--ghost btn--sm", type: "button", text: "Delete", onclick: () => { if (confirm(`Delete "${m.key}" and every version of it? This cannot be undone.`)) act("delete", () => mem.remove(m.id)); } }));
+    return h("li", { class: "card memcard", id: `mem-${m.id}`, data: { status: m.status } },
+      h("div", { class: "memcard__head" }, h("b", { text: m.key }), h("span", { class: `chip chip--${m.status === "approved" ? "ok" : m.status === "rejected" || m.status === "stale" ? "retry" : "plain"}`, text: statusLabel(m.status) }), h("span", { class: "muted small", text: `${m.kind.replaceAll("_", " ")} · v${m.version} · confidence ${Number(m.confidence).toFixed(2)} · used ${m.hit_count}×` })),
+      h("p", { class: "memcard__text", text: m.content }), edit,
+      h("p", { class: "muted small memcard__prov" }, "Source: ",
+        pv.runId ? h("a", { class: "link", href: runHref(pv.runId), text: `run ${pv.runId}` }) : "unknown run",
+        pv.agentRunId ? ` · agent ${pv.agentRunId}` : "",
+        pv.evidence.length ? ` · ${pv.evidence.length} evidence ref${pv.evidence.length === 1 ? "" : "s"}` : "",
+        m.status_reason ? ` · ${m.status_reason}` : ""),
+      h("div", { class: "btn-row" }, btns));
+  }
+
+  async function load() {
+    box.setAttribute("aria-busy", "true");
+    try {
+      const page = await mem.list(listQuery(F));
+      if (!alive) return;
+      box.replaceChildren(page.items.length ? h("ul", { class: "memcards" }, page.items.map(card)) : emptyState("No memories", "Nothing matches these filters."),
+        h("p", { class: "muted small", text: `${page.total} memor${page.total === 1 ? "y" : "ies"}` }),
+        page.total > page.offset + page.limit ? h("button", { class: "btn btn--secondary btn--sm", type: "button", text: "Next page", onclick: () => { F.offset += page.limit; load(); } }) : null);
+      if (openId) { document.getElementById(`mem-${openId}`)?.scrollIntoView?.({ block: "center" }); document.getElementById(`mem-${openId}`)?.classList.add("is-hit"); }
+    } catch (e) { if (alive) fail(e); }
+    box.removeAttribute("aria-busy");
+  }
+
+  if (!mem) { main.replaceChildren(h("div", { class: "page" }, h("h1", { text: "Memory" }), emptyState("Memory review is unavailable", "The mock backend has no memory store. Open the console against a real API."))); return () => {}; }
+  main.replaceChildren(chrome());
+  load();
+  return () => { alive = false; };
+}
+
 // ---------- runs list ----------
 
 function viewRuns() {
@@ -448,6 +532,7 @@ function viewRun(id) {
     ui.cancel = h("button", { type: "button", class: "btn btn--secondary btn--sm", onclick: cancelRun }, ic("square", 14), h("span", { text: "Cancel run" }));
     ui.stepper = h("ol", { class: "stepper", "aria-label": "Run phases" });
     ui.banner = h("div", { class: "banner-slot" });
+    ui.memUsed = h("section", { class: "card memused", "aria-labelledby": "memused-h", hidden: true });
     ui.tabs = h("div", { class: "tabs", role: "tablist", "aria-label": "Run views" });
     ui.activity = h("section", { id: "panel-activity", role: "tabpanel", "aria-labelledby": "tab-activity", class: "panel" });
     ui.trace = h("section", { id: "panel-trace", role: "tabpanel", "aria-labelledby": "tab-trace", class: "panel", hidden: true });
@@ -471,6 +556,7 @@ function viewRun(id) {
         h("div", { class: "run__row" }, ui.status, ui.meta),
         h("div", { class: "run__actions" }, h("code", { class: "id", text: id }), idBtn, exp, ui.cancel)),
       ui.banner,
+      ui.memUsed,
       h("section", { class: "card stepper-card", "aria-label": "Progress" }, ui.stepper),
       ui.tabs, ui.activity, ui.trace, ui.report));
     renderAll();
@@ -478,7 +564,7 @@ function viewRun(id) {
 
   function renderAll() {
     if (!ui.title) return;
-    renderMeta(); renderBanner(); renderStepper(); renderTabs(); renderClarification(); renderTimeline(); renderTrace(); renderReport();
+    renderMemUsed(); renderMeta(); renderBanner(); renderStepper(); renderTabs(); renderClarification(); renderTimeline(); renderTrace(); renderReport();
   }
 
   function paused() {
@@ -505,6 +591,16 @@ function viewRun(id) {
     const live = !TERMINAL.includes(S.status);
     ui.cancel.hidden = !live;
     ui.cancel.disabled = S.cancelBusy || S.status === "cancelling";
+  }
+
+  // ADA-324: the workspace memories this run was shown, each linking to the review page.
+  function renderMemUsed() {
+    const list = S.st.memories;
+    if (!ui.memUsed) return;
+    ui.memUsed.hidden = !list.length;
+    if (!list.length) return;
+    ui.memUsed.replaceChildren(h("h2", { id: "memused-h", class: "h-sm", text: `Memories used (${list.length})` }),
+      h("ul", { class: "memused__list" }, list.map((m) => h("li", {}, h("a", { class: "link", href: memoryHref(m.id), text: m.key || m.id }), h("span", { class: "muted small", text: ` ${m.kind}${m.version ? ` · v${m.version}` : ""}` })))));
   }
 
   function renderBanner() {

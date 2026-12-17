@@ -26,6 +26,7 @@ export const RESULT_KINDS = [
   "run_started", "ambiguity_assumed", "schema_explored", "plan_saved", "replan_triggered",
   "replan_blocked", "repair_attempt", "repair_escalated", "verification", "verified", "final_report",
   "fan_out_started", "investigator_started", "investigator_finished", "fan_out_collected",
+  "memory_used", "memory_decision",
 ];
 
 // `payload.kind` values carried by checkpoint events (dataworker/clarify/node.py).
@@ -93,7 +94,7 @@ export function newState() {
   return {
     rows: [], index: {}, phase: null, seen: [], lastSeq: 0,
     tokens: { in: 0, out: 0 }, llmCalls: 0, sqlCount: 0, errors: 0,
-    report: null, clarification: null, cancelled: false, finished: false, startedTs: null, lastTs: null,
+    report: null, memories: [], clarification: null, cancelled: false, finished: false, startedTs: null, lastTs: null,
   };
 }
 
@@ -322,6 +323,16 @@ function toolResult(st, ev, p, dur, tok) {
         kind: "agent", title: "Fan-out collected", status: (p.failed ?? []).length ? "retry" : "ok",
         detail: `${(p.done ?? []).length} done${(p.failed ?? []).length ? `, ${p.failed.length} failed` : ""} · ${(p.findings ?? []).length} finding${(p.findings ?? []).length === 1 ? "" : "s"}`,
       });
+      return;
+    case "memory_used": {
+      const ms = Array.isArray(p.memories) ? p.memories : [];
+      // ids and keys only (never content); one entry per memory, first sighting wins
+      for (const m of ms) if (m?.id && !st.memories.some((x) => x.id === m.id)) st.memories.push({ id: String(m.id), key: String(m.key ?? ""), kind: String(m.kind ?? ""), version: m.version ?? null });
+      addRow(st, ev, { kind: "info", title: `Used ${ms.length} workspace memor${ms.length === 1 ? "y" : "ies"}`, detail: clip(ms.map((m) => m.key).join(", "), 200), status: "ok" });
+      return;
+    }
+    case "memory_decision":
+      addRow(st, ev, { kind: "info", title: `Memory ${p.action ?? "decision"}: ${p.outcome ?? ""}`.trim(), detail: clip(String(p.key ?? ""), 200), status: "ok" });
       return;
     case "final_report":
       st.report = { kind: p.report_kind ?? "full", markdown: String(p.markdown ?? ""), truncated: !!p.markdown_truncated };

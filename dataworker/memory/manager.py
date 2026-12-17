@@ -73,6 +73,7 @@ log = logging.getLogger(__name__)
 ActorArg = MemoryActor | str
 NODE = "memory_manager"
 EVENT_KIND = "memory_decision"
+USED_KIND = "memory_used"
 _GATE_STATUSES = (*sorted(LIVE_STATUSES, key=str), MemoryStatus.REJECTED)
 
 
@@ -730,6 +731,7 @@ class MemoryManager:
         budget_tokens: int = 600,
         counter: TokenCounter = DEFAULT_COUNTER,
         actor: MemoryActor | None = None,
+        run_id: str | None = None,
     ) -> list[RetrievedMemory]:
         """Approved, unexpired memories ranked for `query` within `budget_tokens`; bumps the hit
         counters of what is returned (the one write on the read path, owned by the manager).
@@ -761,6 +763,26 @@ class MemoryManager:
                 counter=counter,
             )
             self._store.record_hits(workspace_id, [r.memory.id for r in got], now)
+        if run_id is not None and got and self._sink is not None:
+            # which memories this run was shown (ids and keys only, never content): ADA-324
+            self._sink.emit(
+                run_id,
+                EventType.TOOL_RESULT,
+                node=NODE,
+                payload={
+                    "kind": USED_KIND,
+                    "workspace_id": workspace_id,
+                    "memories": [
+                        {
+                            "id": r.memory.id,
+                            "kind": r.memory.kind.value,
+                            "key": r.memory.key,
+                            "version": r.memory.version,
+                        }
+                        for r in got
+                    ],
+                },
+            )
         return got
 
     # -- review queue --------------------------------------------------------------------------
