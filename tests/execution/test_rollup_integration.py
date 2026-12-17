@@ -6,6 +6,7 @@ Needs pyspark + Java; run with ``pytest -m integration``.
 from __future__ import annotations
 
 import hashlib
+import os
 import time
 from pathlib import Path
 
@@ -35,7 +36,9 @@ def spark():
     pytest.importorskip("pyspark")
     from dataworker.connectors.spark_session import SparkSettings, get_spark_session
 
-    return get_spark_session(SparkSettings(packages=None, shuffle_partitions=2))
+    # Same settings as the other integration tests: the first call fixes the session's config.
+    packages = SparkSettings().packages if os.environ.get("DW_TEST_JDBC_URL") else None
+    return get_spark_session(SparkSettings(packages=packages, shuffle_partitions=2))
 
 
 def _write(path: Path, rows: list[tuple[int, str, float]]) -> None:
