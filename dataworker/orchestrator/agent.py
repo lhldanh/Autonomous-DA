@@ -37,6 +37,7 @@ from dataworker.context.budgets import DEFAULT_BUDGETS, ContextBudgets
 from dataworker.context.compaction import LedgerEntry
 from dataworker.events import InMemoryEventSink, RunCancelled, agent_scope
 from dataworker.investigator.compaction import estimate_tokens
+from dataworker.investigator.stuck import STUCK
 from dataworker.observability import span
 from dataworker.orchestrator.budget import BudgetUsage
 from dataworker.orchestrator.fanout import (
@@ -404,7 +405,23 @@ class OrchestratorAgent:
         for h in session.handles():
             state = "running" if h.settled is None else h.settled.status.value
             lines.append(f"  {h.name} -> step {h.ticket.step.id}: {state}")
+        if (stuck := self._stuck_status(session)) is not None:
+            lines.append(stuck)
         return "\n".join(lines)
+
+    @staticmethod
+    def _stuck_status(session: OrchestratorSession) -> str | None:
+        """One line when running investigators are repeating themselves (stuck detection is on
+        and its detectors fire right now); None otherwise, so the block is unchanged when off."""
+        running = {h.ticket.agent_id: h for h in session.active()}
+        flagged = STUCK.stuck_among(session.fan.run_id, list(running))
+        if not flagged:
+            return None
+        names = ", ".join(running[a].name for a in flagged)
+        return (
+            f"Stuck: {len(flagged)} investigator(s) repeating themselves without progress "
+            f"({names}); cancel_investigation frees the slot if one keeps looping."
+        )
 
 
 __all__ = [

@@ -18,6 +18,8 @@ that calls tools is off.
                               checkpointer, a thread per agent run): a resumed Execute continues
                               an interrupted investigator from its last node, with its step and
                               token counters, instead of starting it over (needs `fanout`)
+  stuck_detection             off     investigators that repeat themselves get a corrective hint,
+                              then a narrowed toolset, then stop `stuck` (inconclusive)
   max_sql_calls               12      data queries per investigator (0: no cap)
   shared_cache                on      run-scoped cache of identical SQL (fan-out only)
   scan_budget_bytes           50 GiB  estimated scan per run for investigator SQL (0: off)
@@ -73,6 +75,11 @@ class PipelineConfig(BaseSettings):
         default=False,
         description="Checkpoint each investigator with the run's checkpointer so a resumed "
         "Execute continues it from its last node (needs fanout); off: it restarts from scratch.",
+    )
+    stuck_detection: bool = Field(
+        default=False,
+        description="Detect a stuck investigator (repeated calls, repeated errors, no progress, "
+        "oscillation): corrective hint, then a narrowed toolset, then stop as inconclusive.",
     )
     max_investigators_per_wave: int = Field(default=6, ge=1, le=30)
     investigator_timeout_s: float = Field(default=120.0, gt=0)

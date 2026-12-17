@@ -21,6 +21,7 @@ class StopReason(enum.StrEnum):
     TOKEN_BUDGET = "token_budget"
     COST_BUDGET = "cost_budget"  # the run's dollars, or this investigator's share, are used up
     TOOL_ERRORS = "tool_errors"  # N consecutive failed tool calls
+    STUCK = "stuck"  # the loop-breaker ladder ran out (`stuck_detection`): same moves, no progress
 
     @property
     def completed(self) -> bool:
@@ -45,6 +46,21 @@ class InvestigatorConfig(BaseModel):
     # Data-reading tool calls (execute_sql, sample_table, count_rows_where, distinct_values) per
     # investigation; the gateway refuses the next one (`sql_call_limit`). None: no cap.
     max_sql_calls: int | None = Field(default=None, gt=0)
+    # Stuck detection (`PIPELINE_STUCK_DETECTION`, off: the loop only stops on the caps above).
+    # Detectors and the hint / narrow / stop ladder: `dataworker.investigator.stuck`.
+    stuck_detection: bool = False
+    stuck_repeat_n: int = Field(
+        default=3, ge=2, description="Same tool, same normalized arguments, same result N times."
+    )
+    stuck_error_n: int = Field(
+        default=2, ge=2, description="N failures of one error class with no success between."
+    )
+    stuck_no_progress_k: int = Field(
+        default=4, ge=2, description="K results in a row that add nothing and no finding."
+    )
+    stuck_oscillation_len: int = Field(
+        default=4, ge=4, description="Calls that alternate between two unchanged states (A,B,A,B)."
+    )
 
 
 class InvestigatorResult(BaseModel):
@@ -60,6 +76,8 @@ class InvestigatorResult(BaseModel):
     sql_calls: int = 0  # data-reading tool calls the gateway let through
     final_answer: str | None = None
     prompt_version: str
+    # Set with `StopReason.STUCK`: the stuck pattern and what was tried (the inconclusive caveat).
+    stuck_caveat: str | None = None
 
 
 def decide_stop(
@@ -68,6 +86,7 @@ def decide_stop(
     tokens_used: int,
     consecutive_errors: int,
     config: InvestigatorConfig,
+    stuck: bool = False,
 ) -> StopReason | None:
     """Stop condition checked after every tool round (the no-tool-call case is handled by the
     model node). Order matters only for the reported reason: errors first, they explain most."""
@@ -82,4 +101,6 @@ def decide_stop(
         return StopReason.COST_BUDGET
     if steps >= config.max_steps:
         return StopReason.STEP_CAP
+    if stuck:  # the last rung of the ladder; a hard cap that is hit too is the better reason
+        return StopReason.STUCK
     return None
