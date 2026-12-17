@@ -1,0 +1,68 @@
+{
+  "id": "n02_avg_fare_by_payment_type",
+  "question": "What is the average total amount per payment type, for trips with a positive total?",
+  "categories": [
+    "aggregate"
+  ],
+  "difficulty": "easy",
+  "dataset": {
+    "name": "nyc_taxi",
+    "counts_sha256": "6bbdfbef27d4db56148a25bc421b7d16ee2337facdeec1b6a7bd98852e67f39e"
+  },
+  "reference_sql": "SELECT payment_type, ROUND(AVG(total_amount), 2) AS avg_total FROM trips WHERE total_amount > 0 GROUP BY payment_type ORDER BY payment_type",
+  "expected_answer": {
+    "type": "table",
+    "columns": [
+      "payment_type",
+      "avg_total"
+    ],
+    "rows": [
+      [
+        0,
+        29.71
+      ],
+      [
+        1,
+        29.84
+      ],
+      [
+        2,
+        25.28
+      ],
+      [
+        3,
+        21.66
+      ],
+      [
+        4,
+        25.69
+      ]
+    ]
+  },
+  "comparison": {
+    "order_sensitive": true,
+    "column_order_sensitive": false,
+    "case_sensitive": false,
+    "abs_tol": 0.0,
+    "rel_tol": 0.0001
+  },
+  "expected_evidence": {
+    "tables": [
+      "trips"
+    ],
+    "columns": [
+      "trips.payment_type",
+      "trips.total_amount"
+    ],
+    "filters": [
+      "total_amount > 0"
+    ],
+    "joins": []
+  },
+  "ambiguous_metric": false,
+  "trap": false,
+  "alternatives": [],
+  "expected_clarification": null,
+  "trap_description": null,
+  "notes": "scan-heavy: reads the whole year (or one month when a month filter is given)"
+}

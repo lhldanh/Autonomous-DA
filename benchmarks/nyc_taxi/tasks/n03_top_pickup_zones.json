@@ -1,0 +1,85 @@
+{
+  "id": "n03_top_pickup_zones",
+  "question": "Which 10 pickup zones (location ids) had the most trips in 2023?",
+  "categories": [
+    "top_n"
+  ],
+  "difficulty": "medium",
+  "dataset": {
+    "name": "nyc_taxi",
+    "counts_sha256": "6bbdfbef27d4db56148a25bc421b7d16ee2337facdeec1b6a7bd98852e67f39e"
+  },
+  "reference_sql": "SELECT pu_location_id, COUNT(*) AS trips FROM trips GROUP BY pu_location_id ORDER BY trips DESC, pu_location_id LIMIT 10",
+  "expected_answer": {
+    "type": "table",
+    "columns": [
+      "pu_location_id",
+      "trips"
+    ],
+    "rows": [
+      [
+        132,
+        1992236
+      ],
+      [
+        237,
+        1791782
+      ],
+      [
+        161,
+        1766016
+      ],
+      [
+        236,
+        1596574
+      ],
+      [
+        162,
+        1353729
+      ],
+      [
+        138,
+        1305221
+      ],
+      [
+        186,
+        1305099
+      ],
+      [
+        230,
+        1270643
+      ],
+      [
+        142,
+        1255987
+      ],
+      [
+        170,
+        1131654
+      ]
+    ]
+  },
+  "comparison": {
+    "order_sensitive": true,
+    "column_order_sensitive": false,
+    "case_sensitive": false,
+    "abs_tol": 0.0,
+    "rel_tol": 0.0001
+  },
+  "expected_evidence": {
+    "tables": [
+      "trips"
+    ],
+    "columns": [
+      "trips.pu_location_id"
+    ],
+    "filters": [],
+    "joins": []
+  },
+  "ambiguous_metric": false,
+  "trap": false,
+  "alternatives": [],
+  "expected_clarification": null,
+  "trap_description": null,
+  "notes": "scan-heavy: reads the whole year (or one month when a month filter is given)"
+}

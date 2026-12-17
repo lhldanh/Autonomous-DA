@@ -107,7 +107,7 @@ class Alternative(_Strict):
 
 
 class DatasetRef(_Strict):
-    name: Literal["olist"] = "olist"
+    name: Literal["olist", "nyc_taxi"] = "olist"
     counts_sha256: str  # sha256 of the canonical expected-counts JSON
 
 
