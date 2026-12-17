@@ -68,3 +68,19 @@ At 38M rows and low-cardinality group-bys the settings barely matter; AQE off wi
 is the only clearly slower cell. The default of 64 with AQE on stays. Not measured here: spill
 under memory pressure (ADA-372), skew on a join-heavy query (ADA-373), and 100M+ rows (needs the
 2-3 year data set).
+
+## Scale curve (ADA-246)
+
+Same three queries over the first 1, 3, 6 and 12 months (`scale` command), one cold run each,
+AQE off. The first query pays the JVM warm-up, so single numbers are not monotone in size; the
+files and bytes columns are exact.
+
+| months | rows | files | bytes | seconds (zone / hour / days) |
+|---|---|---|---|---|
+| 1 | 3,066,718 | 1 | 62.8 MB | 0.74 / 0.45 / 0.41 |
+| 3 | 9,384,195 | 3 | 191.3 MB | 0.65 / 0.71 / 0.50 |
+| 6 | 19,493,142 | 6 | 398.3 MB | 0.26 / 0.57 / 0.55 |
+| 12 | 38,309,496 | 12 | 785.4 MB | 0.30 / 0.90 / 0.93 |
+
+Spark JVM resident size grew to 2,148 MB over the whole run. Not covered: comparing the agent
+with and without scale-awareness (ADA-247), which needs real model runs.

@@ -92,3 +92,20 @@ def test_spark_prunes_partitions_and_measures_scan(tmp_path: Path) -> None:
         assert nyc_taxi._scan_metrics(all_)["files_read"] == 3
     finally:
         spark.conf.set("spark.sql.adaptive.enabled", previous)
+
+
+@pytest.mark.integration
+def test_scale_curve_reads_more_files_as_months_grow(tmp_path: Path) -> None:
+    pytest.importorskip("pyspark")
+    raw, out = tmp_path / "raw", tmp_path / "out"
+    raw.mkdir()
+    for m in (1, 2, 3):
+        _raw_month(raw, 2023, m, stray=False, mixed_case=False)
+    nyc_taxi.prepare(raw, out)
+
+    rows = nyc_taxi.scale_curve(out, months=(1, 3))
+
+    by_months = {m: [r for r in rows if r["months"] == m] for m in (1, 3)}
+    assert {r["files_read"] for r in by_months[1]} == {1}
+    assert {r["files_read"] for r in by_months[3]} == {3}
+    assert by_months[3][0]["rows"] == 3 * by_months[1][0]["rows"]

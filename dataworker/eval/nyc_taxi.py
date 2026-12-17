@@ -284,6 +284,48 @@ def tune(root: Path) -> list[dict[str, Any]]:
     return rows
 
 
+_SCALE_SQL = {
+    "group_by_zone": "SELECT pu_location_id, COUNT(*) c FROM trips WHERE month <= {m} GROUP BY 1",
+    "revenue_by_hour": (
+        "SELECT HOUR(pickup_at) h, SUM(total_amount) FROM trips WHERE month <= {m} GROUP BY 1"
+    ),
+    "distinct_days": "SELECT COUNT(DISTINCT CAST(pickup_at AS DATE)) FROM trips WHERE month <= {m}",
+}
+
+
+def scale_curve(root: Path, months: tuple[int, ...] = (1, 3, 6, 12)) -> list[dict[str, Any]]:
+    """Latency, rows and bytes scanned for the same queries over 1..12 months of data (ADA-246)."""
+    conn = _connector(root)
+    conn._ensure_ready()
+    spark = conn.spark
+    previous = spark.conf.get("spark.sql.adaptive.enabled")
+    spark.conf.set("spark.sql.adaptive.enabled", "false")
+    rows: list[dict[str, Any]] = []
+    try:
+        with _PeakRss(spark) as rss:
+            for m in months:
+                n = spark.sql(f"SELECT COUNT(*) FROM trips WHERE month <= {m}").collect()[0][0]
+                for name, tpl in _SCALE_SQL.items():
+                    sql = tpl.format(m=m)
+                    df = spark.sql(sql)
+                    t0 = time.perf_counter()
+                    df.collect()
+                    wall = time.perf_counter() - t0
+                    rows.append(
+                        {
+                            "months": m,
+                            "rows": int(n),
+                            "query": name,
+                            "seconds": round(wall, 2),
+                            **_scan_metrics(df),
+                            "jvm_rss_mb_so_far": round(rss.peak_kb / 1024),
+                        }
+                    )
+    finally:
+        spark.conf.set("spark.sql.adaptive.enabled", previous)
+    return rows
+
+
 _TUNE_TASKS = {"n01_trips_per_month", "n03_top_pickup_zones", "n07_busiest_day"}
 
 
@@ -299,13 +341,15 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("prepare")
     p.add_argument("--raw", type=Path, required=True)
     p.add_argument("--out", type=Path, required=True)
-    for name in ("check", "fill", "measure", "tune"):
+    for name in ("check", "fill", "measure", "tune", "scale"):
         sub.add_parser(name).add_argument("--root", type=Path, required=True)
     args = ap.parse_args(argv)
     if args.cmd == "prepare":
         print(json.dumps(asdict(prepare(args.raw, args.out)), indent=2))
     elif args.cmd == "check":
         print(json.dumps([pruning_report(args.root, m) for m in (1, 6)], indent=2))
+    elif args.cmd == "scale":
+        print(json.dumps(scale_curve(args.root), indent=2))
     elif args.cmd == "tune":
         print(json.dumps(tune(args.root), indent=2))
     elif args.cmd == "fill":
