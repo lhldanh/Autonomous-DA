@@ -50,6 +50,7 @@ def cfg(**kw: Any) -> PipelineConfig:
 def _no_ms(text: str | None) -> str:
     """The report without what varies with timing: durations, artifact ids, token counts."""
     out = re.sub(r"\d+ ms", "N ms", text or "")
+    out = re.sub(r"\d+(?:\.\d+)? s\b", "N s", out)
     out = re.sub(r"art-[0-9a-f]+", "art-X", out)
     return re.sub(r"tokens: \d+", "tokens: N", out)
 
