@@ -65,6 +65,11 @@ from dataworker.orchestrator.fanout import (
 from dataworker.pipeline.config import GIB, PipelineConfig
 from dataworker.pipeline.nodes import PipelineParts
 from dataworker.planning.models import PlanStep, PlanTree, StepStatus
+from dataworker.repair.python_repair import (
+    PYTHON_REPAIR_CALLER,
+    PythonRepairer,
+    enable_python_repair,
+)
 from dataworker.sandbox.base import Sandbox
 from dataworker.text2sql.linking import SchemaSlice
 from dataworker.text2sql.text import tokenize
@@ -384,7 +389,9 @@ class PipelineInvestigatorRunner:
         sandbox: Sandbox | None = None,
         assembler: BriefAssembler | None = None,
         checkpointer: BaseCheckpointSaver[Any] | None = None,
+        python_repairer: PythonRepairer | None = None,
     ) -> None:
+        self.python_repairer = python_repairer  # PIPELINE_PYTHON_REPAIR: None keeps it off
         self.checkpointer = checkpointer  # PIPELINE_INVESTIGATOR_RESUME: None keeps it off
         self.parts = parts
         self.config = config
@@ -412,6 +419,7 @@ class PipelineInvestigatorRunner:
                         (lambda _run: p.memory_workspace_id) if p.memory is not None else None
                     ),
                     sandbox=self.sandbox,
+                    python_ast_gate=self.python_repairer is not None,
                     brief_memory_ids=shown,
                 )
             )
@@ -431,6 +439,8 @@ class PipelineInvestigatorRunner:
             hooks.append(RunCallBudgetHook(self.run_budget, Phase.EXECUTE))
         gateway = AgentScopedGateway(registry, self.parts.sink, hooks=hooks, observers=observers)
         gateway.scope = agent_run_id[:15]
+        if self.python_repairer is not None:
+            gateway = enable_python_repair(gateway, self.python_repairer)
         return gateway
 
     def __call__(self, brief: InvestigatorBrief, ctx: AgentContext, /) -> InvestigatorResult:
@@ -490,6 +500,23 @@ class PipelineInvestigatorRunner:
             return result
 
 
+def python_repairer_for(
+    parts: PipelineParts,
+    config: PipelineConfig,
+    chat_model_factory: Callable[[str], BaseChatModel],
+) -> PythonRepairer | None:
+    """The run's Python repairer, or None while `python_repair` is off. Its model comes from the
+    pipeline's factory, so its calls pass the LLM queue and the cost meter's admission."""
+    if not config.python_repair:
+        return None
+    return PythonRepairer(
+        chat_model_factory(PYTHON_REPAIR_CALLER),
+        parts.store,
+        sink=parts.sink,
+        max_attempts=config.python_repair_max_attempts,
+    )
+
+
 def build_fanout(
     parts: PipelineParts,
     config: PipelineConfig,
@@ -525,6 +552,7 @@ def build_fanout(
         sandbox=sandbox,
         assembler=assembler,
         checkpointer=checkpointer if config.investigator_resume else None,
+        python_repairer=python_repairer_for(parts, config, chat_model_factory),
     )
     return FanOut(
         run_id=parts.run_id,
@@ -552,6 +580,7 @@ __all__ = [
     "PipelineInvestigatorRunner",
     "build_fanout",
     "make_brief_builder",
+    "python_repairer_for",
     "queue_for",
     "reset_queues",
     "with_queue",

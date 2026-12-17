@@ -163,3 +163,65 @@ is scrubbed so API keys are not inherited, but a hostile process running as you 
 artifact store; `SANDBOX_IMAGE` overrides `dataworker-sandbox:latest`. With `none`, `execute_python`
 reports that code execution is unavailable. The Docker backend needs the host's Docker daemon, so run
 the API on the host (not inside the Compose `api` container, which has no Docker socket by design).
+
+## Python repair loop (`PIPELINE_PYTHON_REPAIR`, default off)
+
+Off: nothing changes (no AST gate, no repair, same errors as before). On, `execute_python` and the
+statistics tools get a bounded repair path. Code: `dataworker/sandbox/classify.py` (classes and the
+AST gate), `dataworker/repair/python_repair.py` (the loop), wiring in `pipeline/fanout_wiring.py`
+and `pipeline/verifier_wiring.py`. Settings: `PIPELINE_PYTHON_REPAIR=1`,
+`PIPELINE_PYTHON_REPAIR_MAX_ATTEMPTS` (default 2).
+
+**Where it runs.** `enable_python_repair(gateway, repairer)` returns a copy of the gateway whose
+`call` re-runs a failed `execute_python` or stats call with a corrected one. Every attempt is a
+real gateway call: allowlist, argument schema, per-tool and per-run call budgets, the cancel and
+scan hooks, `tool_call`/`tool_result` events, and it is charged to the run. The investigator (or
+verifier) receives only the final outcome: the successful result (with a `repair_note`) or the
+last error (hint adds how many attempts failed). The repair model comes from the pipeline's model
+factory (caller `investigator.python_repair`), so its calls go through the LLM queue and the cost
+meter's `admit`; `CostBudgetExceeded`, a model error, or the loop's own token/time budget end the
+repair and return the last real error.
+
+**Classes and strategy** (`classify_python_failure`):
+
+| Class | Typical cause | Strategy |
+|-------|---------------|----------|
+| `syntax_error` | SyntaxError, IndentationError | repair: fix syntax only |
+| `reference_error` | NameError, AttributeError, KeyError, missing column, unknown stats column | repair: use schema names |
+| `dtype_shape` | polars SchemaError/ComputeError/ShapeError, TypeError, ValueError | repair: explicit casts |
+| `import_not_allowed` | module missing or outside the allowlist (pandas) | repair: polars + stdlib |
+| `output_too_large` | stdout flood, too many/large files | repair: print and save less |
+| `runtime_other` | any other exception | repair: minimal fix |
+| `policy_violation` | forbidden module/call/introspection (AST gate or sandbox) | **never retried** |
+| `timeout` | wall or CPU limit | **never retried**; hint: aggregate or sample the input first |
+| `memory_limit` | OOM | **never retried**; hint: aggregate or sample, fewer columns |
+| `empty_input` | an input artifact has 0 rows | not repairable: fix the upstream query |
+| `invalid_data` | stats tool rejected the data (too few rows, too many categories) | not repairable |
+| `backend_unavailable`, `cancelled` | not the code's fault | not repairable |
+
+Gateway-level rejections (bad arguments, budgets, not allowed) are not failures of the code and
+are never repaired.
+
+**What the repair model sees:** the code (or the stats tool arguments), the class and strategy, a
+trimmed error (host paths replaced by `<path>`, `Masker` and secret redaction applied, quoted data
+values hidden, middle elided to 1,500 characters), and the schema (column names and dtypes, never
+rows) of the input artifacts of this run. It must return the whole program in one fenced block (or
+the arguments as JSON; `artifact_id` is pinned to the original).
+
+**What it cannot do:**
+
+* Every candidate and every original program goes through the AST gate (`check_code`) before it
+  is run: it refuses forbidden modules (`os`, `sys`, `subprocess`, `socket`, `pathlib`, ...), a
+  module outside the allowlist (polars and a stdlib subset), `eval`/`exec`/`open`/`__import__`,
+  dynamic `getattr`, dunder attribute access and relative imports. A rejected candidate is not
+  run and does not become a tool call; the loop ends (`gate_rejected`). The handler runs the
+  same gate again, so a program that skipped the repairer is checked too. The gate is a
+  pre-filter: the sandbox backend remains the boundary.
+* A candidate identical to a program already tried ends the loop (`repeated`).
+* At most `max_attempts` repairs per failing call, plus whatever the per-run tool budget leaves.
+
+**Events:** each attempt is a `tool_result` event with `node="python_repair"` and payload
+`kind="repair_attempt"`, `tool`, `index`, `class`, `error_code`, `outcome` (`success`, `failed`,
+`not_repairable`, `gate_rejected`, `repeated`, `no_candidate`, `budget`, `model_error`,
+`refused`), `tokens` and, for the gate, `gate_class`. No code or error text is stored.
+Tests: `tests/repair/test_python_repair.py`.

@@ -16,6 +16,11 @@ from langchain_core.language_models import BaseChatModel
 from dataworker.investigator import InMemoryFindingsLedger
 from dataworker.pipeline.config import GIB, PipelineConfig
 from dataworker.pipeline.nodes import PipelineParts
+from dataworker.repair.python_repair import (
+    PYTHON_REPAIR_CALLER,
+    PythonRepairer,
+    enable_python_repair,
+)
 from dataworker.sandbox.base import Sandbox
 from dataworker.tools import PolicyGateway, RunContext, ScanBudget, ScanBudgetHook
 from dataworker.tools.toolset import ToolsetDeps, build_registry, toolset_budget
@@ -40,6 +45,7 @@ def build_verifier(
             searcher=parts.linker.link if parts.linker is not None else None,
             semantic=parts.semantic,
             sandbox=sandbox,
+            python_ast_gate=config.python_repair,
         )
     )
     hooks: list[ScanBudgetHook] = []
@@ -56,6 +62,16 @@ def build_verifier(
         hooks.append(hook)
         observers.append(hook.observe)
     gateway = PolicyGateway(registry, parts.sink, hooks=hooks, observers=observers)
+    if config.python_repair:
+        gateway = enable_python_repair(
+            gateway,
+            PythonRepairer(
+                chat_model_factory(PYTHON_REPAIR_CALLER.replace("investigator", "verifier", 1)),
+                parts.store,
+                sink=parts.sink,
+                max_attempts=config.python_repair_max_attempts,
+            ),
+        )
     agent = VerifierAgent(
         chat_model_factory(VERIFIER_CALLER),
         gateway,

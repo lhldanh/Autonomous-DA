@@ -36,6 +36,7 @@ from dataworker.execution.artifacts import (
     Provenance,
 )
 from dataworker.sandbox.base import ErrorKind, Sandbox, SandboxLimits
+from dataworker.sandbox.classify import PythonFailure, check_code, gate_class
 from dataworker.tools.context import RunContext
 from dataworker.tools.gateway import CallHook
 from dataworker.tools.registry import ToolRegistry
@@ -147,6 +148,7 @@ _SYSTEM_AUTHORED = {
     "python_output_too_large",
     "python_policy_violation",
     "python_cancelled",
+    "python_import_not_allowed",
     "sandbox_unavailable",
     "input_too_large",
     "not_found",
@@ -427,6 +429,33 @@ _ERROR_CODES: dict[ErrorKind, tuple[str, bool, bool, str]] = {
 }
 
 
+def _gate(code: str) -> None:
+    """Raise the tool error for code the AST gate refuses (see ``sandbox/classify.py``)."""
+    violations = check_code(code)
+    worst = gate_class(violations)
+    if worst is None:
+        return
+    detail = "; ".join(v.detail for v in violations if v.failure is worst)[:300]
+    if worst is PythonFailure.SYNTAX_ERROR:
+        raise ToolHandlerError(
+            "python_error",
+            f"Your code failed. {detail}",
+            repairable=True,
+            hint="Fix the error and call again; each call starts from scratch.",
+        )
+    code_name, _, repairable, hint = _ERROR_CODES[ErrorKind.POLICY_VIOLATION]
+    if worst is PythonFailure.IMPORT_NOT_ALLOWED:
+        raise ToolHandlerError(
+            "python_import_not_allowed",
+            f"The code was not run: {detail} (module not available).",
+            repairable=True,
+            hint="Use polars (`pl`) and the standard library only.",
+        )
+    raise ToolHandlerError(
+        code_name, f"The code was not run: {detail}.", repairable=repairable, hint=hint
+    )
+
+
 def register_python_tools(
     registry: ToolRegistry,
     store: ArtifactStore,
@@ -436,10 +465,13 @@ def register_python_tools(
     limits: SandboxLimits | None = None,
     max_input_rows: int = MAX_INPUT_ROWS,
     max_output_rows: int = MAX_OUTPUT_ROWS,
+    ast_gate: bool = False,
 ) -> None:
     """Register ``execute_python``. ``store`` is the run's artifact store (the one the SQL tools
     write to). Pass a ``blob_dir`` to keep JSON and PNG outputs; without it they are summarised
-    but not persisted (PNGs are then skipped). Add ``python_call_budget`` to the gateway hooks."""
+    but not persisted (PNGs are then skipped). Add ``python_call_budget`` to the gateway hooks.
+    ``ast_gate`` (``PIPELINE_PYTHON_REPAIR``) statically checks the code before any run and
+    refuses a forbidden module, call or introspection without starting the sandbox."""
     run_limits = limits or SandboxLimits()
     converter = _Converter(store, Path(blob_dir) if blob_dir else None, max_output_rows)
 
@@ -485,6 +517,8 @@ def register_python_tools(
         ), prov
 
     def handler(args: ExecutePythonArgs, ctx: ToolCallContext) -> ExecutePythonResult:
+        if ast_gate:
+            _gate(args.code)
         refs = {name: resolve(ctx.run_id, aid)[0] for name, aid in args.inputs.items()}
         limits_now = run_limits.model_copy(
             update={"timeout_s": min(run_limits.timeout_s, ctx.timeout_s)}

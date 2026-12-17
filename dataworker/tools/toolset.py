@@ -185,6 +185,7 @@ class ToolsetDeps:
     sandbox: Sandbox | None = None
     blob_dir: str | Path | None = None
     masker: Masker = DEFAULT_MASKER
+    python_ast_gate: bool = False  # PIPELINE_PYTHON_REPAIR: static check before every run
     # memories the investigator's brief showed (what `record_finding` may cite)
     brief_memory_ids: tuple[str, ...] = ()
 
@@ -214,7 +215,13 @@ def build_registry(deps: ToolsetDeps) -> ToolRegistry:
     access = register_artifact_tools(scratch, ex.store, masker=deps.masker)
     register_reporting_tools(scratch, access, deps.ledger, brief_memory_ids=deps.brief_memory_ids)
     register_stats_tools(scratch, ex.store)
-    register_python_tools(scratch, ex.store, deps.sandbox or _NoSandbox(), blob_dir=deps.blob_dir)
+    register_python_tools(
+        scratch,
+        ex.store,
+        deps.sandbox or _NoSandbox(),
+        blob_dir=deps.blob_dir,
+        ast_gate=deps.python_ast_gate,
+    )
     return apply_allowlist(scratch)
 
 
