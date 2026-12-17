@@ -5,7 +5,7 @@ The planner turns an objective into a small tree: **hypotheses** that could answ
 aggregation. The tree lives in our own tables (`app.plan_*`); the LangGraph state holds only the
 step ids (`GraphState.plan_step_ids`, `done_step_ids`).
 
-Code: `dataworker/planning/` (`models`, `repository`, `orm`, `planner`, `prompts`, `replan`, `node`).
+Code: `dataworker/planning/` (`models`, `repository`, `orm`, `planner`, `prompts`, `replan`, `node`, `critique`).
 
 ## Model
 
@@ -123,6 +123,52 @@ the model gets ONE repair turn showing the errors; a second failure raises `Plan
 sink=...)` is a `GraphState -> NodeResult` for `OrchestratorNodes.plan`; it returns
 `plan_step_ids` and `tokens_used`. With a stored plan it replans, using `replan_provider(state)`
 or else the state's REPLAN verdict. `PlanningError` propagates (no plan, nothing to execute).
+
+## Plan self-critique (`PIPELINE_PLAN_CRITIQUE`, default off)
+
+`dataworker/planning/critique.py`. Between Plan and Execute the first plan is checked, and revised
+when it has real problems. `PIPELINE_PLAN_CRITIQUE_ROUNDS` (default 1, at most 3) caps the rounds.
+Only the first plan is critiqued; execution replans are not.
+
+1. **Deterministic pass** (`deterministic_checks`, no model). Each issue is
+   `{kind, ref, severity, suggestion}`; `high` and `medium` ask for a revision, `low` is advisory.
+
+   | kind | severity | flagged when |
+   | --- | --- | --- |
+   | `evidence_uncovered` | high | a hypothesis (the evidence that must be collected) has no step, neither of its own nor through a refining child hypothesis |
+   | `orphan_step` | high | a step belongs to no hypothesis of the plan |
+   | `objective_uncovered` | high | the objective (4+ content words) shares no word with any hypothesis or step |
+   | `dependency_cycle`, `missing_dependency` | high | steps wait on each other, or on a step id that is not in the plan |
+   | `duplicate_hypothesis`, `duplicate_step` | medium | token-set Jaccard of two statements / descriptions is at least 0.8 |
+   | `no_success_criterion`, `untestable_criterion` | medium | a step's expected evidence is empty, or vague ("some insight", fewer than 3 content words) |
+   | `fan_in_over_budget` | medium | a step depends on more steps than one wave runs (`min(max_plan_steps, max_investigators_per_wave)`) |
+   | `no_refutation` | low | neither the hypothesis nor the expected evidence of its steps says what would refute it (a wording heuristic) |
+
+   `PlanTree` already rejects cycles, dangling dependencies and unknown hypotheses when it is
+   built, so those checks are a second line of defence for trees that skip validation.
+2. **LLM critic** (`LlmPlanCritic`, caller `plan_critic`, planner tier in `llm/tiers.py`): one
+   call whose whole context is the objective, the plan tree and a schema summary (no findings,
+   memory or metrics). It replies `{issues: [{kind, ref, severity, suggestion}], verdict:
+   ok|revise}`; unknown kinds become `other`. The run continues when the call fails or the reply
+   is unusable: the event records `critic: "error"` and the deterministic result stands.
+3. **Revision.** On `revise` the issues go back to the planner through the replan input path:
+   `critique_decision` builds a `ReplanDecision` with the new trigger `plan_critique`
+   (`ReplanTrigger.PLAN_CRITIQUE`, never returned by `evaluate_replan`), `to_planner_input` makes
+   the input, and the issue list is appended to the reason. The result is saved as the next plan
+   revision (reason starts with `Trigger: plan_critique.`) and logged like a replan:
+   `replan_triggered` and `plan_saved` with the replan details. After at most ROUNDS revisions the
+   latest plan is executed. A planner error while revising keeps the current plan (the event
+   verdict is `revise_failed`).
+
+The critique never consumes the run's replan budget: `count_replans(list_revisions(run))` skips
+revisions whose reason starts with the `plan_critique` trigger (a plain integer still counts every
+revision after the first), so `max_replans` is spent only by execution replans. Its model tokens
+are added to the plan node's `tokens_used`.
+
+Events (`tool_result`, node `plan`, one per round, key `plan_critique:<rev>`): `{kind:
+"plan_critique", round, rounds, rev, verdict (ok|revise|revise_failed), critic (skipped|ok|error),
+critic_error?, n_issues, by_kind, by_severity, issues[:10]}`. With the flag off none of this
+exists: no extra model call, event or revision.
 
 ## Replan triggers
 

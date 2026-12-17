@@ -62,6 +62,7 @@ ALL_ON: dict[str, Any] = {
     "retrieval_mode": "hybrid",
     "critic": True,
     "verifier_agent": True,
+    "plan_critique": True,
 }
 
 
@@ -75,7 +76,8 @@ def test_all_flags_on_covers_every_default_off_switch() -> None:
     assert the_flags() <= set(ALL_ON), the_flags() - set(ALL_ON)
     c = PipelineConfig(**ALL_ON)
     assert c.fanout and c.orchestrator_tools and c.tool_retrieval and c.memory and c.brief_memory
-    assert c.reflect and c.critic and c.verifier_agent and c.retrieval_mode == "hybrid"
+    assert c.reflect and c.critic and c.verifier_agent and c.plan_critique
+    assert c.retrieval_mode == "hybrid"
 
 
 class ProposingReflect(BaseChatModel):

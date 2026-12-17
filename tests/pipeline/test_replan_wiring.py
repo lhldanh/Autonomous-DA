@@ -60,6 +60,7 @@ def make_nodes(
         planner=planner,
         ledger=InMemoryFindingsLedger(),
         replan_source=source,
+        plan_critiquer=None,
         context_budgets=PipelineParts.__dataclass_fields__["context_budgets"].default,
         semantic=None,
         clarification=False,
