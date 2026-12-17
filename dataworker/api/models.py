@@ -173,3 +173,19 @@ class AgentView(BaseModel):
 class AgentList(BaseModel):
     run_id: str
     agents: list[AgentView]  # parents before children, creation order
+
+
+class TierUsageView(BaseModel):
+    tier: str  # orchestrator | verifier | investigator | planner | default
+    calls: int
+    input_tokens: int
+    output_tokens: int
+    cost_usd: float | None  # None: a model used here has no price (see LLM_PRICES)
+    models: list[str]
+
+
+class UsageSummary(BaseModel):
+    run_id: str
+    tiers: list[TierUsageView]
+    total_tokens: int
+    total_cost_usd: float | None

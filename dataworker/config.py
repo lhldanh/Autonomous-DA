@@ -12,6 +12,13 @@ class Settings(BaseSettings):
     )
     llm_base_url: str | None = None  # empty: api.openai.com; else an OpenAI-compatible endpoint
     llm_model: str | None = None
+    # Model tiers (OpenAI model ids). Unset: the caller uses LLM_MODEL, so nothing changes.
+    llm_model_orchestrator: str | None = None
+    llm_model_verifier: str | None = None
+    llm_model_investigator: str | None = None
+    llm_model_planner: str | None = None
+    # JSON `{"model": [usd_per_1m_input, usd_per_1m_output]}`; overrides the built-in price table.
+    llm_prices: str | None = None
     llm_api_key: SecretStr | None = None
     llm_temperature: float | None = None  # None = provider default (some models reject 0)
     llm_timeout_s: float = 60.0

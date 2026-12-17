@@ -34,6 +34,8 @@ from dataworker.api.models import (
     EventView,
     RunOptions,
     RunView,
+    TierUsageView,
+    UsageSummary,
 )
 from dataworker.api.ratelimit import RateLimiter
 from dataworker.api.replay import ReplayHub
@@ -41,6 +43,7 @@ from dataworker.datasources import DataSourceRegistry
 from dataworker.db.models import AnalysisRun, EventType, RunStatus
 from dataworker.events import EventRecord, EventSink, default_redact
 from dataworker.execution import ArtifactStore
+from dataworker.llm import PriceTable, UsageRow, summarize_by_tier, total_cost
 from dataworker.pipeline import Pipeline, PipelineResult
 from dataworker.runs import RunManager, derive_run_id
 
@@ -80,6 +83,7 @@ class ApiDeps:
     replay: ReplayHub | None = None  # replay-only demo; default: built from settings
     agents: AgentRunRepository | None = None  # agent_run tree for GET /runs/{id}/agents
     datasources: DataSourceRegistry | None = None  # uploaded files; None = feature off
+    prices: PriceTable | None = None  # LLM prices for GET /runs/{id}/usage; default: built-in
     on_shutdown: Callable[[], None] | None = field(default=None, repr=False)
 
 
@@ -338,6 +342,37 @@ class RunService:
             events=[self.event_view(e) for e in page],
             next_after=page[-1].seq if page else after,
             done=stopped and len(rows) <= limit,
+        )
+
+    # --- usage ----------------------------------------------------------------------------
+    def usage(self, run_id: str) -> UsageSummary:
+        """Tokens and cost per model tier, from the run's persisted `llm_call` events."""
+        rows = [
+            UsageRow(
+                e.node or "",
+                (e.payload or {}).get("model"),
+                e.input_tokens or 0,
+                e.output_tokens or 0,
+            )
+            for e in self.deps.sink.list_events(run_id)
+            if e.event_type is EventType.LLM_CALL
+        ]
+        by_tier = summarize_by_tier(rows, self.deps.prices)
+        return UsageSummary(
+            run_id=run_id,
+            tiers=[
+                TierUsageView(
+                    tier=t,
+                    calls=u.calls,
+                    input_tokens=u.input_tokens,
+                    output_tokens=u.output_tokens,
+                    cost_usd=u.cost_usd,
+                    models=list(u.models),
+                )
+                for t, u in sorted(by_tier.items())
+            ],
+            total_tokens=sum(u.total_tokens for u in by_tier.values()),
+            total_cost_usd=total_cost(by_tier),
         )
 
     # --- agents ---------------------------------------------------------------------------
