@@ -11,6 +11,14 @@ from dataworker.tools.results import (
     ToolOutcome,
     ToolResult,
 )
+from dataworker.tools.retrieval import (
+    ScoredTool,
+    ToolNarrowing,
+    ToolRetriever,
+    narrow_tools,
+    spec_prompt_tokens,
+    tool_spec_tokens,
+)
 from dataworker.tools.spec import (
     Agent,
     CostClass,
@@ -33,17 +41,23 @@ __all__ = [
     "RunContextStore",
     "ScanBudget",
     "ScanBudgetHook",
+    "ScoredTool",
     "SideEffect",
     "ToolBudget",
     "ToolCallContext",
     "ToolError",
     "ToolErrorCode",
     "ToolHandlerError",
+    "ToolNarrowing",
     "ToolOutcome",
     "ToolRegistrationError",
     "ToolRegistry",
     "ToolResult",
+    "ToolRetriever",
     "ToolSpec",
     "UnknownToolError",
     "estimate_query_cost",
+    "narrow_tools",
+    "spec_prompt_tokens",
+    "tool_spec_tokens",
 ]

@@ -19,8 +19,8 @@ and single-agent mode (one invocation from the Execute node); see ``execute_node
 from __future__ import annotations
 
 import json
-from collections.abc import Callable, Sequence
-from contextlib import nullcontext
+from collections.abc import Callable, Collection, Sequence
+from contextlib import nullcontext, suppress
 from typing import Annotated, Any, TypedDict
 
 from langchain_core.language_models import BaseChatModel
@@ -36,6 +36,7 @@ from langchain_core.runnables.config import merge_configs
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.message import add_messages
 
+from dataworker.db.models import EventType
 from dataworker.events import (
     EventCallbackHandler,
     EventSink,
@@ -57,11 +58,13 @@ from dataworker.orchestrator.state import FindingRef, merge_findings
 from dataworker.tools.gateway import PolicyGateway
 from dataworker.tools.langgraph_adapter import RunContextFor, make_tool_node, to_structured_tools
 from dataworker.tools.results import ToolError, ToolErrorCode
+from dataworker.tools.retrieval import DEFAULT_CORE, ToolRetriever, narrow_tools
 from dataworker.tools.spec import Agent, Phase
 
 MODEL_NODE = "investigator.model"
 TOOLS_NODE = "investigator.tools"
 INVOCATION_KEY = "investigator_invocation"
+EVENT_TOOL_NARROWING = "tool_narrowing"
 _STEP_STRIDE = 10_000
 
 
@@ -162,16 +165,52 @@ def build_investigator(
     config: InvestigatorConfig | None = None,
     cancel_check: Callable[[str], bool] | None = None,
     count_tokens: TokenCounter = estimate_tokens,
+    tool_retrieval_k: int | None = None,
+    tool_core: Collection[str] = DEFAULT_CORE,
 ) -> Investigator:
     """Compile the subgraph. ``model`` should be a ``ManagedChatModel`` (retry + usage); it only
     needs ``bind_tools``. The model is bound to the tools visible to (agent, phase) and nothing
-    else; the gateway re-checks every call regardless."""
+    else; the gateway re-checks every call regardless.
+
+    ``tool_retrieval_k`` (off when None, the default) narrows that set per investigation to the
+    top-k tools for the task text (see ``dataworker.tools.retrieval``) plus ``tool_core``; the
+    result is always a subset of the allowlist, and the narrowing is logged as an event."""
     cfg = config or InvestigatorConfig()
     # The SQL-call cap is per investigator: a private copy of the (possibly shared) gateway.
     sql_limit = SqlCallLimit(cfg.max_sql_calls)
     gateway = gateway.with_hooks(sql_limit)
     system = SystemMessage(render_system_prompt(phase=phase.value, max_steps=cfg.max_steps))
-    bound = model.bind_tools(to_structured_tools(gateway, agent, phase, ctx_for))
+    all_tools = to_structured_tools(gateway, agent, phase, ctx_for)
+    bound = model.bind_tools(all_tools)
+    retriever = ToolRetriever(gateway.visible_tools(agent, phase)) if tool_retrieval_k else None
+    narrowed: dict[tuple[str, int, str], Any] = {}
+
+    def model_for(state: InvestigatorState, config: RunnableConfig) -> Any:
+        """The chat model bound to the allowlist, or to allowlist ∩ top-k for this task."""
+        if not tool_retrieval_k or retriever is None:
+            return bound
+        first = next((m for m in state.get("messages", []) if isinstance(m, HumanMessage)), None)
+        content = first.content if first is not None else ""
+        query = content if isinstance(content, str) else json.dumps(content)
+        run_id = run_id_from_config(config)
+        key = (run_id, _invocation(config), query)
+        if key not in narrowed:
+            allowed = gateway.visible_tools(agent, phase)
+            result = narrow_tools(
+                allowed, query, tool_retrieval_k, core=tool_core, retriever=retriever
+            )
+            keep = set(result.names)
+            narrowed[key] = model.bind_tools([t for t in all_tools if t.name in keep])
+            with suppress(Exception):  # telemetry never breaks a run
+                sink.emit(
+                    run_id,
+                    EventType.TOOL_RESULT,
+                    node=agent,
+                    payload=result.event_payload(),
+                    idempotency_key=f"{run_id}:inv{_invocation(config)}:{EVENT_TOOL_NARROWING}",
+                )
+        return narrowed[key]
+
     run_tools = make_tool_node(gateway, agent, phase, ctx_for)
 
     def model_node(state: InvestigatorState, config: RunnableConfig) -> dict[str, Any]:
@@ -191,7 +230,9 @@ def build_investigator(
             MODEL_NODE,
             _invocation(config) * _STEP_STRIDE + _step(config),
         )
-        reply = bound.invoke(sent, merge_configs(config, {"callbacks": [handler]}))
+        reply = model_for(state, config).invoke(
+            sent, merge_configs(config, {"callbacks": [handler]})
+        )
         if not isinstance(reply, AIMessage):
             raise TypeError(f"chat model returned {type(reply).__name__}, expected AIMessage")
         update: dict[str, Any] = {

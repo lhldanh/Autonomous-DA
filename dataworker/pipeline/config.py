@@ -15,6 +15,8 @@ that calls tools is off.
   scan_budget_bytes           50 GiB  estimated scan per run for investigator SQL (0: off)
   llm_max_concurrency         4       in-flight provider requests, shared queue (0: no queue)
   toolset                     on      investigators use the 27-tool registry (else 5 tools)
+  tool_retrieval              off     investigators see allowlist ∩ top-K tools for the task
+  tool_retrieval_k            8       K of the above (core tools such as record_finding are extra)
   memory                      off     approved workspace memory in the prompts
   reflect                     off     Reflect phase proposing candidate memories (1 LLM call)
   verifier_agent              off     reserved; no effect until the verifier agent is merged
@@ -52,6 +54,11 @@ class PipelineConfig(BaseSettings):
     toolset: bool = Field(
         default=True, description="Investigators get build_registry's 27 tools, not just 5."
     )
+    tool_retrieval: bool = Field(
+        default=False,
+        description="Show investigators only the top-K tools for their task (plus a core set).",
+    )
+    tool_retrieval_k: int = Field(default=8, ge=1, le=50)
     # -- budgets and limits ----------------------------------------------------------------
     scan_budget_bytes: int = Field(
         default=50 * GIB, ge=0, description="Estimated scan per run (investigator SQL); 0 is off."

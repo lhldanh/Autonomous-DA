@@ -65,6 +65,8 @@ class ToolSpec:
     idempotent: bool = True
     version: str = "1"
     toolbox: str = "core"
+    # Short usage examples ("when to use me" phrasings); indexed by the tool retriever only.
+    examples: tuple[str, ...] = field(default=(), compare=False)
     # Rows a result hands back, charged against the run's row budget.
     rows_of: Callable[[Any], int] | None = field(default=None, compare=False)
     # Strips sensitive content (model-written code, program output) from what is written to the
