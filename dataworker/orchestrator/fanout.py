@@ -601,7 +601,9 @@ class FanOut:
         base = state.budget.steps * 1000
         usage = state.budget
         if self.cost_meter is not None:
-            self.cost_meter.rebase(usage.cost_usd)  # a resumed run continues from its stored spend
+            self.cost_meter.rebase(
+                usage.cost_usd, unpriced=usage.cost_unpriced
+            )  # a resumed run continues from its stored spend
         t_node = self._clock()
         attempted: set[str] = set()
         acc = _Acc()
@@ -1105,7 +1107,9 @@ class FanOut:
             acc.tokens += s.result.tokens_used
             acc.steps += s.result.steps
             partial = to_node_result(GraphState(plan_step_ids=[sid]), s.result)
-            refs = self._merge_into_ledger(t, partial.findings, acc.errors, s.result)
+            refs = self._merge_into_ledger(
+                t, partial.findings, acc.errors, s.result, finished=bool(partial.done_step_ids)
+            )
             acc.findings.extend(refs)
             acc.errors.extend(f"step {sid}: {e}" for e in partial.errors)
             if partial.done_step_ids and refs:
@@ -1119,7 +1123,7 @@ class FanOut:
                 )
                 self._fail_class[sid] = (
                     FailureClass.TIMEOUT_OR_COST
-                    if "step_cap" in reason or "token_budget" in reason
+                    if any(r in reason for r in ("step_cap", "token_budget", "cost_budget"))
                     else FailureClass.SEMANTIC
                 )
                 # out of budget or nothing recorded: the step is inconclusive, not lost
@@ -1195,10 +1199,14 @@ class FanOut:
         refs: Sequence[FindingRef],
         errors: list[str],
         result: InvestigatorResult | None = None,
+        *,
+        finished: bool = True,
     ) -> list[FindingRef]:
         """Copy the agent's private findings into the run ledger, tagged with the step and (when
         the finding has none) the agent's usage, split evenly. Refs the ledger does not know
-        (a runner that returned a ref it never recorded) are dropped and reported."""
+        (a runner that returned a ref it never recorded) are dropped and reported. With
+        `finished=False` (the attempt failed) the findings are stored but not step-scoped: a
+        resume treats step-scoped findings as proof the step finished."""
         own = t.ctx.ledger.list(self.run_id)
         stamped: list[Finding] = []
         for i, f in enumerate(own):
@@ -1214,7 +1222,7 @@ class FanOut:
                 )
             stamped.append(f.model_copy(update=upd) if upd else f)
             self._pass_findings.append(f.id)
-        if isinstance(self.ledger, StepScopedLedger):
+        if finished and isinstance(self.ledger, StepScopedLedger):
             self.ledger.add_for_step(stamped, t.step.id)  # one transaction, tagged with the step
         else:
             for f in stamped:
