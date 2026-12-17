@@ -165,7 +165,6 @@ def test_host_allow_list_is_enforced_before_connecting(
 LIVE = os.environ.get("DW_TEST_LIVE_PG")  # "host:port:admin_user", trust auth
 
 
-@pytest.mark.integration
 @pytest.mark.skipif(not LIVE, reason="set DW_TEST_LIVE_PG=host:port:admin_user")
 def test_real_postgres_read_only_role_ok_and_writer_refused() -> None:
     pytest.importorskip("pyspark")
