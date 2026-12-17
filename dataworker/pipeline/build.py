@@ -326,6 +326,7 @@ def build_pipeline(
             manager=memory,
             workspace_id=memory_workspace_id,
             budget_tokens=memory_budget_tokens,
+            run_id=run_id,
         )
     )
     parts = PipelineParts(

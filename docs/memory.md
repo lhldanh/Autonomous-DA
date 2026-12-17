@@ -101,6 +101,11 @@ compactly (`- [kind] key: content (confidence 0.80, v2)`) and charged against `b
 that does not fit is skipped in favour of a smaller one. The returned ids get their hit counters
 bumped, which is the manager's second (and only other) mutation.
 
+Real runs emit the `memory_used` run event (ids, kinds, keys and versions, never content): the
+pipeline passes its `run_id` to `memory_prompt_block` from both `MemoryPlanner` (planner prompt)
+and `memory_block_for` (each step's SQL prompt), so each retrieval that returns memories yields
+one event.
+
 `memory_section(retrieved)` returns a `dataworker.context.Section` (`workspace_memory`, optional,
 priority 35, cap 700 tokens, lowest-scored items shrink to a 120-char form and then drop first).
 The heading tells the model these are hints from earlier runs to verify, not facts and not
