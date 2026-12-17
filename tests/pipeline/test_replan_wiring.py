@@ -65,6 +65,8 @@ def make_nodes(
         clarification=False,
         verify_finding=False,
         verify_step=False,
+        memory=None,
+        memory_workspace_id=None,
         verifier=None,
         verifier_ctx=None,
         critic=None,
