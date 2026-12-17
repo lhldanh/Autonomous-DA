@@ -67,6 +67,7 @@ class CostMeter:
         self._charged = 0.0  # the part of `_total` already folded into graph state
         self._base = 0.0  # dollars spent before this process (resume)
         self._unpriced: set[str] = set()
+        self._prior_unpriced = False  # the stored run (before this process) saw an unpriced call
         self._agent_spent: dict[str, float] = {}
         self._agent_caps: dict[str, float] = {}
         self._enforcing = True
@@ -112,7 +113,10 @@ class CostMeter:
     @property
     def unknown(self) -> bool:
         with self._lock:
-            return bool(self._unpriced)
+            return self._unknown()
+
+    def _unknown(self) -> bool:
+        return bool(self._unpriced) or self._prior_unpriced
 
     def spent(self) -> float:
         with self._lock:
@@ -121,7 +125,7 @@ class CostMeter:
     def remaining(self) -> float | None:
         """Dollars left, or None when there is no limit or the cost is unknown."""
         with self._lock:
-            if self.max_usd is None or self._unpriced:
+            if self.max_usd is None or self._unknown():
                 return None
             return max(0.0, self.max_usd - (self._base + self._total))
 
@@ -132,7 +136,7 @@ class CostMeter:
     def _run_over(self) -> bool:
         return (
             self.max_usd is not None
-            and not self._unpriced
+            and not self._unknown()
             and self._base + self._total >= self.max_usd
         )
 
@@ -143,7 +147,7 @@ class CostMeter:
     def snapshot(self) -> CostSnapshot:
         with self._lock:
             rows = list(self._rows)
-            unknown = bool(self._unpriced)
+            unknown = self._unknown()
             spent = self._base + self._total
             unpriced = tuple(sorted(self._unpriced))
         by_tier = {
@@ -181,7 +185,7 @@ class CostMeter:
             cap = self._agent_caps.get(agent_id) if agent_id else None
             return (
                 cap is not None
-                and not self._unpriced
+                and not self._unknown()
                 and self._agent_spent.get(agent_id or "", 0.0) >= cap
             )
 
@@ -198,7 +202,7 @@ class CostMeter:
             if (
                 self._enforcing
                 and cap is not None
-                and not self._unpriced
+                and not self._unknown()
                 and self._agent_spent.get(agent or "", 0.0) >= cap
             ):
                 raise CostBudgetExceeded(self._agent_spent[agent or ""], cap, scope="agent")
@@ -211,10 +215,13 @@ class CostMeter:
             self._enforcing = False
 
     # -- graph state ----------------------------------------------------------------------
-    def rebase(self, prior_usd: float) -> None:
-        """Start from `prior_usd` already recorded in graph state (a resumed run)."""
+    def rebase(self, prior_usd: float, *, unpriced: bool = False) -> None:
+        """Start from `prior_usd` already recorded in graph state (a resumed run). `unpriced`:
+        the stored run already ran an unpriced model, so its dollars are only a lower bound and
+        enforcement stays off, as it was before the restart."""
         with self._lock:
             self._base = prior_usd - self._charged
+            self._prior_unpriced = self._prior_unpriced or unpriced
 
     def charge(self, prior_usd: float) -> tuple[float, bool]:
         """Fold what accrued since the last charge into `prior_usd`; returns the new total and
@@ -223,7 +230,7 @@ class CostMeter:
             new = prior_usd + (self._total - self._charged)
             self._charged = self._total
             self._base = new - self._total
-            return new, bool(self._unpriced)
+            return new, self._unknown()
 
 
 _CURRENT: ContextVar[CostMeter | None] = ContextVar("dataworker_cost_meter", default=None)
