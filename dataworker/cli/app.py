@@ -95,6 +95,9 @@ def _add_pipeline_flags(p: argparse.ArgumentParser) -> None:
     g.add_argument(
         "--llm-concurrency", type=int, metavar="N", help="in-flight LLM calls, 0 = off (4)"
     )
+    g.add_argument(
+        "--max-cost-usd", type=float, metavar="USD", help="dollar budget for the run (off)"
+    )
     g.add_argument("--memory", action=flag, default=None, help="workspace memory in prompts (off)")
     g.add_argument("--reflect", action=flag, default=None, help="Reflect phase (off)")
     g.add_argument(
@@ -127,6 +130,9 @@ def config_from_args(args: argparse.Namespace) -> PipelineConfig:
         value = getattr(args, dest, None)
         if value is not None:
             overrides[field] = value
+    usd = getattr(args, "max_cost_usd", None)
+    if usd is not None:
+        overrides["max_cost_usd"] = usd
     gib = getattr(args, "scan_budget_gib", None)
     if gib is not None:
         overrides["scan_budget_bytes"] = int(gib * 1024**3)

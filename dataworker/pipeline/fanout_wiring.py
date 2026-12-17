@@ -48,7 +48,7 @@ from dataworker.investigator import (
     register_finding_tools,
 )
 from dataworker.investigator.state import InvestigatorResult
-from dataworker.llm import LlmCallQueue, ManagedChatModel
+from dataworker.llm import CostMeter, LlmCallQueue, ManagedChatModel
 from dataworker.llm.queue import QueueConfig
 from dataworker.llm.retry import RetryPolicy
 from dataworker.memory import MemoryActor, MemoryRole
@@ -495,6 +495,7 @@ def build_fanout(
     cancel_check: Callable[[str], bool] | None,
     queue: LlmCallQueue | None,
     sandbox: Sandbox | None = None,
+    cost_meter: CostMeter | None = None,
 ) -> FanOut:
     model = with_queue(chat_model_factory(INVESTIGATOR_CALLER), queue)
     scan_hook: ScanBudgetHook | None = None
@@ -533,6 +534,7 @@ def build_fanout(
         sink=parts.sink,
         cancel_check=cancel_check,
         brief_builder=assembler,
+        cost_meter=cost_meter,
     )
 
 

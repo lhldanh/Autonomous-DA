@@ -157,3 +157,67 @@ API: `GET /runs/{id}/usage` returns tokens, cost and models per tier for the run
 persisted `llm_call` events (tier from the event's node, price from its model):
 `{"run_id", "tiers": [{"tier", "calls", "input_tokens", "output_tokens", "cost_usd", "models"}],
 "total_tokens", "total_cost_usd"}`.
+
+## Dollar budget (`max_cost_usd`)
+
+Plan §6 budgets in tokens, but with tiers a token costs different money per tier, so a run can also
+carry a dollar budget. **Default off: with no `max_cost_usd` nothing below is built and behaviour,
+events and reports are unchanged.**
+
+| Where | How |
+| --- | --- |
+| `BudgetConfig.max_cost_usd` | `float \| None`; wins over the environment |
+| `PIPELINE_MAX_COST_USD` | `PipelineConfig.max_cost_usd`, used when the `BudgetConfig` has none |
+| CLI | `--max-cost-usd USD` |
+| API | `POST /runs` `options.max_cost_usd` (0 < x <= 10000) |
+
+**Meter** (`dataworker/llm/cost.py`, `CostMeter`): a per-run recorder fed by every
+`ManagedChatModel` (`cost_meter` field, attached by `build_pipeline`) that prices each
+`UsageEvent` with the `PriceTable` and keeps spend per tier and per agent run. Its `snapshot()`
+gives spent, remaining and cost per tier. `BudgetTracker.record_step` folds the dollars accrued
+since the last node into `BudgetUsage.cost_usd` (checkpointed, so a resumed run continues from the
+stored number); `BudgetUsage.cost_metered` / `cost_unpriced` say whether the meter ran and whether
+a model had no price.
+
+**Unpriced models.** A model with no price makes the meter `unknown` (status `unknown`, never
+free): a `cost_unpriced` event is logged once per model (`{model, caller, enforcement:
+"tokens_only"}`), the dollar budget stops being enforced for the rest of the run (no admission
+refusals, no dollar share in carving, `cost_budget_exhausted` cannot fire) and the token budget
+still applies. The partial and full report footers say `cost: unknown`.
+
+**Enforcement points**
+
+1. Before each LLM call: `ManagedChatModel` asks the meter (`admit`) and raises
+   `CostBudgetExceeded` without calling the provider (before the queue and retry loop) when the
+   run's dollars, or the calling investigator's share, are used up. The phase node that was
+   running (`guard_nodes` in `dataworker/pipeline/cost_wiring.py`) turns it into an error on its
+   `NodeResult`; the graph's budget check then routes to `partial`. The `partial`, `report` and
+   `reflect` nodes suspend the meter first: the report is always written. Calls already in flight
+   finish, so the run overshoots by at most the calls in flight (not zero).
+2. Investigator loop: `decide_stop` stops with `StopReason.COST_BUDGET` (agent status
+   `budget_exhausted`, findings kept) once the run's dollars or the investigator's share
+   (`AgentBudget.max_cost_usd`, registered with the meter when it starts) are spent.
+3. Fan-out carving: `carve_sub_budgets` splits the remaining dollars like the tokens
+   (`reserve_fraction` held back, equal shares, `FanOutConfig.min_agent_cost_usd` = 0.005 limits how
+   many start, the last wave releases the reserve). Inside a wave a `_TokenPool` hands out dollar
+   grants as investigators start; what a finished investigator did not spend returns to the pool,
+   and no investigator starts once the pool cannot give the minimum.
+4. Orchestrator loop (`orchestrator_tools`): the status block gets a `Cost:` line (spent, left),
+   and the loop stops (`budget`) when the meter is exhausted.
+5. Between nodes: `BudgetTracker.exhausted` returns `BudgetReason.COST` (`cost_budget_exhausted`)
+   when `cost_usd >= max_cost_usd`; the partial report says the dollar budget was used up.
+
+**Events and report.** A `cost_budget` event (node `pipeline`, `payload.kind`) is emitted after each
+phase node with `phase`, `spent_usd`, `max_usd`, `remaining_usd`, `status`, `by_tier` (calls,
+tokens, `cost_usd`) and `unpriced_models`. Reports with a meter gain a `cost: $0.1234` line (the
+`## Run` footer of a full report, `## Usage` of a partial one).
+
+**Prices must be checked.** The built-in `PriceTable` prices were typed from memory, not read from
+the provider's price page. Verify them (or override with `LLM_PRICES`) before trusting a dollar
+budget; a wrong price makes the budget wrong in the same proportion.
+
+Limits: the meter and agent shares are in memory; between a resume and the first graph step the
+meter only knows this process's spend (the fan-out rebases it from graph state when Execute starts).
+In orchestrator-loop mode the spawn tool grants tokens only, so a spawned investigator is bounded by
+the run-level dollars, not by a per-agent share (`session.py` does not carve dollars yet).
+Cost is not charged by the eval harness paths that build models outside `build_pipeline`.

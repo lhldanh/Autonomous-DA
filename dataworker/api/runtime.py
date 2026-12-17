@@ -148,6 +148,7 @@ def build_default_deps(api: ApiSettings, core: Settings | None = None) -> ApiDep
     recorder = InMemoryUsageRecorder()
     agents = PostgresAgentRunRepository(sf)
     pipeline_config = PipelineConfig.from_settings(core)  # PIPELINE_* env, LLM_* queue limits
+    prices = PriceTable.from_settings(core)
 
     registry = DataSourceRegistry(api.datasources_dir) if api.datasources_enabled else None
     secret_box = SecretBox(api.datasources_secret_key) if api.datasources_secret_key else None
@@ -202,6 +203,7 @@ def build_default_deps(api: ApiSettings, core: Settings | None = None) -> ApiDep
             memory_workspace_id=workspace,
             agent_repo=agents,
             sandbox=sandbox,
+            prices=prices,
         )
 
     return ApiDeps(
@@ -211,7 +213,7 @@ def build_default_deps(api: ApiSettings, core: Settings | None = None) -> ApiDep
         artifacts=artifacts,
         agents=agents,
         datasources=registry,
-        prices=PriceTable.from_settings(core),
+        prices=prices,
         on_shutdown=shared.close,
     )
 

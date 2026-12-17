@@ -10,6 +10,8 @@ import enum
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from dataworker.events.tagging import current_agent_run_id
+from dataworker.llm.cost import current_cost_meter
 from dataworker.orchestrator.state import FindingRef
 
 
@@ -17,6 +19,7 @@ class StopReason(enum.StrEnum):
     FINAL_ANSWER = "final_answer"  # the model replied without a tool call
     STEP_CAP = "step_cap"
     TOKEN_BUDGET = "token_budget"
+    COST_BUDGET = "cost_budget"  # the run's dollars, or this investigator's share, are used up
     TOOL_ERRORS = "tool_errors"  # N consecutive failed tool calls
 
     @property
@@ -72,6 +75,11 @@ def decide_stop(
         return StopReason.TOOL_ERRORS
     if tokens_used >= config.max_tokens:
         return StopReason.TOKEN_BUDGET
+    # Dollars: the ambient cost meter (set by the fan-out around each investigator) knows what the
+    # run and this agent have spent; with no meter in scope this never fires.
+    meter = current_cost_meter()
+    if meter is not None and meter.agent_over(current_agent_run_id()):
+        return StopReason.COST_BUDGET
     if steps >= config.max_steps:
         return StopReason.STEP_CAP
     return None

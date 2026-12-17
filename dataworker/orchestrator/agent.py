@@ -271,6 +271,8 @@ class OrchestratorAgent:
                 return _Stop("budget", turn - 1, False)
             if session.tokens_left() < fan.config.min_agent_tokens:
                 return _Stop("budget", turn - 1, False)
+            if fan.cost_meter is not None and fan.cost_meter.exhausted():
+                return _Stop("budget", turn - 1, False)  # the dollars are used up
             messages = self._messages(session, state, turn, history)
             try:
                 reply: AIMessage = bound.invoke(messages)
@@ -359,6 +361,23 @@ class OrchestratorAgent:
         flat = [m for group in history for m in group]
         return [*built.as_langchain_messages(), *flat, status]
 
+    @staticmethod
+    def _cost_status(session: OrchestratorSession) -> str | None:
+        """The dollar line of the status block (only with a dollar budget)."""
+        fan = session.fan
+        if fan.budgets.max_cost_usd is None or fan.cost_meter is None:
+            return None
+        snap = fan.cost_meter.snapshot()
+        if snap.status == "unknown":
+            return (
+                f"Cost: unknown (a model has no price); ${snap.spent_usd:.4f} priced so far, "
+                "only the token budget is enforced."
+            )
+        return (
+            f"Cost: ${snap.spent_usd:.4f} spent, ${snap.remaining_usd or 0.0:.4f} left of "
+            f"${fan.budgets.max_cost_usd:.4f}; at zero the run stops with a partial report."
+        )
+
     def _status(self, session: OrchestratorSession, turn: int) -> str:
         cfg = session.fan.config
         lines = [
@@ -369,6 +388,8 @@ class OrchestratorAgent:
             f"(each investigator needs at least {cfg.min_agent_tokens}, at most "
             f"{cfg.per_agent_max_tokens}); {session.seconds_left():.0f}s of time left.",
         ]
+        if (cost := self._cost_status(session)) is not None:
+            lines.append(cost)
         ready = session.ready_steps()
         lines.append("Ready steps: " + (", ".join(s.id for s in ready) if ready else "none"))
         for h in session.handles():

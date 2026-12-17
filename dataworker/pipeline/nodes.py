@@ -45,6 +45,7 @@ from dataworker.orchestrator import (
     Verdict,
     build_partial_report,
 )
+from dataworker.orchestrator.report import cost_line
 from dataworker.orchestrator.state import MAX_CLAIM
 from dataworker.pipeline.events import (
     EVENT_ASSUMPTION,
@@ -773,6 +774,7 @@ class PipelineNodes:
         footer: list[str] = [
             f"plan revision {tree.rev}" if tree else "no plan",
             f"tokens: {state.budget.tokens}, orchestrator steps: {state.budget.steps}",
+            *([c] if (c := cost_line(state.budget)) else []),
             *llm_latency_lines(self._llm_calls()),
         ]
         text = build_markdown_report(

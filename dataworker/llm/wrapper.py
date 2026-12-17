@@ -20,6 +20,7 @@ from pydantic import ConfigDict
 
 from dataworker.events.tagging import current_agent_run_id
 from dataworker.execution.cancel import current_token
+from dataworker.llm.cost import CostMeter
 from dataworker.llm.errors import LLMRetryExhausted
 from dataworker.llm.queue import LlmCallQueue, estimate_tokens
 from dataworker.llm.retry import RetryPolicy, call_with_retry
@@ -42,6 +43,9 @@ class ManagedChatModel(BaseChatModel):
     # Optional shared queue (concurrency, rate limits, 429 backoff). None: calls go straight out.
     queue: LlmCallQueue | None = None
     priority: int | None = None  # None: derived from `caller`
+    # Optional dollar meter: refuses a call once the run's dollar budget is used up, and prices
+    # every call it makes. None: no cost accounting (the default).
+    cost_meter: CostMeter | None = None
 
     @property
     def _llm_type(self) -> str:
@@ -64,6 +68,8 @@ class ManagedChatModel(BaseChatModel):
         **kwargs: Any,
     ) -> ChatResult:
         attempts = 0
+        if self.cost_meter is not None:
+            self.cost_meter.admit(self.model_name, self.caller)  # raises CostBudgetExceeded
 
         def mark(n: int) -> None:
             nonlocal attempts
@@ -138,19 +144,20 @@ class ManagedChatModel(BaseChatModel):
         error = None
         if exc is not None:
             error = type(exc).__name__ if not isinstance(exc, LLMRetryExhausted) else repr(exc)
-        self.recorder.record(
-            UsageEvent(
-                run_id=self.run_id,
-                caller=self.caller,
-                model=self.model_name,
-                input_tokens=tin,
-                output_tokens=tout,
-                latency_s=latency,
-                attempts=attempts,
-                success=success,
-                error=error,
-            )
+        event = UsageEvent(
+            run_id=self.run_id,
+            caller=self.caller,
+            model=self.model_name,
+            input_tokens=tin,
+            output_tokens=tout,
+            latency_s=latency,
+            attempts=attempts,
+            success=success,
+            error=error,
         )
+        self.recorder.record(event)
+        if self.cost_meter is not None:
+            self.cost_meter.record(event)
 
     def bind_tools(
         self,
