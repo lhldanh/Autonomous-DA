@@ -54,6 +54,22 @@ def test_update_step_applies_the_shared_rules(backend):
     assert cur.step("s2").status is StepStatus.PENDING
 
 
+def test_a_pending_step_can_be_cancelled_and_stays_cancelled(backend):
+    repo, new_run = backend
+    rid = new_run()
+    tree = small_tree()
+    repo.save_revision(rid, tree)
+    first = tree.steps[0].id
+    repo.update_step(rid, first, StepStatus.CANCELLED, caveat="not needed")
+    current = repo.get_current(rid)
+    assert current is not None
+    assert current.step(first).status is StepStatus.CANCELLED
+    assert current.step(first).caveat == "not needed"
+    for status in (StepStatus.PENDING, StepStatus.RUNNING, StepStatus.DONE):
+        with pytest.raises(IllegalTransition):
+            repo.update_step(rid, first, status)
+
+
 def test_illegal_and_unknown_updates_change_nothing(backend):
     repo, new_run = backend
     rid = new_run()

@@ -156,6 +156,8 @@ def step_caveats(
             notes.append(f"Step {step.id} ({step.description}) was not executed.")
         elif step.status is StepStatus.REJECTED:
             notes.append(f"Step {step.id} ({step.description}) was rejected by the verifier.")
+        elif step.status is StepStatus.CANCELLED:
+            notes.append(f"Step {step.id} ({step.description}) was cancelled before it started.")
     for e in evidence:
         if e.step.caveat:
             notes.append(f"Step {e.step.id}: {e.step.caveat}")

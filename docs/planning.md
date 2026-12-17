@@ -57,6 +57,7 @@ stateDiagram-v2
     [*] --> pending
     pending --> running
     pending --> skipped
+    pending --> cancelled: orchestrator drops it before it starts
     running --> done
     running --> failed
     running --> skipped
@@ -66,10 +67,14 @@ stateDiagram-v2
     rejected --> pending: retry
     rejected --> skipped
     skipped --> [*]
+    cancelled --> [*]
 ```
 
 Entering `running` needs every dependency `done` and counts one attempt (`attempts`). A failed,
-skipped or rejected dependency blocks its dependants. `next_ready_steps(tree)` returns pending
+skipped, cancelled or rejected dependency blocks its dependants. `cancelled` (migration
+`0007_plan_step_cancelled`, the `status` CHECK of `app.plan_step`) is terminal like `skipped`: the
+orchestrator dropped the step while it still waited for a slot, so it never ran; the report lists
+it as "cancelled before it started" and hypothesis refutation ignores it. `next_ready_steps(tree)` returns pending
 steps whose dependencies are all done, in plan order, and ignores steps under a refuted hypothesis.
 
 Hypothesis (`HYPOTHESIS_TRANSITIONS`): `open` goes to `supported`, `refuted` or `inconclusive`;
