@@ -118,3 +118,16 @@ def test_real_minio_roundtrip() -> None:
     assert store.read_provenance(ref.artifact_id).row_count == 2
     with pytest.raises(FileNotFoundError):
         store.read_table("art-doesnotexist")
+
+
+def test_build_sandbox_is_off_by_default_and_docker_on_request(tmp_path):
+    from dataworker.api.runtime import build_sandbox
+    from dataworker.sandbox import DockerSandbox
+
+    store = build_artifact_store(ApiSettings(artifacts_dir=tmp_path))
+    assert build_sandbox(ApiSettings(artifacts_dir=tmp_path), store) is None
+    sb = build_sandbox(
+        ApiSettings(artifacts_dir=tmp_path, sandbox_backend="docker", sandbox_image="x:1"), store
+    )
+    assert isinstance(sb, DockerSandbox)
+    assert sb.image == "x:1"

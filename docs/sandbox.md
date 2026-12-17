@@ -156,3 +156,10 @@ is scrubbed so API keys are not inherited, but a hostile process running as you 
   backend's design, which should convert outputs in a second sandboxed step or a restricted reader).
 * No credentials are put in the sandbox environment, and inputs are bounded aggregates or samples.
 * Output volume is bounded before it reaches the model, the artifact store or the event log.
+
+## Enabling it in the API
+
+`SANDBOX_BACKEND=docker` (default `none`) gives every run a `DockerSandbox` over the configured
+artifact store; `SANDBOX_IMAGE` overrides `dataworker-sandbox:latest`. With `none`, `execute_python`
+reports that code execution is unavailable. The Docker backend needs the host's Docker daemon, so run
+the API on the host (not inside the Compose `api` container, which has no Docker socket by design).
