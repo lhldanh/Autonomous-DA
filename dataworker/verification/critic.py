@@ -20,6 +20,9 @@ from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import BaseMessage
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from dataworker.context.budgets import DEFAULT_BUDGETS, ContextBudgets
+from dataworker.context.tokens import DEFAULT_COUNTER, TokenCounter
+from dataworker.verification.context import OnContext, build_verification_prompt
 from dataworker.verification.models import (
     EvidenceArtifact,
     Severity,
@@ -28,9 +31,10 @@ from dataworker.verification.models import (
 )
 from dataworker.verification.prompts import (
     CRITIC_PROMPT_VERSION,
-    build_messages,
+    SYSTEM,
     build_repair_messages,
-    render_input,
+    render_claim,
+    render_evidence,
 )
 
 MAX_QUESTION = 2_000
@@ -166,15 +170,46 @@ def _parse(reply: str) -> tuple[CriticVerdict | None, list[str]]:
         return None, errs[:8]
 
 
+def critic_messages(
+    inp: CriticInput,
+    *,
+    budgets: ContextBudgets = DEFAULT_BUDGETS,
+    counter: TokenCounter = DEFAULT_COUNTER,
+    on_context: OnContext | None = None,
+) -> list[BaseMessage]:
+    """The critic prompt, built through the isolated verifier context (claim + evidence only)."""
+    return build_verification_prompt(
+        system=SYSTEM,
+        claim_text=render_claim(inp.question, inp.claim),
+        evidence_text=render_evidence(inp.sql, inp.artifact_preview),
+        budgets=budgets,
+        counter=counter,
+        on_context=on_context,
+    )
+
+
 class LlmCritic:
-    def __init__(self, model: BaseChatModel) -> None:
+    def __init__(
+        self,
+        model: BaseChatModel,
+        *,
+        budgets: ContextBudgets = DEFAULT_BUDGETS,
+        counter: TokenCounter = DEFAULT_COUNTER,
+        on_context: OnContext | None = None,
+    ) -> None:
         self.model = model
+        self.budgets = budgets
+        self.counter = counter
+        self.on_context = on_context  # receives each built prompt context (`context_built`)
 
     def review(self, inp: CriticInput) -> CriticResult:
         """Strict parse with ONE repair turn. If that fails too the result is "uncertain"
         (`valid=False`): a broken critic never passes a finding and never fails one."""
-        messages = build_messages(
-            render_input(inp.question, inp.claim, inp.sql, inp.artifact_preview)
+        messages = critic_messages(
+            inp,
+            budgets=self.budgets,
+            counter=self.counter,
+            on_context=self.on_context,
         )
         response = self.model.invoke(messages)
         tokens = _tokens(response, messages)

@@ -37,7 +37,7 @@ def _system(text: str, cap: int) -> Section:
 
 def _text(
     name: str,
-    title: str,
+    title: str | None,
     text: str,
     priority: int,
     cap: int,
@@ -138,22 +138,45 @@ def build_verifier_context(
     system_rules: str,
     claim: str,
     evidence: Sequence[Observation] = (),
+    evidence_text: str = "",
+    claim_title: str | None = "Claim to verify",
+    evidence_title: str | None = "Evidence",
+    evidence_separator: str | None = None,
     budgets: ContextBudgets = DEFAULT_BUDGETS,
     counter: TokenCounter = DEFAULT_COUNTER,
 ) -> BuiltContext:
-    """The claim and its evidence only: no objective, plan, ledger or other agents' output."""
-    sections = [
-        _system(system_rules, budgets.system),
-        _text(CLAIM, "Claim to verify", claim, 90, budgets.findings, mandatory=True),
-        Section(
+    """The claim and its evidence only: no objective, plan, ledger or other agents' output.
+
+    Evidence is either compacted ``evidence`` observations or pre-rendered ``evidence_text`` (a
+    prompt that already lays the evidence out, such as the critic's SQL and result preview);
+    ``None`` titles leave the section bodies bare so such a prompt keeps its exact wording."""
+    if evidence and evidence_text.strip():
+        raise ValueError("give evidence observations or evidence_text, not both")
+    if evidence_text.strip():
+        evidence_section = Section(
+            EVIDENCE,
+            text=evidence_text,
+            title=evidence_title,
+            separator=evidence_separator,
+            priority=80,
+            max_tokens=budgets.tool_results,
+            strategy=Strategy.ELIDE_MIDDLE,
+        )
+    else:
+        evidence_section = Section(
             EVIDENCE,
             items=tuple(o.as_item(score=float(i)) for i, o in enumerate(evidence)),
-            title="Evidence",
+            title=evidence_title,
+            separator=evidence_separator,
             priority=80,
             max_tokens=budgets.tool_results,
             strategy=Strategy.SHRINK_OLDEST_FIRST,
             omitted_noun="older evidence items",
-        ),
+        )
+    sections = [
+        _system(system_rules, budgets.system),
+        _text(CLAIM, claim_title, claim, 90, budgets.findings, mandatory=True),
+        evidence_section,
     ]
     return build_isolated(
         ContextBuilder(budgets.total, counter=counter), AgentType.VERIFIER, sections

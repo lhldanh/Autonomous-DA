@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import contextlib
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -29,6 +29,9 @@ from langchain_core.messages import BaseMessage
 from dataworker.agents import AgentRunRepository
 from dataworker.clarify import ClarifiedObjective, load_clarified_objective
 from dataworker.connectors import Connector
+from dataworker.context import ContextBudgets, LedgerEntry, build_orchestrator_context
+from dataworker.context.budgets import DEFAULT_BUDGETS
+from dataworker.context.events import emit_context_built
 from dataworker.db.models import EventType
 from dataworker.events.sink import EventSink
 from dataworker.execution import ExecutionError, ExecutionResult, SafeExecutor
@@ -75,7 +78,8 @@ from dataworker.planning import (
     make_plan_node,
     next_ready_steps,
 )
-from dataworker.planning.models import MAX_CAVEAT, PlanStep
+from dataworker.planning.models import MAX_CAVEAT, PlanStep, render_for_prompt
+from dataworker.planning.prompts import MAX_PREVIOUS_PLAN_CHARS
 from dataworker.planning.replan import check_finding_rejected
 from dataworker.repair import RepairLoop, TaskContext, extract_sql
 from dataworker.text2sql import (
@@ -104,6 +108,11 @@ from dataworker.verification.agent import (
 
 EXECUTE_NODE = "execute"
 ASSIGNEE = "pipeline"
+ORCHESTRATOR_RULES = (
+    "You are the orchestrator of a data-analysis run. You coordinate the plan and see only the "
+    "objective, the plan tree and the findings ledger: never raw tool results, schema or "
+    "another agent's brief."
+)
 HEAD_IN_EVENT = 5
 FEWSHOT_N = 3
 MAX_FINDING_DESCRIPTION = 90
@@ -159,6 +168,10 @@ class PipelineParts:
     verifier_ctx: RunContext | None = None  # the verifier's tool budget (needed with `verifier`)
     verifier_brief: VerificationBrief | None = None
     agents: AgentRunRepository | None = None  # the verifier's agent_run rows
+    # Where the replan reason comes from before the local checks: `FanOut.replan_decision`
+    # (hypothesis_refuted, schema_assumption_invalid, step_failed after repair). Set by build.
+    replan_source: Callable[[GraphState], ReplanDecision | None] | None = None
+    context_budgets: ContextBudgets = DEFAULT_BUDGETS
     _full_schema: str | None = field(default=None, repr=False)
 
     @property
@@ -351,6 +364,10 @@ class PipelineNodes:
         return self.p.schema_for(state.objective)
 
     def replan_decision(self, state: GraphState) -> ReplanDecision | None:
+        if self.p.replan_source is not None:
+            decision = self.p.replan_source(state)  # the fan-out's trigger, reason and steps
+            if decision is not None:
+                return decision
         if self._rejected_now:
             why = "; ".join(f"{sid}: {r}" for sid, r in list(self._rejected_now.items())[:3])
             return check_finding_rejected(
@@ -367,6 +384,32 @@ class PipelineNodes:
             affected_step_ids=[s.id for s in failed][:30],
         )
 
+    def _orchestrator_context(self, state: GraphState) -> None:
+        """The orchestrator's own view when it routes to plan / replan: objective, plan tree and
+        findings ledger only (`build_orchestrator_context`), under the context budgets. It makes
+        no model call (routing is deterministic), so this is the budget accounting and the
+        `context_built` event of that view."""
+        p = self.p
+        with contextlib.suppress(Exception):  # telemetry never breaks planning
+            tree = p.repo.get_current(p.run_id)
+            entries = []
+            for ref in state.findings:
+                found = p.ledger.get(p.run_id, ref.id)
+                entries.append(
+                    LedgerEntry.from_finding(found)
+                    if found is not None
+                    else LedgerEntry(claim=ref.claim, id=ref.id)
+                )
+            built = build_orchestrator_context(
+                system_rules=ORCHESTRATOR_RULES,
+                objective=state.objective,
+                plan_outline=render_for_prompt(tree, MAX_PREVIOUS_PLAN_CHARS) if tree else "",
+                findings=entries,
+                metrics=self.metrics_text(state),
+                budgets=p.context_budgets,
+            )
+            emit_context_built(p.sink, p.run_id, built, node="plan", agent="orchestrator")
+
     def plan_node(self):
         p = self.p
         inner = make_plan_node(
@@ -382,7 +425,9 @@ class PipelineNodes:
         def plan(state: GraphState, /) -> NodeResult:
             # The planner sees the clarified objective. (model_copy: the text may be longer than
             # the state's own cap; the planner clips it to its prompt budget.)
-            return inner(state.model_copy(update={"objective": self.objective_text(state)}))
+            planned = state.model_copy(update={"objective": self.objective_text(state)})
+            self._orchestrator_context(planned)
+            return inner(planned)
 
         return plan
 

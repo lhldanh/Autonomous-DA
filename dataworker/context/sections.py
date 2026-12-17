@@ -63,6 +63,9 @@ class Section:
     min_items: int = 0
     omitted_noun: str = "items"
     tag: str | None = None  # wrap the body as <tag>\nbody\n</tag> (kept when the body is elided)
+    separator: str | None = (
+        None  # joins this section to the previous one of its role (default "\n\n")
+    )
     preamble: str = ""  # first line of an item section, always kept (e.g. a pre-omitted count)
     meta: dict[str, str] = field(default_factory=dict, compare=False)
 

@@ -27,6 +27,7 @@ from dataworker.events.sink import EventSink
 from dataworker.orchestrator.budget import BudgetConfig, BudgetUsage
 from dataworker.orchestrator.state import FindingRef, Verdict
 from dataworker.planning.models import (
+    Hypothesis,
     HypothesisStatus,
     PlanTree,
     StepStatus,
@@ -246,11 +247,40 @@ def _blocked_by(
 
 
 # -- adapter --------------------------------------------------------------------------------
-def describe_reason(decision: ReplanDecision) -> str:
-    """The text the planner sees: trigger, reason and the steps whose approach failed."""
+_ADVICE = {
+    ReplanTrigger.HYPOTHESIS_REFUTED: (
+        "Do not test the refuted hypotheses again: propose different ones."
+    ),
+    ReplanTrigger.SCHEMA_ASSUMPTION_INVALID: (
+        "Re-plan against the real schema: drop steps that rely on the invalid assumption."
+    ),
+}
+_STATEMENT_SHORT = 80
+
+
+def affected_hypotheses(decision: ReplanDecision, previous: PlanTree | None) -> list[Hypothesis]:
+    """Hypotheses the replan is about: those of the affected steps and, for a refutation, the
+    refuted ones of the previous plan. Empty without a previous plan."""
+    if previous is None:
+        return []
+    ids = {s.hypothesis_id for s in previous.steps if s.id in set(decision.affected_step_ids)}
+    if decision.trigger is ReplanTrigger.HYPOTHESIS_REFUTED:
+        ids |= {h.id for h in previous.hypotheses if h.status is HypothesisStatus.REFUTED}
+    return [h for h in previous.hypotheses if h.id in ids]
+
+
+def describe_reason(decision: ReplanDecision, previous: PlanTree | None = None) -> str:
+    """The text the planner sees: trigger, reason, the steps and hypotheses whose approach failed
+    (hypotheses need the previous plan) and what the new plan must do about it."""
     text = f"Trigger: {decision.trigger.value}. {decision.reason}"
     if decision.affected_step_ids:
         text += f" Affected steps: {', '.join(decision.affected_step_ids)}."
+    hyps = affected_hypotheses(decision, previous)
+    if hyps:
+        shown = "; ".join(f"{h.id} ({_clip(h.statement, _STATEMENT_SHORT)})" for h in hyps[:5])
+        text += f" Affected hypotheses: {shown}."
+    if decision.trigger in _ADVICE:
+        text += f" {_ADVICE[decision.trigger]}"
     if not decision.keep_findings:
         text += " Findings from the affected steps were rejected: do not rely on them."
     return text
@@ -280,7 +310,7 @@ def to_planner_input(
         schema_slice=schema_slice,
         findings=findings,
         previous=previous,
-        replan_reason=describe_reason(decision),
+        replan_reason=describe_reason(decision, previous),
     )
 
 

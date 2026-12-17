@@ -94,11 +94,25 @@ Custom layouts: build `Section`s yourself (`text` for prose, `items` of `Item`s 
   exceeds a character.
 * **Investigator brief** (`agents/brief.py`): `build_investigator_context` goes through
   `build_isolated` for the investigator whitelist.
-* **Orchestrator, verifier, final report**: `context/agent_contexts.py` has
-  `build_orchestrator_context`, `build_verifier_context` and `build_report_context`
-  (objective, plan, current plan step, findings ledger, last K tool results). The report that
-  `pipeline/report.py` writes is deterministic and has no LLM prompt; `build_report_context` is
-  the entry point for a model-written narrative, and no node calls it yet.
+* **Verifier and critic** (`verification/context.py`): the critic prompt (`critic_messages`) and
+  the verifier agent's first message (`build_verifier_messages`) go through
+  `build_verifier_context`, so they get the claim and the evidence only. The claim section is the
+  question and claim, the evidence section the SQL and result preview (critic) or the evidence
+  handles plus the verification brief (verifier). Both sections are bare and the evidence one
+  joins with the legacy separator (`Section.separator`), so with the default budgets the
+  messages are byte-identical to the legacy ones (parametrized tests compare them). Each build
+  emits `context_built` (agent `critic` or `verifier`, node `verify` / `verifier`); budgets come
+  from `PipelineConfig.context_budgets()` (`LlmCritic(budgets=, on_context=)`,
+  `VerifierAgent(budgets=)`).
+* **Orchestrator** (`pipeline/nodes.py`): the orchestrator makes no model call, but every time
+  the pipeline routes to plan or replan `PipelineNodes` builds its view with
+  `build_orchestrator_context` (objective, plan tree outline, findings ledger from the run's
+  ledger) under `PipelineParts.context_budgets` and emits `context_built` with agent
+  `orchestrator`. The planner it then calls builds its own context as before. This is budget
+  accounting and telemetry of what the coordinator holds, not a prompt.
+* **Final report**: `pipeline/report.py` is deterministic and has no LLM prompt, so
+  `build_report_context` stays the entry point for a model-written narrative; no node calls it
+  because there is no such call.
 * **Message history** (`investigator/compaction.py`): see below.
 
 ### Budgets
@@ -139,5 +153,6 @@ is skipped. Both steps are idempotent. `compact_messages_with_stats` also return
 Every build emits a `tool_result` event with `payload.kind == "context_built"`: `agent`, `source`
 (`prompt` or `history`), `budget`, `total_tokens`, per section `tokens`, `original_tokens`,
 `max_tokens`, `status` and the actions taken, plus `compacted`, `dropped`, `truncated` and
-`excluded`. The planner node, the investigator brief (with a sink and run id) and the investigator
-model node (only when history was compacted) emit it. Emission never raises.
+`excluded`. The planner node, the orchestrator's plan routing, the critic, the verifier agent, the
+investigator brief (with a sink and run id) and the investigator model node (only when history
+was compacted) emit it. Emission never raises.

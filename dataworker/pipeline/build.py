@@ -30,6 +30,7 @@ from langgraph.checkpoint.base import BaseCheckpointSaver
 from dataworker.agents import AgentRunRepository, InMemoryAgentRunRepository
 from dataworker.clarify import AmbiguityDetector, ClarificationFlow
 from dataworker.connectors import Connector
+from dataworker.context.events import emit_context_built
 from dataworker.db.models import AgentStatus, EventType
 from dataworker.events import EventCallbackHandler, EventSink, InMemoryEventSink
 from dataworker.execution import ArtifactStore, ExecutionLimits, SafeExecutor, SqlResultCache
@@ -313,7 +314,13 @@ def build_pipeline(
         reflector = Reflector(memory, model=model_factory(REFLECT_CALLER), sink=sink)
         reflect = reflect_factory(reflector, memory_workspace_id)
     if critic is None and cfg.critic and cfg.verify_finding:
-        critic = LlmCritic(model_factory(CRITIC_CALLER))
+        critic = LlmCritic(
+            model_factory(CRITIC_CALLER),
+            budgets=cfg.context_budgets(),
+            on_context=lambda built: emit_context_built(
+                sink, run_id, built, node="verify", agent="critic"
+            ),
+        )
     plan_model = _with_events(model_factory, PLAN_CALLER, sink, run_id)
     sql_model = _with_events(model_factory, SQL_CALLER, sink, run_id)
     cache: SqlResultCache | None = None
@@ -366,6 +373,7 @@ def build_pipeline(
         verify_finding=cfg.verify_finding,
         verify_report=cfg.verify_report,
         agents=agents,
+        context_budgets=ctx_budgets,
     )
     if cfg.verifier_agent and cfg.verify_finding:
         parts.verifier, parts.verifier_ctx = build_verifier(
@@ -396,6 +404,7 @@ def build_pipeline(
             queue=queue,
             sandbox=sandbox,
         )
+        parts.replan_source = fan.replan_decision  # the fan-out's replan trigger and reason
         nodes = fan.nodes(nodes)
     flow: ClarificationFlow | None = None
     if clarification and understand is None and clarify is None:
