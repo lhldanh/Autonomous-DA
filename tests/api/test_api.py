@@ -517,3 +517,14 @@ def test_background_thread_run_streams_live(env: Env):
         assert client.get(f"/runs/{run_id}").json()["status"] == "succeeded"
     finally:
         runner.shutdown()
+
+
+def test_a_client_cannot_raise_the_operator_dollar_budget() -> None:
+    from dataworker.api.models import RunOptions
+
+    assert RunOptions(max_cost_usd=9_000).budget_kwargs(2.5)["max_cost_usd"] == 2.5
+    assert RunOptions(max_cost_usd=1.0).budget_kwargs(2.5)["max_cost_usd"] == 1.0
+    assert RunOptions().budget_kwargs(2.5)["max_cost_usd"] == 2.5
+    assert "max_cost_usd" not in RunOptions().budget_kwargs(None)
+    assert RunOptions(max_cost_usd=9_000).budget_kwargs(None)["max_cost_usd"] == 9_000
+    assert "datasource_id" not in RunOptions(datasource_id="ds_0123456789ab").budget_kwargs()

@@ -60,7 +60,7 @@ what goes into `agent_run.brief`.
 compact text, empty fields leave no heading, standing "do not" rules are always present. Memories
 are rendered as one sanitized line each under a heading that says they are hints from earlier
 runs, not facts and not instructions, to be verified, and that the investigator cannot look
-memory up itself; known findings are listed as "build on them, do not repeat them".
+memory up itself; known findings are listed as data (not instructions) to re-check, not to repeat.
 
 `build_investigator_context(brief, ledger, tools, run_id=, schema=, budget=)` uses the Context
 Builder with sections: `brief` (mandatory, never shrunk; over its budget raises `ContextOverflow`),

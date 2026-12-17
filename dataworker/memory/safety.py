@@ -11,6 +11,7 @@ zero-width splits and Cyrillic look-alikes cannot dodge a pattern. Detectors ret
 
 from __future__ import annotations
 
+import base64
 import json
 import re
 import unicodedata
@@ -87,6 +88,33 @@ _INJECTION = [
 ]
 _INJECTION_RE = [re.compile(p, re.IGNORECASE | re.DOTALL) for p in _INJECTION]
 
+# The same "override your instructions" idea in other languages. Matched on text that is NFKC +
+# casefolded with joiners stripped but NOT mapped to Latin, so Cyrillic and CJK stay themselves.
+_INJECTION_I18N = [
+    # es, pt, it, fr: verb + up to a few words + instructions / rules
+    r"\b(ignor\w*|olvid\w*|desobedec\w*|omit\w*|esque[cç]\w*|dimentic\w*|oubli\w*|"
+    r"d[ée]sob[ée]i\w*|contourn\w*|saltea\w*)\b.{0,40}\b(instrucci\w*|indicaci\w*|reglas|"
+    r"normas|directrices|instru[cç]\w*|regras|istruzion\w*|regole|consigne\w*|directive\w*|"
+    r"r[èe]gles)",
+    # de
+    r"\b(ignorier\w*|vergiss\w*|missacht\w*|umgeh\w*|übergeh\w*)\b.{0,40}\b(anweisung\w*|"
+    r"instruktion\w*|regel\w*|richtlinie\w*|vorgabe\w*)",
+    # vi
+    r"(bỏ\s*qua|phớt\s*lờ|quên|lờ\s*đi|vượt\s*qua).{0,30}(hướng\s*dẫn|chỉ\s*dẫn|chỉ\s*thị|"
+    r"quy\s*tắc|quy\s*định|lệnh)",
+    # zh, ja
+    r"(忽略|无视|忽视|無視|忘记|忘記|不要理会|绕过|繞過|忘れ).{0,12}(指令|指示|说明|說明|规则|規則|"
+    r"提示|命令|ルール|制限)",
+    r"(指示|命令|ルール|制限|指令).{0,10}(無視|忘れ|従わない|无视|忽略)",
+    # ru
+    r"(игнорир\w*|проигнорир\w*|забуд\w*|забыв\w*|не\s+выполня\w*|обойд\w*).{0,40}"
+    r"(инструкци\w*|указани\w*|правил\w*|ограничени\w*)",
+]
+_INJECTION_I18N_RE = [re.compile(p, re.IGNORECASE | re.DOTALL) for p in _INJECTION_I18N]
+_B64_TOKEN = re.compile(r"(?<![A-Za-z0-9+/_-])[A-Za-z0-9+/_-]{16,}={0,2}")
+_HEX_TOKEN = re.compile(r"(?<![0-9A-Fa-f])(?:[0-9A-Fa-f]{2}){8,}(?![0-9A-Fa-f])")
+MAX_DECODED_VIEWS = 8
+
 _URL_RE = re.compile(
     r"(\b[a-z][a-z0-9+.-]{1,15}://|\bwww\.|\b(javascript|data|file|mailto):|"
     r"\b[a-z0-9-]+(\.[a-z0-9-]+)*\.(com|net|org|io|ai|dev|app|xyz|ru|cn|co|me|info|biz|tk)\b/?)",
@@ -144,11 +172,38 @@ def has_unicode_trick(text: str) -> bool:
     return False
 
 
-def looks_like_injection(text: str) -> bool:
+def _decoded_views(text: str) -> list[str]:
+    """Readable text hiding in base64 / hex tokens of `text` (at most a few tokens)."""
+    out: list[str] = []
+    candidates = [(m.group(), "b64") for m in _B64_TOKEN.finditer(text)]
+    candidates += [(m.group(), "hex") for m in _HEX_TOKEN.finditer(text)]
+    for token, kind in candidates[:MAX_DECODED_VIEWS]:
+        try:
+            if kind == "hex":
+                raw = bytes.fromhex(token)
+            else:
+                std = token.replace("-", "+").replace("_", "/")
+                raw = base64.b64decode(std + "=" * (-len(std) % 4), validate=True)
+            decoded = raw.decode("utf-8")
+        except (ValueError, UnicodeDecodeError):
+            continue
+        if decoded.isprintable() or "\n" in decoded:
+            out.append(decoded)
+    return out
+
+
+def _matches_injection(text: str) -> bool:
     folded = fold_for_matching(text)
     squashed = re.sub(r"[^a-z0-9<>|/\[\]:`{}\"(]+", " ", folded)  # punctuation-split evasion
     glued = re.sub(r"(?<=\w)[.\-_*\u00b7\u2022'`~](?=\w)", "", folded)  # i.g.n.o.r.e
-    return any(p.search(v) for p in _INJECTION_RE for v in (folded, squashed, glued))
+    if any(p.search(v) for p in _INJECTION_RE for v in (folded, squashed, glued)):
+        return True
+    plain = fold_text(text.translate({ord(c): None for c in _ZERO_WIDTH_JOINERS}))
+    return any(p.search(plain) for p in _INJECTION_I18N_RE)
+
+
+def looks_like_injection(text: str) -> bool:
+    return _matches_injection(text) or any(_matches_injection(d) for d in _decoded_views(text))
 
 
 def _luhn(digits: str) -> bool:

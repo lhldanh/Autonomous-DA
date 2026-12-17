@@ -31,6 +31,7 @@ import polars as pl
 
 from dataworker.context.sections import Item
 from dataworker.context.tokens import DEFAULT_COUNTER, TokenCounter
+from dataworker.events.payload import default_redact
 from dataworker.verification.numbers import ParsedNumber, extract_numbers, match_in_frame
 
 log = logging.getLogger(__name__)
@@ -187,6 +188,12 @@ class Scratchpad:
         )
 
 
+def preview(text: str) -> str:
+    """The first characters of a note for the event log, redacted BEFORE clipping so a secret cut
+    in half by the clip cannot slip past the redactor."""
+    return str(default_redact(text))[:EVENT_PREVIEW_CHARS]
+
+
 def event_payload(outcome: AddOutcome, *, agent: str) -> dict[str, Any]:
     """The `scratchpad_note` event: kind, size (rendered tokens), who was evicted and at most an
     80-character preview of the text."""
@@ -198,7 +205,7 @@ def event_payload(outcome: AddOutcome, *, agent: str) -> dict[str, Any]:
         "size": outcome.tokens,
         "evicted": [{"id": n.id, "kind": n.kind} for n in outcome.evicted],
         "unverified": outcome.note.unverified,
-        "preview": outcome.note.text[:EVENT_PREVIEW_CHARS],
+        "preview": preview(outcome.note.text),
     }
 
 
@@ -236,4 +243,5 @@ __all__ = [
     "Scratchpad",
     "event_payload",
     "numbers_backed_by",
+    "preview",
 ]

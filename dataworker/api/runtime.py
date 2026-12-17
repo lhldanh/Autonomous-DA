@@ -188,9 +188,7 @@ def build_default_deps(api: ApiSettings, core: Settings | None = None) -> ApiDep
             plan_repo=PostgresPlanRepository(sf),
             sink=sink,
             checkpointer=shared.saver,
-            budgets=BudgetConfig(
-                **options.model_dump(exclude_none=True, exclude={"datasource_id"})
-            ),
+            budgets=BudgetConfig(**options.budget_kwargs(pipeline_config.max_cost_usd)),
             linker=linker,
             semantic=semantic,
             fewshot=fewshot,

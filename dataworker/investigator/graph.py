@@ -377,7 +377,7 @@ def build_investigator(
             max_tokens=cfg.scratchpad_max_tokens,
         )
 
-    def pinned_notes(state: InvestigatorState) -> list[SystemMessage]:
+    def pinned_notes(state: InvestigatorState) -> list[HumanMessage]:
         """The scratchpad as a pinned section (empty without notes or with the flag off). It is
         rendered here from the state, after compaction, so compaction never sees it."""
         if not cfg.scratchpad:
@@ -389,7 +389,7 @@ def build_investigator(
             items, title=SCRATCHPAD_TITLE, hint=SCRATCHPAD_HINT, budgets=context_budgets
         )
         return [
-            SystemMessage(m.content, additional_kwargs={PINNED_KEY: True}) for m in built.messages
+            HumanMessage(m.content, additional_kwargs={PINNED_KEY: True}) for m in built.messages
         ]
 
     def scratch_round(

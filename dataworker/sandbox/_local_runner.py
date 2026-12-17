@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 import traceback
 
@@ -389,11 +390,48 @@ def _guard_polars(pl, can_read, can_write, violate) -> None:  # type: ignore[no-
 
         return inner
 
+    guarded: set[int] = set()
     for name in dir(pl):
         if name in denied:
             setattr(pl, name, refuse(f"polars.{name}"))
         elif name.startswith(("read_", "scan_")) and callable(getattr(pl, name)):
             setattr(pl, name, wrap(getattr(pl, name), "read", f"polars.{name}"))
+            guarded.add(id(getattr(pl, name)))
+    # The same readers are reachable un-wrapped as ``polars.io.<fmt>.functions.<name>``.
+    for mod_name, mod in list(sys.modules.items()):
+        if not mod_name.startswith("polars.io") or mod is None:
+            continue
+        for name in dir(mod):
+            fn = getattr(mod, name, None)
+            if not name.startswith(("read_", "scan_")) or not callable(fn):
+                continue
+            if name in denied:
+                setattr(mod, name, refuse(f"polars.{name}"))
+            elif id(fn) not in guarded:
+                setattr(mod, name, wrap(fn, "read", f"polars.{name}"))
+                guarded.add(id(getattr(mod, name)))
+
+    # Polars SQL has table functions (``read_csv('/path')``) that open paths and URLs natively.
+    sql_reader = re.compile(r"\b(?:read|scan)_[a-z0-9_]*\s*\(", re.IGNORECASE)
+
+    def guard_sql(fn, pos):  # type: ignore[no-untyped-def]
+        @functools.wraps(fn)
+        def inner(*args, **kwargs):  # type: ignore[no-untyped-def]
+            query = kwargs.get("query", args[pos] if len(args) > pos else None)
+            texts = query if isinstance(query, list | tuple) else [query]
+            if any(not isinstance(t, str) or sql_reader.search(t) for t in texts):
+                raise violate("a file or URL reader inside SQL")
+            return fn(*args, **kwargs)
+
+        return inner
+
+    pl.sql = guard_sql(pl.sql, 0)
+    for cls in (pl.DataFrame, pl.LazyFrame):
+        cls.sql = guard_sql(cls.sql, 1)
+    pl.SQLContext.execute = guard_sql(pl.SQLContext.execute, 1)  # type: ignore[method-assign]
+    pl.sql_expr = guard_sql(pl.sql_expr, 0)
+    for cls in (pl.DataFrame, pl.LazyFrame, pl.Expr):
+        cls.deserialize = refuse(f"{cls.__name__}.deserialize")
     for cls in (pl.DataFrame, pl.LazyFrame):
         for name in dir(cls):
             if name in denied_methods:
