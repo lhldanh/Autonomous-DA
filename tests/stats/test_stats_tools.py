@@ -403,3 +403,116 @@ def test_new_stats_tools_are_investigator_and_verifier_only(env: Env) -> None:
         assert tool in TOOL_NAMES and stats_call_limits()[tool] == 20
         out = env.call(tool, {}, agent=Agent.REPORTER, phase=Phase.REPORT)
         assert isinstance(out, ToolError) and out.code == "not_allowed", tool
+
+
+# -- compare_means_summary / per-group proportion_test -----------------------------------------
+
+
+def _summary_df() -> pl.DataFrame:
+    return pl.DataFrame(
+        {
+            "payment_type": ["card", "boleto", "voucher"],
+            "order_count": [76_795, 19_784, 5_775],
+            "avg_value": [160.0, 145.0, 65.0],
+            "stddev_value": [220.0, 190.0, 100.0],
+        }
+    )
+
+
+def test_compare_means_summary_autodetects_columns(env: Env) -> None:
+    out = env.call("compare_means_summary", {"artifact_id": env.put(_summary_df())})
+    assert isinstance(out, ToolResult), out
+    d = out.data
+    assert (d["group_column"], d["n_column"], d["mean_column"], d["spread_column"]) == (
+        "payment_type",
+        "order_count",
+        "avg_value",
+        "stddev_value",
+    )
+    res = d["result"]
+    assert res["anova"]["df1"] == 2 and res["anova"]["p_value"] < 1e-6
+    assert len(res["pairwise"]) == 3 and res["welch"] is None
+    assert all(p["p_adjusted"] is not None for p in res["pairwise"])
+    assert any("roughly normal" in w for w in d["interpretation_warnings"])
+
+
+def test_compare_means_summary_two_groups_variance_and_explicit_columns(env: Env) -> None:
+    df = pl.DataFrame({"g": ["x", "y"], "k": [30, 40], "m": [10.0, 12.0], "v": [4.0, 9.0]})
+    out = env.call(
+        "compare_means_summary",
+        {
+            "artifact_id": env.put(df),
+            "group_column": "g",
+            "n_column": "k",
+            "mean_column": "m",
+            "variance_column": "v",
+        },
+    )
+    assert isinstance(out, ToolResult), out
+    w = out.data["result"]["welch"]
+    se2 = 4 / 30 + 9 / 40
+    assert w["t"] == pytest.approx(-2 / se2**0.5) and w["mean_diff"] == pytest.approx(-2.0)
+    assert out.data["result"]["anova"] is None
+
+
+def test_compare_means_summary_errors_and_exclusions(env: Env) -> None:
+    ambiguous = pl.DataFrame({"g": ["x", "y"], "a": [1, 2], "b": [1.0, 2.0], "c": [1.0, 2.0]})
+    out = env.call("compare_means_summary", {"artifact_id": env.put(ambiguous)})
+    assert isinstance(out, ToolError) and out.code == "invalid_arguments"
+    both = env.call(
+        "compare_means_summary",
+        {"artifact_id": "x", "sd_column": "a", "variance_column": "b"},
+    )
+    assert isinstance(both, ToolError) and both.code == "invalid_arguments"
+    df = pl.DataFrame(
+        {
+            "g": ["a", "b", "c"],
+            "n": [50, 1, 60],
+            "mean": [1.0, 2.0, 3.0],
+            "sd": [1.0, None, 1.0],
+        }
+    )
+    out = env.call("compare_means_summary", {"artifact_id": env.put(df)})
+    assert isinstance(out, ToolResult), out
+    assert out.data["result"]["welch"] is not None  # 'b' excluded: n < 2
+    assert any("excluded" in w and "'b'" in w for w in out.data["interpretation_warnings"])
+    neg = df.with_columns(sd=pl.Series([1.0, 1.0, -1.0]))
+    bad = env.call("compare_means_summary", {"artifact_id": env.put(neg)})
+    assert isinstance(bad, ToolError) and bad.code == "invalid_data"
+    text = df.with_columns(n=pl.Series([1.5, 5.0, 5.0]))
+    frac = env.call("compare_means_summary", {"artifact_id": env.put(text)})
+    assert isinstance(frac, ToolError) and frac.code == "invalid_data"
+
+
+def test_proportion_test_per_group_rows(env: Env) -> None:
+    df = pl.DataFrame({"region": ["n", "s", "e"], "late": [30, 50, 70], "total": [100, 100, 100]})
+    args = {
+        "artifact_id": env.put(df),
+        "group_column": "region",
+        "successes_column": "late",
+        "n_column": "total",
+    }
+    out = env.call("proportion_test", args)
+    assert isinstance(out, ToolResult), out
+    h = out.data["homogeneity"]
+    assert out.data["result"] is None and h["chi2"] == pytest.approx(32.0) and h["df"] == 2
+    assert len(h["pairwise"]) == 3 and h["pairwise"][0]["p_adjusted"] is not None
+    two = env.call("proportion_test", {**args, "group_a": "n", "group_b": "e"})
+    assert isinstance(two, ToolResult), two
+    assert two.data["homogeneity"] is None and two.data["result"]["diff"] == pytest.approx(-0.4)
+    assert (two.data["group_a"], two.data["group_b"]) == ("n", "e")
+    one = env.call("proportion_test", {**args, "group_a": "n", "group_b": "nope"})
+    assert isinstance(one, ToolError) and one.code == "invalid_data"
+    bad = pl.DataFrame({"region": ["n", "s"], "late": [30, 150], "total": [100, 100]})
+    over = env.call("proportion_test", {**args, "artifact_id": env.put(bad)})
+    assert isinstance(over, ToolError) and over.code == "invalid_data"
+    mixed = env.call("proportion_test", {**args, "outcome": "late"})
+    assert isinstance(mixed, ToolError) and mixed.code == "invalid_arguments"
+    partial = env.call("proportion_test", {"artifact_id": "x", "group_column": "region"})
+    assert isinstance(partial, ToolError) and partial.code == "invalid_arguments"
+
+
+def test_adjust_p_values_tool_accepts_holm(env: Env) -> None:
+    out = env.call("adjust_p_values", {"p_values": [0.01, 0.04, 0.03], "method": "holm"})
+    assert isinstance(out, ToolResult), out
+    assert out.data["result"]["adjusted"] == pytest.approx([0.03, 0.06, 0.06])

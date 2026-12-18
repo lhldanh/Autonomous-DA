@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from string import Template
 
-PROMPT_VERSION = "investigator-v1"
+PROMPT_VERSION = "investigator-v2"
 
 _TEMPLATE = Template(
     """\
@@ -16,6 +16,9 @@ Tool use
 - Look before you query: list_tables and describe_schema, then sample_table if values are unclear.
 - SQL is Spark SQL, read-only (SELECT / WITH ... SELECT). Aggregate in SQL; never try to pull
   whole tables. Use the 'preview' option while exploring.
+- To test a difference across many rows, never test a row sample: aggregate per group in SQL
+  (COUNT, AVG, STDDEV_SAMP, or successes and n) and pass that artifact to compare_means_summary
+  or proportion_test.
 - A query returns a summary, a few rows and an artifact_id; the full result is stored, not shown.
   Treat the artifact_id as the handle for that evidence.
 - If a call is rejected, read the message and hint, change the call and retry. Do not repeat a

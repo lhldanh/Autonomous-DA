@@ -186,7 +186,7 @@ def test_llm_policy_with_a_fake_model(cases: list[ToolCase], registry) -> None:
             json.loads(line)["name"] for line in system.split("FUNCTIONS\n", 1)[1].splitlines()
         }
         assert listed == names
-    assert res.summary.max_menu_size <= 23
+    assert res.summary.max_menu_size <= 24
     assert res.summary.max_prompt_tokens is not None and res.summary.max_prompt_tokens < 3_500
 
 

@@ -107,7 +107,8 @@ def test_verifier_toolbox_is_read_only_data_tools(tool_env: ToolEnv) -> None:
         "chi_square",
         "adjust_p_values",
         "logistic_regression",
-        "proportion_test",
+        "mann_whitney",
+        "compare_means_summary",
         "mann_whitney",
     }
     assert all(s.side_effect is SideEffect.READ_ONLY for s in visible)
