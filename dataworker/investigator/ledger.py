@@ -86,19 +86,24 @@ def finding_id(run_id: str, call_id: str) -> str:
     return "f-" + hashlib.sha256(f"{run_id}:{call_id}".encode()).hexdigest()[:16]
 
 
-_NON_WORD = re.compile(r"[^\w.%-]+")
+_NON_WORD = re.compile(r"[^\w.%+-]+")
 
 
 def normalize_claim(claim: str) -> str:
     """The claim with case, punctuation and spacing folded away: two findings that say the same
     thing in the same words compare equal."""
-    return _NON_WORD.sub(" ", claim.lower()).strip()
+    # a sign is part of the number: "-5%" and "\u22125%" must not fold into "5%"
+    return _NON_WORD.sub(" ", claim.lower().replace("\u2212", "-")).strip()
 
 
-def duplicate_findings(findings: Iterable[Finding]) -> dict[str, str]:
+def duplicate_findings(
+    findings: Iterable[Finding], rejected: Collection[str] = ()
+) -> dict[str, str]:
     """Findings that restate an earlier one: same normalized claim, same evidence artifacts.
-    Maps the id of each superseded finding to the id of the newest one (kept). Findings with no
-    evidence (the orchestrator's `inconclusive` notes) are never merged."""
+    Maps the id of each superseded finding to the id of the newest one (kept; a rejected one
+    only stands for the group when every member was rejected, so a duplicate never hides the
+    finding that survived verification). Findings with no evidence (the orchestrator's
+    `inconclusive` notes) are never merged."""
     groups: dict[tuple[str, tuple[str, ...]], list[Finding]] = {}
     for f in findings:
         if not f.evidence_artifact_ids:
@@ -109,7 +114,8 @@ def duplicate_findings(findings: Iterable[Finding]) -> dict[str, str]:
     for group in groups.values():
         if len(group) < 2:
             continue
-        newest = max(enumerate(group), key=lambda p: (p[1].created_at, p[0]))[1]
+        pool = [p for p in enumerate(group) if p[1].id not in rejected] or list(enumerate(group))
+        newest = max(pool, key=lambda p: (p[1].created_at, p[0]))[1]
         out.update({f.id: newest.id for f in group if f.id != newest.id})
     return out
 
@@ -134,7 +140,7 @@ def superseded_findings(
     `inconclusive` findings and findings with no step are only ever merged by rule 1."""
     items = list(findings)
     out: dict[str, tuple[str, str]] = {
-        old: (kept, REASON_SAME_CLAIM) for old, kept in duplicate_findings(items).items()
+        old: (kept, REASON_SAME_CLAIM) for old, kept in duplicate_findings(items, rejected).items()
     }
     by_step: dict[str, list[Finding]] = {}
     for f in items:

@@ -19,5 +19,5 @@ def make_sandbox(backend: str, image: str, store: ArtifactStore) -> Sandbox | No
     if name in ("", "none"):
         return None
     if name == "docker":
-        return DockerSandbox(store, image=image or DEFAULT_IMAGE)
+        return DockerSandbox(store, image=image.strip() or DEFAULT_IMAGE)
     raise ValueError(f"unknown SANDBOX_BACKEND {backend!r} (use 'none' or 'docker')")

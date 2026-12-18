@@ -169,9 +169,16 @@ def test_cancel_stops_at_next_node(session_factory, pg_url):
 
 
 def test_cancel_pending_run_and_status_not_clobbered(session_factory):
-    mgr, _ = _mgr(session_factory)
+    mgr, sink = _mgr(session_factory)
     mgr.start_run("never started", run_id="pend")
     assert mgr.request_cancel("pend") is RunStatus.CANCELLED
+    # the run row is already `cancelled` when the events are written: the sink must still take them
+    assert [e.event_type.value for e in sink.list_events("pend")] == [
+        "cancel_requested",
+        "cancelled",
+    ]
+    assert mgr.request_cancel("pend") is RunStatus.CANCELLED
+    assert len(sink.list_events("pend")) == 2
 
 
 async def test_async_checkpointer_setup(pg_url):

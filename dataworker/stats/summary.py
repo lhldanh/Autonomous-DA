@@ -51,8 +51,12 @@ def f_sf(f: float, df1: float, df2: float) -> float:
 
 def welch_from_summary(a: GroupSummary, b: GroupSummary, confidence: float = 0.95) -> SummaryPair:
     """Welch's unequal-variance t-test of ``a`` minus ``b`` (two-sided), CI and Hedges' g."""
-    sea, seb = a.sd**2 / a.n, b.sd**2 / b.n
+    if not 0.0 < confidence < 1.0:
+        raise StatsError("confidence must be in (0, 1)")
+    sea, seb = a.sd * a.sd / a.n, b.sd * b.sd / b.n
     se2 = sea + seb
+    if not math.isfinite(se2):
+        raise StatsError(f"groups '{a.label}' and '{b.label}': the variance overflows")
     if se2 == 0:
         raise StatsError(
             f"groups '{a.label}' and '{b.label}' both have zero variance; the t statistic is "
@@ -62,7 +66,7 @@ def welch_from_summary(a: GroupSummary, b: GroupSummary, confidence: float = 0.9
     t = diff / math.sqrt(se2)
     df = se2**2 / (sea**2 / (a.n - 1) + seb**2 / (b.n - 1))
     half = t_ppf(0.5 + confidence / 2.0, df) * math.sqrt(se2)
-    sp2 = ((a.n - 1) * a.sd**2 + (b.n - 1) * b.sd**2) / (a.n + b.n - 2)
+    sp2 = ((a.n - 1) * a.sd * a.sd + (b.n - 1) * b.sd * b.sd) / (a.n + b.n - 2)
     g: float | None = None
     if sp2 > 0:
         correction = 1.0 - 3.0 / (4.0 * (a.n + b.n) - 9.0)  # Hedges' small-sample factor J
@@ -96,8 +100,11 @@ def welch_anova(groups: Sequence[GroupSummary]) -> WelchAnovaResult:
         raise StatsError("need at least 2 groups")
     if any(g.sd == 0 for g in groups):
         raise StatsError("a group has zero variance; Welch's ANOVA is undefined")
-    w = [g.n / g.sd**2 for g in groups]
+    var = [g.sd * g.sd for g in groups]  # (a power would raise on overflow)
+    w = [g.n / v if v > 0 else math.inf for g, v in zip(groups, var, strict=True)]
     total_w = sum(w)
+    if not all(math.isfinite(wi) and wi > 0 for wi in w) or not math.isfinite(total_w):
+        raise StatsError("a group variance under- or overflows; Welch's ANOVA is undefined")
     centre = sum(wi * g.mean for wi, g in zip(w, groups, strict=True)) / total_w
     a_term = sum((1.0 - wi / total_w) ** 2 / (g.n - 1) for wi, g in zip(w, groups, strict=True))
     numerator = sum(wi * (g.mean - centre) ** 2 for wi, g in zip(w, groups, strict=True)) / (k - 1)
@@ -107,7 +114,7 @@ def welch_anova(groups: Sequence[GroupSummary]) -> WelchAnovaResult:
     n_total = sum(g.n for g in groups)
     grand = sum(g.n * g.mean for g in groups) / n_total
     ssb = sum(g.n * (g.mean - grand) ** 2 for g in groups)
-    ssw = sum((g.n - 1) * g.sd**2 for g in groups)
+    ssw = sum((g.n - 1) * g.sd * g.sd for g in groups)
     msw = ssw / (n_total - k)
     sst = ssb + ssw
     return WelchAnovaResult(
@@ -128,6 +135,8 @@ def compare_means_summary(
     groups: Sequence[GroupSummary], confidence: float = 0.95
 ) -> MeansSummaryResult:
     """Welch t-test (2 groups) or Welch's ANOVA + Holm-adjusted pairwise Welch tests (3+)."""
+    if not 0.0 < confidence < 1.0:
+        raise StatsError("confidence must be in (0, 1)")
     labels = [g.label for g in groups]
     if len(set(labels)) != len(labels):
         raise StatsError("group labels must be unique (one row per group)")

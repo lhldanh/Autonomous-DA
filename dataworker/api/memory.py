@@ -65,6 +65,9 @@ class InMemoryRunManager(RunManager):
                 run.finished_at = datetime.now(UTC)
             status = run.status
         self._sink.emit(run_id, EventType.CANCEL_REQUESTED, idempotency_key="run:cancel_requested")
+        if status is RunStatus.CANCELLED:  # never started: nothing else will say it ended
+            self._close(run_id)
+            self._sink.emit(run_id, EventType.CANCELLED, idempotency_key="run:cancelled")
         return status
 
     def _mark(self, run_id: str, status: RunStatus, error: str | None = None) -> None:
@@ -74,7 +77,7 @@ class InMemoryRunManager(RunManager):
             if status is RunStatus.RUNNING:
                 if run.started_at is None:
                     run.started_at = now
-                if run.status is not RunStatus.CANCELLING:
+                if run.status not in (RunStatus.CANCELLING, RunStatus.CANCELLED):
                     run.status, run.error = status, error
             elif run.status is not RunStatus.CANCELLED:
                 run.status, run.error, run.finished_at = status, error, now
