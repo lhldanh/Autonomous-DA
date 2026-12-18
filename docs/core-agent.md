@@ -286,7 +286,7 @@ CLI trace (`python -m dataworker.cli trace <run_id>`) and as a "Tool result" row
 | `repair_attempt` | `tool_result` | `repair/loop.py`, `repair/python_repair.py` | index, class, error_code, outcome; sql_hash (SQL); tool, tokens, gate_class (Python) |
 | `repair_escalated` | `tool_result` | `repair/loop.py` | reason, class, attempts |
 | `verification` | `tool_result` | `verification/node.py` | finding_id, severity, l1, critic (verdict, reasons, caveats, guard, valid, prompt_version) |
-| `verifier` | `tool_result` | `verification/agent.py` | finding_id, severity, verdict, stop, reasons, differences, evidence_artifact_ids, agent_run_id, prompt_version, memory_veto |
+| `verifier` | `tool_result` | `verification/agent.py` | finding_id, severity, verdict, stop, reasons, differences, evidence_artifact_ids, agent_run_id, prompt_version, memory_veto, tokens_used, steps, sql_calls, call_tokens, tools_called, budget_tokens, budget_steps, wrapped_up, salvaged |
 | `memory_deprecation_proposed` | `tool_result` | `verification/memory_veto.py` | memory_id, finding_id, reason, workspace_id |
 | `memory_used` | `tool_result` | `memory/manager.py` | workspace_id, memories (id, kind, key, version) |
 | `memory_decision` | `tool_result` | `memory/manager.py` | action, workspace_id, outcome, reason, memory_kind, key, content_sha256, memory_id, detail, actor |
