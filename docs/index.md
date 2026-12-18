@@ -6,6 +6,7 @@ is really wired and measured). The project overview is the [README](../README.md
 
 ## Overview
 
+- [real-runs.md](real-runs.md): runs with the real model, outcomes, defects they exposed
 - [core-agent.md](core-agent.md): phase diagram, one orchestrated run, agent roles, generated flag and event-kind tables
 - [architecture.md](architecture.md): end-to-end data flow and component roles
 - [status.md](status.md): capability table: implemented, wired by default, tested offline, run on a real model
