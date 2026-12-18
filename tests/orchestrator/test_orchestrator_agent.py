@@ -569,3 +569,28 @@ def test_without_the_loop_execute_is_the_deterministic_scheduler() -> None:
         "fan_out_collected",
         "fan_out_started",
     }
+
+
+def _granted(steps: tuple[str, ...], request: int, max_tokens: int) -> int:
+    model = model_for(
+        say(
+            "go", call("spawn_investigation", {"step_id": "s1", "sub_budget_tokens": request}, "c")
+        ),
+        say("wait", call("collect_findings", {"all": True, "wait": "all"}, "c2")),
+        say("done"),
+        tokens=0,
+    )
+    h = Harness(steps, ok_runner, config=fast(), budgets=BudgetConfig(max_tokens=max_tokens))
+    wire(h, model)
+    h.fan.execute(h.state())
+    return next(
+        r.budget.max_tokens or 0 for r in h.investigators() if "s1" in r.brief["plan_step_ids"]
+    )
+
+
+def test_a_small_sub_budget_request_is_raised_to_the_floor_but_not_past_the_share() -> None:
+    assert FanOutConfig().floor_agent_tokens == 40_000
+    assert _granted(("s1",), 8_000, 400_000) == 40_000  # asked 8k, an investigation needs more
+    assert _granted(("s1",), 60_000, 400_000) == 60_000  # a bigger request is untouched
+    # 45k spendable / 3 ready steps = 15k: the floor never takes more than the equal share
+    assert _granted(("s1", "s2", "s3"), 3_000, 60_000) == 15_000

@@ -21,8 +21,15 @@ from dataworker.orchestrator.fanout import (
     carve_sub_budgets,
     share_timeout,
 )
-from dataworker.planning import Hypothesis, PlanStep, PlanTree, ReplanPolicy, StepStatus
+from dataworker.planning import (
+    Hypothesis,
+    PlanStep,
+    PlanTree,
+    ReplanPolicy,
+    StepStatus,
+)
 from dataworker.planning.models import HypothesisStatus
+from dataworker.planning.replan import count_replans
 from tests.orchestrator.test_fanout import RUN, Harness, finding_for, ok_runner, sid
 
 
@@ -260,7 +267,7 @@ def test_timeout_leaves_an_inconclusive_finding_and_siblings_finish() -> None:
     assert trigger_events(h) == ["step_failed"]
 
 
-def test_an_investigator_that_ran_out_of_budget_is_inconclusive_but_keeps_its_findings() -> None:
+def test_an_investigator_that_ran_out_of_budget_keeps_its_finding_and_no_inconclusive_one() -> None:
     def runner(brief: InvestigatorBrief, ctx: AgentContext) -> InvestigatorResult:
         return finding_for(ctx, sid(brief)).model_copy(update={"stop_reason": StopReason.STEP_CAP})
 
@@ -268,7 +275,7 @@ def test_an_investigator_that_ran_out_of_budget_is_inconclusive_but_keeps_its_fi
     result = h.fan.execute(h.state())
     assert [f.id for f in result.findings] == ["f-s1"]
     statuses = sorted(f.status for f in h.ledger.list(RUN))
-    assert statuses == ["inconclusive", "supported"]
+    assert statuses == ["supported"]
 
 
 def test_merged_findings_carry_the_step_and_a_usage_share() -> None:
@@ -416,3 +423,25 @@ def test_the_replan_after_no_finding_says_what_happened_not_finding_rejected() -
     assert "s1: investigator ended without recording a finding" in decision.reason
     assert decision.affected_step_ids == ["s1"] and decision.keep_findings
     assert trigger_events(h) == ["step_failed"]
+
+
+def test_a_step_stopped_on_budget_after_a_finding_never_triggers_step_failed() -> None:
+    def runner(brief: InvestigatorBrief, ctx: AgentContext) -> InvestigatorResult:
+        res = finding_for(ctx, sid(brief))
+        return res.model_copy(update={"stop_reason": StopReason.TOKEN_BUDGET})
+
+    h = Harness(("s1", "s2"), runner, policy=ReplanPolicy(max_step_attempts=1))
+    state = h.state()
+    result = h.fan.execute(state)
+    assert sorted(result.done_step_ids) == ["s1", "s2"]
+    assert verify_of(h)(state).verdict is not Verdict.REPLAN
+    assert trigger_events(h) == []
+    assert count_replans(h.plans.list_revisions(RUN)) == 0
+    tree = h.plans.get_current(RUN)
+    assert tree is not None and all(s.status is StepStatus.DONE for s in tree.steps)
+    assert all("stopped early: token_budget" in (s.caveat or "") for s in tree.steps)
+    stopped = [
+        e.payload for e in h.sink.list_events(RUN) if e.payload.get("kind") == "step_stopped_early"
+    ]
+    assert sorted(p["step_id"] for p in stopped) == ["s1", "s2"]
+    assert stopped[0]["stop_reason"] == "token_budget"

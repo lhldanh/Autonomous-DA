@@ -373,6 +373,10 @@ class OrchestratorSession:
             if args.sub_budget_tokens is not None
             else min(cfg.per_agent_max_tokens, share)
         )
+        if args.sub_budget_tokens is not None and grant < cfg.floor_agent_tokens:
+            # a request too small for 4-6 model calls: give it what a real investigation needs,
+            # but no more than its equal share of the pool (siblings still have to be paid)
+            grant = max(grant, min(cfg.floor_agent_tokens, cfg.per_agent_max_tokens, share))
         if grant < cfg.min_agent_tokens:
             raise self._refuse(
                 "budget_exceeded",
