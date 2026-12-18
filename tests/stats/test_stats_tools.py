@@ -218,3 +218,188 @@ def test_results_fit_gateway_cap(env: Env) -> None:
     )
     assert isinstance(out, ToolResult) and not out.truncated
     assert len(out.render()) < 4_000
+
+
+# -- logistic_regression / proportion_test / mann_whitney ------------------------------------------
+
+
+def _logit_df(n: int = 600, seed: int = 4) -> pl.DataFrame:
+    import math
+    import random
+
+    rng = random.Random(seed)
+    delay = [rng.gauss(10, 5) for _ in range(n)]
+    freight = [rng.gauss(20, 8) for _ in range(n)]
+    price = [rng.gauss(100, 40) for _ in range(n)]
+    score = []
+    for d, f in zip(delay, freight, strict=True):
+        p = 1 / (1 + math.exp(-(-2.0 + 0.2 * d + 0.01 * f)))
+        score.append(1 if rng.random() < p else 5)
+    return pl.DataFrame({"delay": delay, "freight": freight, "price": price, "score": score})
+
+
+def test_logistic_regression_threshold_outcome_ranks_factors(env: Env) -> None:
+    aid = env.put(_logit_df())
+    out = env.call(
+        "logistic_regression",
+        {
+            "artifact_id": aid,
+            "outcome": "score <= 2",
+            "predictors": ["delay", "freight", "price"],
+        },
+    )
+    assert isinstance(out, ToolResult), out
+    assert out.artifact_ids == [aid]
+    d = out.data
+    assert d["outcome"] == "score <= 2" and d["n_dropped_missing"] == 0
+    res = d["result"]
+    assert res["n"] == 600 and res["events"] + res["non_events"] == 600 and res["converged"]
+    assert res["standardized_effect"][0]["name"] == "delay"
+    assert res["auc"] > 0.6 and 0 < res["mcfadden_r2"] < 1
+    t = {x["name"]: x for x in res["terms"]}
+    assert t["delay"]["odds_ratio"] > 1 and t["delay"]["p_value"] < 0.001
+    assert res["interpretation_warnings"] == []  # listed once, at the top level
+    assert any("association" in w for w in d["interpretation_warnings"])
+
+
+def test_logistic_regression_bool_and_01_columns_nulls_and_standardize(env: Env) -> None:
+    df = _logit_df(300).with_columns(
+        (pl.col("score") <= 2).alias("bad"),
+        pl.when(pl.col("score") <= 2).then(1).otherwise(0).alias("bad01"),
+    )
+    df = df.with_columns(
+        pl.when(pl.int_range(pl.len()) < 5).then(None).otherwise(pl.col("delay")).alias("delay")
+    )
+    df = df.with_columns(
+        pl.when(pl.int_range(pl.len()) == 7).then(None).otherwise(pl.col("bad")).alias("bad")
+    )
+    aid = env.put(df)
+    a = env.call(
+        "logistic_regression",
+        {
+            "artifact_id": aid,
+            "outcome": "bad",
+            "predictors": ["delay", "price"],
+            "standardize": True,
+        },
+    )
+    b = env.call(
+        "logistic_regression",
+        {"artifact_id": aid, "outcome": "bad01", "predictors": ["delay", "price"]},
+    )
+    assert isinstance(a, ToolResult) and isinstance(b, ToolResult), (a, b)
+    assert a.data["n_dropped_missing"] == 6 and b.data["n_dropped_missing"] == 5
+    assert a.data["result"]["n"] == 294 and a.data["result"]["standardized"]
+    assert any("dropped" in w for w in a.data["interpretation_warnings"])
+
+
+def test_logistic_regression_errors(env: Env) -> None:
+    aid = env.put(_logit_df(100).with_columns(pl.lit("t").alias("txt")))
+    base = {"artifact_id": aid, "predictors": ["delay"]}
+    bad_col = env.call("logistic_regression", {**base, "outcome": "nope"})
+    assert isinstance(bad_col, ToolError) and bad_col.code == "unknown_column" and bad_col.hint
+    not_binary = env.call("logistic_regression", {**base, "outcome": "score"})
+    assert isinstance(not_binary, ToolError) and not_binary.code == "invalid_column_type"
+    assert "score <= 2" in (not_binary.hint or "")
+    leak = env.call(
+        "logistic_regression", {**base, "outcome": "delay > 10", "predictors": ["delay", "price"]}
+    )
+    assert isinstance(leak, ToolError) and leak.code == "invalid_arguments"
+    text = env.call("logistic_regression", {**base, "outcome": "score <= 2", "predictors": ["txt"]})
+    assert isinstance(text, ToolError) and text.code == "invalid_column_type"
+    many = env.call(
+        "logistic_regression",
+        {**base, "outcome": "score <= 2", "predictors": [f"c{i}" for i in range(13)]},
+    )
+    assert isinstance(many, ToolError) and many.code == "invalid_arguments"
+    one_class = env.call("logistic_regression", {**base, "outcome": "score <= 0"})
+    assert isinstance(one_class, ToolError) and one_class.code == "invalid_data"
+    assert isinstance(
+        env.call(
+            "logistic_regression",
+            {**base, "outcome": "score <= 2", "predictors": ["delay", "delay"]},
+        ),
+        ToolError,
+    )
+
+
+def test_logistic_regression_caps_rows_with_a_warning(env: Env, monkeypatch) -> None:
+    from dataworker.tools import stats_tools
+
+    monkeypatch.setattr(stats_tools, "MAX_LOGISTIC_ROWS", 200)
+    out = env.call(
+        "logistic_regression",
+        {"artifact_id": env.put(_logit_df(500)), "outcome": "score <= 2", "predictors": ["delay"]},
+    )
+    assert isinstance(out, ToolResult), out
+    assert out.data["result"]["n"] == 200
+    assert any("random sample of 200 of 500" in w for w in out.data["interpretation_warnings"])
+
+
+def test_proportion_test_counts_and_artifact_agree(env: Env) -> None:
+    counts = env.call(
+        "proportion_test", {"successes_a": 56, "n_a": 70, "successes_b": 48, "n_b": 80}
+    )
+    assert isinstance(counts, ToolResult), counts
+    assert counts.data["result"]["diff"] == pytest.approx(0.2)
+    assert counts.data["result"]["ci_low"] == pytest.approx(0.0524, abs=5e-5)
+    grp = ["late"] * 70 + ["ok"] * 80
+    bad = [1] * 56 + [0] * 14 + [1] * 48 + [0] * 32
+    aid = env.put(pl.DataFrame({"g": grp, "bad": bad, "s": [1 if b else 5 for b in bad]}))
+    art = env.call("proportion_test", {"artifact_id": aid, "outcome": "bad", "group_column": "g"})
+    assert isinstance(art, ToolResult), art
+    assert (art.data["group_a"], art.data["group_b"]) == ("late", "ok")  # sorted labels
+    # sorted: late first -> p_a = 56/70, p_b = 48/80, same as counts
+    assert art.data["result"]["z"] == pytest.approx(counts.data["result"]["z"])
+    spec = env.call(
+        "proportion_test",
+        {
+            "artifact_id": aid,
+            "outcome": "s <= 1",
+            "group_column": "g",
+            "group_a": "ok",
+            "group_b": "late",
+        },
+    )
+    assert isinstance(spec, ToolResult) and spec.data["result"]["diff"] == pytest.approx(-0.2)
+
+
+def test_proportion_test_argument_validation(env: Env) -> None:
+    for args in (
+        {},
+        {"successes_a": 1, "n_a": 5},
+        {"successes_a": 1, "n_a": 5, "successes_b": 2, "n_b": 5, "artifact_id": "x"},
+        {"artifact_id": "x", "outcome": "bad"},
+    ):
+        out = env.call("proportion_test", args)
+        assert isinstance(out, ToolError) and out.code == "invalid_arguments", args
+    over = env.call("proportion_test", {"successes_a": 9, "n_a": 5, "successes_b": 2, "n_b": 5})
+    assert isinstance(over, ToolError) and over.code == "invalid_data"
+
+
+def test_mann_whitney_tool_hand_checked(env: Env) -> None:
+    df = pl.DataFrame({"v": [1.0, 2.0, 3.0, 4.0, 5.0, 6.0], "g": ["a"] * 3 + ["b"] * 3})
+    out = env.call(
+        "mann_whitney", {"artifact_id": env.put(df), "value_column": "v", "group_column": "g"}
+    )
+    assert isinstance(out, ToolResult), out
+    d = out.data
+    assert d["result"]["u"] == 0 and d["result"]["rank_biserial"] == -1
+    assert d["common_language_effect"] == 0 and (d["median_a"], d["median_b"]) == (2.0, 5.0)
+    # ties: a = [1, 2, 2] vs b = [2, 3, 3]
+    df2 = pl.DataFrame({"v": [1, 2, 2, 2, 3, 3], "g": ["a"] * 3 + ["b"] * 3})
+    t = env.call(
+        "mann_whitney", {"artifact_id": env.put(df2), "value_column": "v", "group_column": "g"}
+    )
+    assert isinstance(t, ToolResult)
+    # pairs (a,b): 1<2,1<3,1<3 | 2=2,2<3,2<3 | 2=2,2<3,2<3 -> wins 0, ties 2 -> CL = 1/9
+    assert t.data["common_language_effect"] == pytest.approx(1 / 9)
+    assert t.data["result"]["n_tied_values"] == 5
+    assert any("normal approximation" in w for w in t.data["interpretation_warnings"])
+
+
+def test_new_stats_tools_are_investigator_and_verifier_only(env: Env) -> None:
+    for tool in ("logistic_regression", "proportion_test", "mann_whitney"):
+        assert tool in TOOL_NAMES and stats_call_limits()[tool] == 20
+        out = env.call(tool, {}, agent=Agent.REPORTER, phase=Phase.REPORT)
+        assert isinstance(out, ToolError) and out.code == "not_allowed", tool

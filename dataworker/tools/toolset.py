@@ -95,6 +95,9 @@ ALLOWLIST: dict[str, Allow] = {
     "compare_groups": _ALL_STATS,
     "chi_square": _ALL_STATS,
     "adjust_p_values": _ALL_STATS,
+    "logistic_regression": _ALL_STATS,
+    "proportion_test": _ALL_STATS,
+    "mann_whitney": _ALL_STATS,
     # reporting
     "record_finding": _a((INV,), (EXE,)),
     "cite_evidence": _a((INV, VER, REP), (EXE, VFY, RPT)),
@@ -140,6 +143,9 @@ TOOL_CALL_LIMITS: dict[str, int] = {
     "compare_groups": 20,
     "chi_square": 20,
     "adjust_p_values": 20,
+    "logistic_regression": 20,
+    "proportion_test": 20,
+    "mann_whitney": 20,
     "record_finding": 20,
     "cite_evidence": 20,
 }
@@ -162,7 +168,7 @@ ORCHESTRATOR_CALL_LIMITS: dict[str, int] = {
 
 AGENT_ORDER = (PLN, INV, VER, REP)
 PHASE_ORDER = (UND, CLA, EXP, PLA, EXE, VFY, RPT)
-MAX_MENU = 20  # no (agent, phase) may be offered more tools than this
+MAX_MENU = 23  # no (agent, phase) may be offered more tools than this
 
 
 class ToolsetError(ValueError):

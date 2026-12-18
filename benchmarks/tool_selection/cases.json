@@ -643,6 +643,60 @@
         "execute_sql",
         "preview_artifact"
       ]
+    },
+    {
+      "id": "ts-35",
+      "role": "investigator",
+      "phase": "execute",
+      "situation": "Fit a model predicting whether an order gets a review score of 1-2 from delay, freight, price and item count, and report which factors matter most. Artifact art-50 has all the columns.",
+      "acceptable_first": [
+        "logistic_regression"
+      ],
+      "trajectory": [
+        "logistic_regression"
+      ],
+      "alt_trajectories": [],
+      "forbidden": [
+        "correlation",
+        "linear_regression",
+        "execute_python"
+      ]
+    },
+    {
+      "id": "ts-36",
+      "role": "investigator",
+      "phase": "execute",
+      "situation": "Is the share of late deliveries different between SP and RJ? Artifact art-51 has a 0/1 is_late column and a state column.",
+      "acceptable_first": [
+        "proportion_test"
+      ],
+      "trajectory": [
+        "proportion_test"
+      ],
+      "alt_trajectories": [],
+      "forbidden": [
+        "chi_square",
+        "compare_groups",
+        "execute_python"
+      ]
+    },
+    {
+      "id": "ts-37",
+      "role": "investigator",
+      "phase": "execute",
+      "situation": "Review scores are skewed ordinal 1-5; run a non-parametric rank-sum test of review_score between late and on-time orders in artifact art-52.",
+      "acceptable_first": [
+        "mann_whitney"
+      ],
+      "trajectory": [
+        "mann_whitney"
+      ],
+      "alt_trajectories": [],
+      "forbidden": [
+        "compare_groups",
+        "correlation",
+        "execute_python"
+      ]
     }
   ]
 }

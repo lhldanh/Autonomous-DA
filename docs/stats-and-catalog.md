@@ -32,13 +32,26 @@ property tests (symmetry, affine invariance, monotone CDF, `I_x(a,b)+I_{1-x}(b,a
 calibration of the p-values by simulation, BH <= Bonferroni).
 
 **Tools** (toolbox `stats`): `describe_data`, `correlation`, `linear_regression`, `compare_groups`,
-`chi_square`, `adjust_p_values`. Arguments name an `artifact_id` plus column names; the artifact
+`chi_square`, `adjust_p_values`, `logistic_regression`, `proportion_test`, `mann_whitney`. Arguments name an `artifact_id` plus column names; the artifact
 is resolved by `ArtifactStore` (strict id pattern, never a path) and read with polars in-process:
 no sandbox, no writes. Phases `explore/execute/verify`, agents `investigator` and `verifier`,
 cost `cheap`. At most 200,000 rows are read; a truncated source artifact adds a warning. Budget:
 the gateway's per-tool call limits apply; `stats_call_limits(n)` returns a dict to merge into
 `ToolBudget.max_calls_per_tool`. Data problems (constant column, too few rows, non-numeric
 column) come back as repairable `ToolError`s with hints, not exceptions.
+
+`logistic_regression` (`dataworker/stats/models.py`) fits a binary outcome (0/1 or boolean column,
+or a threshold spec such as `review_score <= 2`) on 1 to 12 numeric predictors by Newton-Raphson
+(pure Python, standardized internally). It returns coefficients, SEs, Wald z/p, odds ratios with
+95% CI, AUC (rank based), McFadden R^2, convergence info and `standardized_effect`: predictors
+ranked by log-odds per 1 SD, the honest answer to "which factors matter most". It warns on
+separation, fewer than 10 events per predictor, correlated predictors and dropped rows; above
+100,000 usable rows it fits a seeded random sample. `proportion_test` is the pooled two-sample
+z-test with a Newcombe hybrid-score CI for the difference (counts, or a 0/1 outcome by group).
+`mann_whitney` is the rank-sum test (normal approximation, tie-corrected variance) with
+rank-biserial and common-language effect sizes and medians. Verified against the closed-form
+2x2 logistic fit (`b1 = ln(ad/bc)`, `SE = sqrt(1/a+1/b+1/c+1/d)`), score equations, simulation
+recovery and the Newcombe (1998) worked example.
 
 Limits: p-values are asymptotic approximations (small n warns); no exact tests, no paired tests,
 no multi-group ANOVA; `compare_groups` compares two groups per call.
