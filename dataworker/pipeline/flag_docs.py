@@ -222,7 +222,7 @@ EVENTS: tuple[EventDoc, ...] = (
         "dataworker.pipeline.events:EVENT_FINDING_DEDUPLICATED",
         TR,
         "pipeline/nodes.py",
-        "dropped, kept",
+        "dropped, kept, reason",
     ),
     _e(
         "dataworker.pipeline.events:EVENT_FINAL_REPORT",

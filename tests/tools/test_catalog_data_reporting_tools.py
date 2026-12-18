@@ -282,6 +282,7 @@ def test_record_finding_rejects_bad_evidence(ts: Toolset) -> None:
         ts.call("record_finding", {**base, "confidence": "high", "evidence_artifact_ids": [capped]})
     )
     assert e.code == "invalid_arguments" and "caveat" in (e.hint or "")
+    assert "use medium or low, or re-run without LIMIT" in e.message  # the fix in one clause
     ok = ts.ok("record_finding", {**base, "evidence_artifact_ids": [capped]}).data
     assert ok["warnings"]
     assert not ts.registry.get("record_finding").allows(Agent.VERIFIER, Phase.VERIFY)
@@ -317,3 +318,36 @@ def test_execute_python_is_not_registered_without_a_sandbox() -> None:
     assert "execute_python" not in names
     assert {"correlation", "compare_groups", "describe_data"} <= names  # in-process stats stay
     assert "execute_python" in {s.name for s in Toolset().registry.list()}
+
+
+def test_record_finding_shortens_a_long_claim_instead_of_failing(ts: Toolset) -> None:
+    # b1_1: a claim over 300 characters failed validation and cost a turn (and a step)
+    aid = ts.sql()
+    long_claim = (
+        "Among delivered orders AL had the highest late share at 23.93 percent. "
+        + "The comparison covers every state with both delivery timestamps present. " * 6
+    )
+    assert len(long_claim) > 300
+    spec = ts.registry.get("record_finding")
+    assert spec.args_model.model_json_schema()["properties"]["claim"]["maxLength"] == 300
+    res = ts.ok(
+        "record_finding",
+        {"claim": long_claim, "evidence_artifact_ids": [aid], "confidence": "medium"},
+    ).data
+    assert len(res["claim"]) <= 300 and res["claim"].endswith(".")
+    assert res["claim"].startswith("Among delivered orders AL")
+    assert any("shortened" in w for w in res["warnings"])
+    assert ts.ledger.list("run-t")[-1].claim == res["claim"]
+    too_long = ts.call(
+        "record_finding",
+        {"claim": "x" * 1300, "evidence_artifact_ids": [aid], "confidence": "low"},
+    )
+    assert isinstance(too_long, ToolError)  # beyond the accepted 1200 it is still refused
+
+
+def test_shorten_claim_without_a_sentence_end_uses_an_ellipsis() -> None:
+    from dataworker.tools.reporting_tools import shorten_claim
+
+    out = shorten_claim("word " * 100)
+    assert len(out) <= 300 and out.endswith("\u2026")
+    assert shorten_claim("Short claim here.") == "Short claim here."

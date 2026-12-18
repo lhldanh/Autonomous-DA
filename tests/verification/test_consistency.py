@@ -91,6 +91,13 @@ def test_unbounded_ratio_column_is_exempt() -> None:
     assert sev(rep, CHECK_RATIO) is P
 
 
+def test_count_column_that_mentions_a_rate_is_not_a_share() -> None:
+    # b1_5: 'min_rate_orders' (the order count needed to rate a seller) reached 200 and failed
+    rep = run("Rates were rated over 429 sellers.", {"min_rate_orders": [200, 200], "n": [1, 2]})
+    assert sev(rep, CHECK_RATIO) is P
+    assert sev(run("x", {"late_rate": [250.0]}), CHECK_RATIO) is F
+
+
 # ------------------------------------------------------------------------------ near miss
 
 

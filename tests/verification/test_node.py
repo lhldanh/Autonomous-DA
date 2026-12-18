@@ -109,6 +109,31 @@ def test_warnings_pass_but_are_in_the_event(env: Env) -> None:
     assert ev.payload["severity"] == "warn" and ev.payload["l1"][0]["name"] == "row_count"
 
 
+def test_real_run_per_state_late_share_is_not_rejected(env: Env) -> None:
+    # b1_3: a per-state late share summed to 282% and sent the run into retry rounds
+    env.add(
+        "AL had the highest late share, 23.9% (95 of 397 delivered orders)",
+        {
+            "state": ["AL", "MA", "PI"],
+            "orders": [397, 717, 476],
+            "late_orders": [95, 141, 76],
+            "late_share": [23.9, 19.7, 16.0],
+        },
+    )
+    assert env.node()(env.state()).verdict is Verdict.PASS
+
+
+def test_ambiguous_share_sum_is_a_warning_and_never_a_retry(env: Env) -> None:
+    env.add(
+        "Shares were 70% and 60%",
+        {"state": ["SP", "RJ"], "year": ["2017", "2017"], "share": [70.0, 60.0]},
+    )
+    res = env.node()(env.state())
+    assert res.verdict is Verdict.PASS
+    (ev,) = env.sink.list_events(RUN)
+    assert ev.payload["severity"] == "warn"
+
+
 def test_fixable_failure_retries_execute(env: Env) -> None:
     env.add("There were 9,500 orders", {"n": [9406]})  # claimed number not in the artifact
     res = env.node()(env.state())

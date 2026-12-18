@@ -7,6 +7,7 @@ the calling run; nothing is resolved from paths.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Collection
 from typing import Literal
 
@@ -35,13 +36,29 @@ from dataworker.tools.results import ToolHandlerError
 from dataworker.tools.spec import Agent, CostClass, SideEffect, ToolCallContext, ToolSpec
 
 TOOLBOX = "reporting"
+CLAIM_ACCEPT_MAX = 1200  # accepted; the model is told MAX_CLAIM and a longer claim is shortened
+
+
+def shorten_claim(claim: str, limit: int = MAX_CLAIM) -> str:
+    """The claim cut to `limit` characters at a sentence end (else at a word, with an ellipsis)."""
+    text = " ".join(claim.split())
+    if len(text) <= limit:
+        return text
+    head = text[:limit]
+    ends = [m.end() for m in re.finditer(r"[.!?](?=\s|$)", head)]
+    if ends and ends[-1] >= limit // 3:
+        return head[: ends[-1]].rstrip()
+    cut = head[: limit - 1].rsplit(" ", 1)[0] if " " in head else head[: limit - 1]
+    return cut.rstrip(" ,;:-") + "\u2026"
 
 
 class RecordFindingArgs(StrictArgs):
     claim: str = Field(
         min_length=10,
-        max_length=MAX_CLAIM,
-        description="One self-contained sentence stating the result, with its number and scope.",
+        max_length=CLAIM_ACCEPT_MAX,
+        description="One self-contained sentence stating the result, with its number and scope "
+        f"(at most {MAX_CLAIM} characters).",
+        json_schema_extra={"maxLength": MAX_CLAIM},  # the model sees 300; longer is shortened
     )
     evidence_artifact_ids: list[ArtifactId] = Field(
         min_length=1,
@@ -122,6 +139,13 @@ def register_reporting_tools(
             if access.provenance(ctx.run_id, aid).truncated  # raises not_found, repairable
         ]
         warnings = []
+        claim = shorten_claim(args.claim)
+        if claim != " ".join(args.claim.split()):
+            warnings.append(
+                f"claim was {len(args.claim)} characters; stored shortened to {len(claim)} "
+                f"(the limit is {MAX_CLAIM}): put the main number and scope first and keep "
+                "claims short, one result per record_finding"
+            )
         if capped:
             warnings.append(
                 f"{len(capped)} evidence artifact(s) are capped subsets of their query result"
@@ -129,10 +153,10 @@ def register_reporting_tools(
             if args.confidence == "high":
                 raise ToolHandlerError(
                     "invalid_arguments",
-                    "confidence 'high' is not allowed when evidence is a capped subset.",
+                    "confidence 'high' is not allowed when evidence is a capped subset: use "
+                    "medium or low, or re-run without LIMIT (aggregate in SQL so it fits the cap).",
                     repairable=True,
-                    hint="Use 'medium' and state the cap in `caveat`, or re-run the query "
-                    "so that it fits the cap (aggregate in SQL).",
+                    hint="Retry with confidence 'medium' and state the cap in `caveat`.",
                 )
         memory_ids, suggestions, mem_warnings = resolve_finding_memory(
             args.memory_ids, args.memory_suggestions, brief_memory_ids
@@ -143,7 +167,7 @@ def register_reporting_tools(
             Finding(
                 id=fid,
                 run_id=ctx.run_id,
-                claim=args.claim,
+                claim=claim,
                 evidence_artifact_ids=args.evidence_artifact_ids,
                 caveat=args.caveat,
                 confidence=args.confidence,
@@ -155,7 +179,7 @@ def register_reporting_tools(
         )
         return RecordFindingResult(
             finding_id=fid,
-            claim=args.claim,
+            claim=claim,
             recorded=added,
             findings_in_run=len(ledger.list(ctx.run_id)),
             warnings=warnings,

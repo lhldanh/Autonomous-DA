@@ -12,6 +12,7 @@ from dataworker.investigator.ledger import (
     InMemoryFindingsLedger,
     duplicate_findings,
     normalize_claim,
+    superseded_findings,
 )
 from dataworker.orchestrator import BudgetReason, FindingRef, GraphState
 from dataworker.orchestrator.report import build_final_report, build_partial_report
@@ -78,7 +79,9 @@ def test_pipeline_deduplicates_logs_and_is_idempotent() -> None:
     ):
         ledger.add(f)
     sink = InMemoryEventSink()
-    fake = SimpleNamespace(p=SimpleNamespace(run_id="r", ledger=ledger, sink=sink))
+    fake = SimpleNamespace(
+        p=SimpleNamespace(run_id="r", ledger=ledger, sink=sink), _rejected_ids=set()
+    )
     state = GraphState(
         objective="o", findings=[FindingRef(id=i, claim=CLAIM) for i in ("f-6473", "f-2e81")]
     )
@@ -93,13 +96,67 @@ def test_pipeline_deduplicates_logs_and_is_idempotent() -> None:
         "kind": EVENT_FINDING_DEDUPLICATED,
         "dropped": "f-6473",
         "kept": "f-2e81",
+        "reason": "same_claim",
     }
     assert len({e["dropped"] for e in events}) == 1
 
 
 def test_a_finding_missing_from_the_ledger_does_not_break_the_report() -> None:
     fake = SimpleNamespace(
-        p=SimpleNamespace(run_id="r", ledger=InMemoryFindingsLedger(), sink=InMemoryEventSink())
+        p=SimpleNamespace(run_id="r", ledger=InMemoryFindingsLedger(), sink=InMemoryEventSink()),
+        _rejected_ids=set(),
     )
     state = GraphState(objective="o", findings=[FindingRef(id="f-gone", claim=CLAIM)])
     assert PipelineNodes._deduplicate(fake, state) == set()  # type: ignore[arg-type]
+
+
+def stepped(fid: str, claim: str, step: str | None, minutes: int, art: str = "art-1") -> Finding:
+    return fnd(fid, claim, [art], minutes).model_copy(update={"step_id": step})
+
+
+def test_per_step_only_the_latest_non_rejected_finding_stands() -> None:
+    # b1_3: the same step answered in other words in every retry round
+    f1 = stepped("f1", "AL has the highest late share, 23.9%", "r2.s1", 0, "art-a")
+    f2 = stepped("f2", "State AL is worst: 95 of 397 late", "r2.s1", 5, "art-b")
+    f3 = stepped("f3", "Worst delivery: AL (23.93% late)", "r2.s1", 9, "art-c")
+    other = stepped("g1", "Gap is significant", "r2.s2", 3, "art-d")
+    assert superseded_findings([f1, f2, f3, other]) == {
+        "f1": ("f3", "step_superseded"),
+        "f2": ("f3", "step_superseded"),
+    }
+    # the newest one was rejected: the newest non-rejected one stands, rejected ones are dropped
+    assert superseded_findings([f1, f2, f3, other], {"f3"}) == {
+        "f1": ("f2", "step_superseded"),
+        "f3": ("f2", "step_rejected"),
+    }
+    # every finding of the step rejected: the newest stays so the step is not lost
+    got = superseded_findings([f1, f2], {"f1", "f2"})
+    assert got == {"f1": ("f2", "step_rejected")}
+
+
+def test_findings_without_a_step_or_inconclusive_are_not_merged_by_step() -> None:
+    a, b = stepped("a", "One 1", None, 0, "x"), stepped("b", "Two 2", None, 1, "y")
+    assert superseded_findings([a, b]) == {}
+    n = fnd("n", ev=[]).model_copy(update={"step_id": "s"})
+    assert superseded_findings([n, stepped("c", "Three 3", "s", 2)]) == {}
+
+
+def test_pipeline_logs_the_step_reason_and_hides_rejected() -> None:
+    ledger = InMemoryFindingsLedger()
+    for f in (
+        stepped("f-a", "AL is worst at 23.9%", "s1", 0, "a1"),
+        stepped("f-b", "Worst is AL, 23.93% late", "s1", 4, "a2"),
+    ):
+        ledger.add(f)
+    sink = InMemoryEventSink()
+    fake = SimpleNamespace(
+        p=SimpleNamespace(run_id="r", ledger=ledger, sink=sink), _rejected_ids={"f-b"}
+    )
+    state = GraphState(objective="o", findings=[FindingRef(id=i, claim=i) for i in ("f-a", "f-b")])
+    assert PipelineNodes._deduplicate(fake, state) == {"f-b"}  # type: ignore[arg-type]
+    (ev,) = [
+        e.payload
+        for e in sink.list_events("r")
+        if e.payload.get("kind") == EVENT_FINDING_DEDUPLICATED
+    ]
+    assert ev["reason"] == "step_rejected" and ev["kept"] == "f-a"
