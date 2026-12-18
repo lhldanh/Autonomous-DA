@@ -376,3 +376,16 @@ def test_prompt_stats_tools_exist_in_the_registry() -> None:
 
     names = {s.name for s in Toolset().registry.list(agent=Agent.INVESTIGATOR, phase=Phase.EXECUTE)}
     assert set(STATS_TOOLS) <= names
+
+
+def test_planner_prompt_prefers_the_simplest_query_and_forbids_hand_built_statistics() -> None:
+    """plan-v4: b11_1 asked for 'linear_regression with controls' and an interaction model for a
+    'does it differ by category' question and the investigator could not run them."""
+    from dataworker.planning.prompts import PROMPT_VERSION, system_prompt
+
+    text = " ".join(system_prompt(6, 3).split())
+    assert PROMPT_VERSION == "plan-v4"
+    assert "simplest query" in text and "quantify the effect" in text
+    assert "control or adjust" in text and "ONE predictor and no controls" in text
+    assert "one SQL aggregate per group" in text and "compare_means_summary" in text
+    assert "never ask the investigator to build sufficient statistics" in text

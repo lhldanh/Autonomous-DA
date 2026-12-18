@@ -530,6 +530,8 @@ def test_model_requested_without_a_model_step_is_flagged_high() -> None:
         "Why did revenue fall after March?",
         "What drives order cancellations?",
         "Average review score by state",
+        "Do late deliveries lower customer review scores? Quantify the effect and check whether "
+        "it differs by product category.",
     ],
 )
 def test_model_check_ignores_objectives_that_ask_for_no_model(objective: str) -> None:
@@ -594,3 +596,11 @@ def test_replan_duplicates_include_hypotheses_of_the_same_round() -> None:
         steps=[step("r2.s1", "r2.h1"), step("r2.s2", "r2.h2")],
     )
     assert [i.ref for i in replan_duplicates(tree, [])] == ["r2.h1~r2.h2"]
+
+
+def test_llm_critic_prompt_does_not_push_for_causal_designs_or_models() -> None:
+    from dataworker.planning.critique import critic_messages
+
+    system = str(critic_messages("o", sound_tree(), "orders(order_id)")[0].content)
+    assert "Do not ask for a causal design" in system and "quantify" in system
+    assert "never report one as missing" in system

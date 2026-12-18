@@ -10,7 +10,7 @@ from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, System
 from dataworker.orchestrator.state import FindingRef
 from dataworker.planning.models import PlanTree, StepStatus, render_for_prompt
 
-PROMPT_VERSION = "plan-v3"
+PROMPT_VERSION = "plan-v4"
 
 MAX_OBJECTIVE_CHARS = 2_000
 MAX_METRICS_CHARS = 3_000
@@ -26,6 +26,7 @@ STATS_TOOLS: tuple[str, ...] = (
     "compare_groups",
     "chi_square",
     "proportion_test",
+    "compare_means_summary",
     "mann_whitney",
     "linear_regression",
     "logistic_regression",
@@ -34,10 +35,15 @@ STATS_TOOLS: tuple[str, ...] = (
 CAPABILITIES = (
     "a step may also use the statistics tools "
     + ", ".join(STATS_TOOLS)
-    + " (and a python sandbox when enabled). If the objective asks to fit or predict with a "
-    "model, which factors matter, or a significance test, write that step to use one, e.g. "
-    "'fit logistic_regression of low_review on delay, freight, price'. No SQL correlations "
-    "instead of a requested model."
+    + " (and a python sandbox when enabled). Use the simplest query that answers: a SQL "
+    "aggregate or difference of averages answers 'does X lower Y' and 'quantify the effect'. "
+    "Plan a model (logistic_regression, or linear_regression with ONE predictor and no controls) "
+    "only when the objective asks to fit, predict, control or adjust, or which factors matter, "
+    "e.g. 'fit logistic_regression of low_review on delay, freight, price'. 'Differs by group' = "
+    "one SQL aggregate per group (count, average, standard deviation), then "
+    "compare_means_summary or proportion_test on it (adjust_p_values for several). Statistics "
+    "tools read a capped row sample: never ask the investigator to build sufficient statistics "
+    "by hand. No SQL correlations instead of a requested model."
 )
 
 _SYSTEM = Template(

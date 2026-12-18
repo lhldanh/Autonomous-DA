@@ -121,8 +121,8 @@ All numbers at K=4 (seed tables; v2 adds at most 2 bridge tables like v1).
 
 | variant | tbl recall | tbl precision | col recall | col precision | tables/slice | columns/slice | tokens/slice |
 |---|---|---|---|---|---|---|---|
-| v1 (olist synonyms) | 1.00 | 0.52 | 1.00 | 0.17 | 3.4 | 13.4 | 638 |
-| v1 (no synonyms) | 0.96 | 0.55 | 0.98 | 0.18 | 3.4 | 13.4 | 623 |
+| v1 (olist synonyms) | 1.00 | 0.52 | 1.00 | 0.17 | 3.4 | 13.4 | 646 |
+| v1 (no synonyms) | 0.96 | 0.55 | 0.98 | 0.19 | 3.4 | 13.4 | 630 |
 | v2 (generic synonyms) | 0.96 | 0.90 | 0.98 | 0.44 | 1.8 | 5.7 | 314 |
 | v2 (+ olist synonyms) | 1.00 | 0.86 | 1.00 | 0.39 | 1.9 | 6.2 | 350 |
 
@@ -139,8 +139,8 @@ All numbers at K=4 (seed tables; v2 adds at most 2 bridge tables like v1).
 
 | variant | tbl recall | tbl precision | col recall | col precision | tables/slice | columns/slice | tokens/slice |
 |---|---|---|---|---|---|---|---|
-| v1 (olist synonyms) | 0.99 | 0.54 | 0.91 | 0.18 | 3.6 | 15.3 | 724 |
-| v1 (no synonyms) | 0.99 | 0.56 | 0.88 | 0.19 | 3.5 | 14.6 | 695 |
+| v1 (olist synonyms) | 0.99 | 0.54 | 0.91 | 0.18 | 3.6 | 15.4 | 733 |
+| v1 (no synonyms) | 0.99 | 0.55 | 0.88 | 0.19 | 3.6 | 14.9 | 718 |
 | v2 (generic synonyms) | 1.00 | 0.76 | 0.99 | 0.36 | 2.6 | 9.1 | 534 |
 | v2 (+ olist synonyms) | 1.00 | 0.78 | 0.99 | 0.36 | 2.6 | 9.1 | 528 |
 
@@ -156,8 +156,8 @@ All numbers at K=4 (seed tables; v2 adds at most 2 bridge tables like v1).
 
 | variant | tbl recall | tbl precision | col recall | col precision | tables/slice | columns/slice | tokens/slice |
 |---|---|---|---|---|---|---|---|
-| v1 (olist synonyms) | 1.00 | 0.60 | 0.96 | 0.18 | 3.3 | 13.5 | 621 |
-| v1 (no synonyms) | 1.00 | 0.53 | 0.93 | 0.16 | 3.7 | 13.6 | 643 |
+| v1 (olist synonyms) | 1.00 | 0.58 | 0.96 | 0.18 | 3.5 | 13.9 | 660 |
+| v1 (no synonyms) | 1.00 | 0.51 | 0.93 | 0.15 | 3.8 | 14.0 | 682 |
 | v2 (generic synonyms) | 1.00 | 0.72 | 1.00 | 0.32 | 2.8 | 8.7 | 497 |
 | v2 (+ olist synonyms) | 0.94 | 0.71 | 0.97 | 0.33 | 2.5 | 7.9 | 444 |
 

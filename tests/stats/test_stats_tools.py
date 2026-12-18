@@ -516,3 +516,29 @@ def test_adjust_p_values_tool_accepts_holm(env: Env) -> None:
     out = env.call("adjust_p_values", {"p_values": [0.01, 0.04, 0.03], "method": "holm"})
     assert isinstance(out, ToolResult), out
     assert out.data["result"]["adjusted"] == pytest.approx([0.03, 0.06, 0.06])
+
+
+@pytest.mark.parametrize("tool", ["linear_regression", "logistic_regression"])
+def test_row_regressions_describe_the_row_cap_and_point_to_sql_aggregation(tool: str) -> None:
+    """A regression reads the artifact's (capped) rows: the retrieved description must say so and
+    name the aggregate-in-SQL route (the b11_1 investigator fetched a 10k sample instead)."""
+    from dataworker.orchestrator.phases import Phase
+    from dataworker.tools import Agent
+    from tests.tools.toolset_env import Toolset
+
+    specs = {
+        s.name: s for s in Toolset().registry.list(agent=Agent.INVESTIGATOR, phase=Phase.EXECUTE)
+    }
+    text = specs[tool].description
+    assert "capped" in text and "aggregate in SQL" in text
+    assert ("compare_means_summary" if tool == "linear_regression" else "proportion_test") in text
+
+
+def test_capped_artifact_warning_tells_to_aggregate_in_sql(env: Env) -> None:
+    out = env.call(
+        "linear_regression",
+        {"artifact_id": env.put(DF, truncated=True), "x": "x", "y": "y"},
+    )
+    assert isinstance(out, ToolResult), out
+    warns = " ".join(out.data["interpretation_warnings"])
+    assert "capped subset" in warns and "Aggregate in SQL" in warns

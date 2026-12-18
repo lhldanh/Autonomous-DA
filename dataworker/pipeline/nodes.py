@@ -497,7 +497,7 @@ class PipelineNodes:
             out = p.plan_critiquer.run(
                 tree,
                 state.objective,
-                schema_summary=schema,
+                schema_summary=p.table_list(),  # every table; the full DDL is cut at the cap
                 metrics_text=self.metrics_text(state),
                 schema_slice=schema,
             )
