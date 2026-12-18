@@ -136,6 +136,7 @@ uses `LLM_MODEL` exactly as before**.
 | `LLM_MODEL_PLANNER` | `plan`, `planner`, `plan_critic`, `clarifier` |
 | `LLM_MODEL_INVESTIGATOR` | `investigator*`, `text2sql` (SQL generation) |
 | `LLM_MODEL_ORCHESTRATOR` | `reflect`, `reporter`, `orchestrator` |
+| `LLM_MODEL_SYNTHESIZER` | `synthesizer` (falls back to `LLM_MODEL_ORCHESTRATOR`, then `LLM_MODEL`) |
 | `LLM_MODEL_VERIFIER` | `verifier*`, `critic`, `fault_critic`, `eval_judge` |
 
 Any other label (`probe`, `naive_text2sql`, `tool_selection`, ...) is the `default` tier: `LLM_MODEL`.

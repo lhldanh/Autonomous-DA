@@ -35,6 +35,7 @@ def _settings(**kw) -> Settings:
         ("investigator-3", "investigator"),
         ("investigator.model", "investigator"),
         ("reflect", "orchestrator"),
+        ("synthesizer", "orchestrator"),
         ("verifier", "verifier"),
         ("verifier.model", "verifier"),
         ("fault_critic", "verifier"),
@@ -63,6 +64,17 @@ def test_tiers_fall_back_per_tier():
     assert tiers.model_for("text2sql") == "cheap"
     assert tiers.model_for("verifier") == "base"  # empty string counts as unset
     assert tiers.model_for("plan") == "base"
+
+
+def test_synthesizer_falls_back_to_orchestrator_then_default():
+    t = ModelTiers.from_settings
+    assert t(_settings(llm_model="base")).model_for("synthesizer") == "base"
+    orch = t(_settings(llm_model="base", llm_model_orchestrator="big"))
+    assert orch.model_for("synthesizer") == "big"
+    assert orch.model_for("reflect") == "big"
+    own = t(_settings(llm_model="base", llm_model_orchestrator="big", llm_model_synthesizer="syn"))
+    assert own.model_for("synthesizer") == "syn"
+    assert own.model_for("reflect") == "big"  # the override does not leak to the orchestrator
 
 
 def _capture(monkeypatch) -> list[dict]:
