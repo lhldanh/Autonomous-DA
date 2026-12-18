@@ -10,10 +10,12 @@ created the session first).
 
 from __future__ import annotations
 
+import tempfile
 import threading
+from pathlib import Path
 from typing import TYPE_CHECKING
 
-from pydantic import Field
+from pydantic import AliasChoices, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 if TYPE_CHECKING:
@@ -32,11 +34,36 @@ class SparkSettings(BaseSettings):
     app_name: str = "dataworker"
     driver_memory: str | None = None
     shuffle_partitions: int = 64
-    local_dir: str | None = None  # spill directory
+    # Spill/shuffle directory (spark.local.dir). Env: DW_SPARK_LOCAL_DIR or SPARK_LOCAL_DIR.
+    # Unset: a fresh per-run directory under the system temp dir (see resolve_local_dir).
+    local_dir: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices("local_dir", "DW_SPARK_LOCAL_DIR", "SPARK_LOCAL_DIR"),
+    )
     # JDBC driver: Maven coordinates (needs network on first run) and/or a local jar path.
     packages: str | None = "org.postgresql:postgresql:42.7.4,com.mysql:mysql-connector-j:9.1.0"
     jars: str | None = None
     extra_conf: dict[str, str] = Field(default_factory=dict)
+
+
+def resolve_local_dir(configured: str | None) -> str:
+    """The spark.local.dir to use: the configured directory, or a new per-run temp directory.
+
+    A configured directory is created if missing and must be writable, so a bad path fails at
+    startup rather than in the middle of a shuffle.
+    """
+    if not configured:
+        return tempfile.mkdtemp(prefix="dw-spark-local-")
+    path = Path(configured).expanduser()
+    try:
+        path.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryFile(dir=path):
+            pass
+    except OSError as exc:
+        raise ValueError(
+            f"Spark local dir {str(path)!r} is not a writable directory: {exc}"
+        ) from exc
+    return str(path)
 
 
 _lock = threading.Lock()
@@ -78,8 +105,11 @@ def get_spark_session(settings: SparkSettings | None = None) -> SparkSession:
         )
         if s.driver_memory:
             builder = builder.config("spark.driver.memory", s.driver_memory)
-        if s.local_dir:
-            builder = builder.config("spark.local.dir", s.local_dir)
+        builder = (
+            builder.config("spark.local.dir", resolve_local_dir(s.local_dir))
+            .config("spark.sql.adaptive.skewJoin.enabled", "true")
+            .config("spark.sql.adaptive.coalescePartitions.enabled", "true")
+        )
         if s.packages:
             builder = builder.config("spark.jars.packages", s.packages)
         if s.jars:

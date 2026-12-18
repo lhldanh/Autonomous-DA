@@ -51,3 +51,27 @@ Best of three warm runs, seconds:
 As in local mode the differences are small at 38M rows; AQE off with 200 partitions is again the
 slowest. A 4-core cluster on one laptop does not beat local mode here (the cold runs are slower);
 it is there to exercise the cluster path, not to speed this data set up.
+
+## Spill and skew (ADA-372, ADA-373)
+
+Session config (`dataworker/connectors/spark_session.py`): `spark.sql.adaptive.enabled`,
+`spark.sql.adaptive.skewJoin.enabled` and `spark.sql.adaptive.coalescePartitions.enabled` are set
+to `true` explicitly (they are also Spark 4's defaults). `spark.local.dir` comes from
+`DW_SPARK_LOCAL_DIR` or `SPARK_LOCAL_DIR`; unset, each process gets a fresh `dw-spark-local-*`
+directory under the system temp dir. A configured directory is created if missing and must be
+writable, otherwise session creation fails with a clear error. On the cluster set it per worker
+(`SPARK_LOCAL_DIRS`) to a volume with room for the shuffle data.
+
+Both checks live in `tests/connectors/test_spark_spill_skew.py` (`integration` marker, each in a
+fresh JVM via `spark_pressure_worker.py`), run on a laptop with Java 17:
+
+| check | setup | result |
+|---|---|---|
+| spill | `local[2]`, 1 GB heap, `spark.memory.fraction=0.1`; full sort of 4M rows x ~190 B payload, then a 20,000-group `collect_list` | succeeded; `memoryBytesSpilled` 587,200,320 (560 MiB), `diskBytesSpilled` 260,484,808 (248 MiB) from the Spark status REST; 18 shuffle files, all under the configured dir |
+| skew | 600,000 rows, 90% on one key, joined to 1,001 keys; broadcast off; `skewedPartitionThresholdInBytes` 1 MB, factor 2, `advisoryPartitionSizeInBytes` 500 KB | final plan `isFinalPlan=true`, `SortMergeJoin(skew=true)` with an `AQEShuffleRead skewed` side; 7 result groups, 600,000 rows, equal to the AQE-off result |
+
+Findings: with the default 64 MB/5x thresholds this test data never counts as skewed, so the
+thresholds are lowered in the test only. AQE does not split a skewed join when the parent
+operator needs the join's partitioning (an aggregate on the join key): the final plan then keeps
+a plain `SortMergeJoin`, so group by a different column or accept the skew there. `executor.memory`
+has no effect in local mode; the heap is `spark.driver.memory`.
