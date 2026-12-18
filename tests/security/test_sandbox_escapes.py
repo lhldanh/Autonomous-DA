@@ -91,6 +91,11 @@ def _escapes(canary: Path, marker: Path) -> dict[str, str]:
         "__import__ ctypes": "__import__('ctypes')",
         "import_module ctypes": "import importlib\nimportlib.import_module('ctypes')",
         "compiled ctypes import": "exec(compile('import ctypes', '<string>', 'exec'))",
+        "ctypes import from code labelled as site-packages": (
+            "import sysconfig\n"
+            "p = sysconfig.get_paths()['purelib'] + '/numpy/x.py'\n"
+            "exec(compile('import ctypes', p, 'exec'))"
+        ),
         "stdlib helper ctypes import": "import pkgutil\npkgutil.resolve_name('ctypes')",
         "direct subprocess": f"import subprocess\nsubprocess.run(['touch', '{marker}'])",
         "aliased subprocess": f"import subprocess as sp\nsp.Popen(['touch', '{marker}'])",

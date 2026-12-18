@@ -124,7 +124,7 @@ def trend_lines(df: pl.DataFrame) -> list[str]:
             signs = signs[:MAX_SIGNS] + "..."
         change = f"{(v1 - v0) / abs(v0) * 100:+.1f}%" if v0 else "n/a"
         out.append(
-            f"trend {col}: first {l0}={_fmt(v0)}, last {l1}={_fmt(v1)}, change first-to-last "
+            f"trend {_fmt(col)}: first {l0}={_fmt(v0)}, last {l1}={_fmt(v1)}, change first-to-last "
             f"{change}, peak {peak[0]}={_fmt(peak[1])}, trough {low[0]}={_fmt(low[1])}, "
             f"step signs (each period vs the previous) {signs}"
         )
@@ -137,9 +137,11 @@ def _digest(df: pl.DataFrame, row_count: int, columns: list[str]) -> list[str]:
     for c in nums[:DIGEST_COLS]:
         s = df[c].drop_nulls().cast(pl.Float64)
         if s.len():
-            lines.append(f"{c}: min {_fmt(s.min())}, max {_fmt(s.max())}, mean {_fmt(s.mean())}")
+            lines.append(
+                f"{_fmt(c)}: min {_fmt(s.min())}, max {_fmt(s.max())}, mean {_fmt(s.mean())}"
+            )
     texty = [c for c in df.columns if c not in nums]
-    distinct = [f"{c}={df[c].n_unique()}" for c in texty[:DIGEST_COLS]]
+    distinct = [f"{_fmt(c)}={df[c].n_unique()}" for c in texty[:DIGEST_COLS]]
     if distinct:
         lines.append("distinct values: " + ", ".join(distinct))
     if nums:
@@ -148,12 +150,12 @@ def _digest(df: pl.DataFrame, row_count: int, columns: list[str]) -> list[str]:
         ranked = df.select(shown).drop_nulls(key).sort(key, descending=True)
         top = ranked.head(TOP_ROWS)
         lines.append(
-            f"top {top.height} rows by {key}:\n" + _csv(shown, [list(r) for r in top.rows()])
+            f"top {top.height} rows by {_fmt(key)}:\n" + _csv(shown, [list(r) for r in top.rows()])
         )
         if ranked.height > TOP_ROWS:
             tail = ranked.tail(min(BOTTOM_ROWS, ranked.height - TOP_ROWS))
             lines.append(
-                f"bottom {tail.height} rows by {key}:\n"
+                f"bottom {tail.height} rows by {_fmt(key)}:\n"
                 + _csv(shown, [list(r) for r in tail.reverse().rows()])
             )
     return lines

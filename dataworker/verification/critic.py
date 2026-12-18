@@ -79,7 +79,7 @@ def build_preview(
         head = df.select(cols).head(max_rows)
         flag = " TRUNCATED" if art.truncated else ""
         lines = [f"[{art.artifact_id}] {df.height} rows x {df.width} cols{flag}"]
-        lines.append("columns: " + ", ".join(f"{c}:{df.schema[c]}" for c in cols))
+        lines.append("columns: " + ", ".join(f"{_name(c)}:{df.schema[c]}" for c in cols))
         lines += [" | ".join(_cell(v) for v in row) for row in head.iter_rows()]
         if df.height > max_rows:
             lines.append(f"... {df.height - max_rows} more rows")
@@ -111,7 +111,7 @@ def build_artifact_stats(
                     f"sum={_num(f.sum())}",
                     f"rows>0={int((f > 0).sum())}",
                 ]
-            lines.append(f"  {col}: " + ", ".join(bits))
+            lines.append(f"  {_name(col)}: " + ", ".join(bits))
         if df.width > max_cols:
             lines.append(f"  ... {df.width - max_cols} more columns")
         parts.append("\n".join(lines))
@@ -121,6 +121,12 @@ def build_artifact_stats(
 
 def _num(v: Any) -> str:
     return "NULL" if v is None else f"{float(v):.6g}"
+
+
+def _name(c: object) -> str:
+    """A column name as one short line: names can come from data (a pivot), so no newline."""
+    t = " ".join(str(c).split())
+    return t if len(t) <= 60 else t[:57] + "..."
 
 
 def _cell(v: Any) -> str:

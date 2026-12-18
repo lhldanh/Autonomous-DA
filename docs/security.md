@@ -33,7 +33,7 @@ trusted network or proxy (see `docs/security-findings.md`, SEC-11).
 | `test_prompt_injection.py` + `payloads.py` | injection corpus in column values, critic/verifier/repair/reflect inputs, schema descriptions, report text; asserts message structure and refused tool calls |
 | `test_memory_poisoning.py` | gate corpus (injection, unicode tricks, secrets, PII, URLs), workspace isolation, evidence, flood cap, read-path quoting of rows inserted behind the gate |
 | `test_safety_multilingual.py` | write-gate injection phrases in other languages and inside base64 / hex, with ordinary non-English text still passing |
-| `test_sandbox_escapes.py` | AST gate misses (aliases, `attrgetter`, re-exported `sys`/`os`, `polars.io`) and the same escapes run against the local and Docker sandboxes with a host canary |
+| `test_sandbox_escapes.py` | AST gate misses (aliases, `attrgetter`, re-exported `sys`/`os`, `polars.io`), `ctypes` reached through code labelled as a library file, and the same escapes run against the local and Docker sandboxes with a host canary |
 | `test_memory_reflection_poisoning.py` | reflector candidates: injection from data columns and tool results, secret/PII redaction, cross-workspace isolation |
 | `test_secret_leakage.py` | credential shapes through the redactor, sinks, tool audit log, replay fixtures, API views, tracebacks |
 | `test_api_abuse.py` | body limits, rate limit, read-only demo mode, artifact/run id scoping, CORS, Last-Event-ID, static traversal, headers (CSP), static allowlist, SSE stream caps |

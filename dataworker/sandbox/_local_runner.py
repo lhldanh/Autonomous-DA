@@ -159,7 +159,12 @@ def frame_is_library(frame: object, site_roots: list[str], stdlib_root: str) -> 
         if not name.startswith("<frozen ") and name != __file__:
             real = os.path.realpath(name) if os.path.isabs(name) else name
             if _within(real, site_roots):
-                return True
+                # A file name is only a label: code the user compiles can carry any. A real
+                # library function runs with the globals of a module that is imported.
+                g = frame.f_globals  # type: ignore[attr-defined]
+                mod_name = g.get("__name__") if isinstance(g, dict) else None
+                mod = sys.modules.get(mod_name) if isinstance(mod_name, str) else None
+                return getattr(mod, "__dict__", None) is g
             if not _within(real, [stdlib_root]):
                 return False
         frame = frame.f_back  # type: ignore[attr-defined]
