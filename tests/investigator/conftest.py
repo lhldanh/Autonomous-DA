@@ -133,6 +133,7 @@ class Env:
         # Scripted models stop whenever their script ends: the finalize nudge (one more model
         # turn, covered in test_finalize_nudge.py) is off here unless a test asks for it.
         cfg.setdefault("finalize_nudge", False)
+        cfg.setdefault("wrap_up_hint", False)  # covered in test_wrap_up.py
         return build_investigator(
             model,
             self.gateway,

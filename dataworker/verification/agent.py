@@ -53,7 +53,7 @@ from dataworker.context.tokens import DEFAULT_COUNTER, TokenCounter
 from dataworker.db.models import AgentRole, AgentStatus, EventType
 from dataworker.events import EventCallbackHandler, EventSink, agent_scope
 from dataworker.execution.artifacts import ArtifactStore
-from dataworker.investigator.ledger import ArtifactId, FindingsLedger
+from dataworker.investigator.ledger import ArtifactId, Finding, FindingsLedger
 from dataworker.memory.manager import MemoryManager
 from dataworker.orchestrator.nodes import Node
 from dataworker.orchestrator.state import GraphState, NodeResult, Verdict
@@ -685,6 +685,7 @@ def make_verifier_node(
     l1: bool = True,
     memory: MemoryManager | None = None,
     memory_workspace_id: str | None = None,
+    scope: Callable[[Finding], str | None] | None = None,
 ) -> Node:
     """`make_verify_node` plus the optional L2b verifier. With `verifier=None` (the default) this
     IS `make_verify_node`, unchanged.
@@ -711,6 +712,7 @@ def make_verifier_node(
             config=config,
             on_result=on_result,
             l1=l1,
+            scope=scope,
         )
     if run_ctx is None:
         raise ValueError("make_verifier_node needs run_ctx (the run's tool budget) with a verifier")
@@ -733,6 +735,7 @@ def make_verifier_node(
         config=config,
         on_result=collect,
         l1=l1,
+        scope=scope,
     )
     parent_id = parent_agent_run_id or make_agent_run_id(run_id, None, ORCHESTRATOR_KEY)
 

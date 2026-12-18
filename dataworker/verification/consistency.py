@@ -161,7 +161,7 @@ NEAR_MISS_MIN = 100.0
 def check_near_miss(ctx: CheckContext) -> list[CheckResult]:
     """A figure that matches no cell but sits close to one that no other number accounts for:
     the signature of a nudged or misquoted value rather than a derived one."""
-    matched_numbers = {id(m.number) for m in ctx.matches}
+    matched_numbers = {id(m.number) for m in ctx.matches} | {id(d.number) for d in ctx.derived}
     used_cells = {
         (m.artifact_id, m.column, round(abs(m.number.value), 6))
         for m in ctx.matches

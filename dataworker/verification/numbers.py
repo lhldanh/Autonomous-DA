@@ -160,3 +160,91 @@ def numbers_match(a: ParsedNumber, b: ParsedNumber, *, rel_tol: float = 0.005) -
         return False
     tol = max(a.abs_tol, b.abs_tol, rel_tol * max(abs(a.value), abs(b.value)))
     return abs(abs(a.value) - abs(b.value)) <= tol
+
+
+# -- derived values ---------------------------------------------------------------------------
+
+MAX_DERIVE_CELLS = 120  # distinct numeric cells of one artifact tried as operands
+
+
+@dataclass(frozen=True, slots=True)
+class DerivedMatch:
+    """A claimed number that is not a cell but follows from two cells of one artifact."""
+
+    number: ParsedNumber
+    op: str  # difference | sum | ratio | pct_change | share
+    a: float
+    b: float
+    artifact_id: str | None = None
+
+    def describe(self) -> str:
+        sym = {
+            "difference": f"{self.a:g} - {self.b:g}",
+            "sum": f"{self.a:g} + {self.b:g}",
+            "ratio": f"{self.a:g} / {self.b:g}",
+            "pct_change": f"({self.a:g} - {self.b:g}) / {self.b:g} * 100",
+            "share": f"{self.a:g} / ({self.a:g} + {self.b:g}) * 100",
+        }[self.op]
+        where = f" in {self.artifact_id}" if self.artifact_id else ""
+        return f"{self.number.raw} derived ({self.op}: {sym}){where}"
+
+
+def _cells(df: pl.DataFrame) -> list[float]:
+    seen: dict[float, None] = {}
+    for col in numeric_columns(df):
+        for v in _as_float(df[col]).drop_nulls().drop_nans().head(MAX_DERIVE_CELLS).to_list():
+            seen.setdefault(float(v), None)
+            if len(seen) >= MAX_DERIVE_CELLS:
+                return list(seen)
+    return list(seen)
+
+
+def derive_from_cells(
+    num: ParsedNumber,
+    df: pl.DataFrame,
+    *,
+    rel_tol: float = 0.005,
+    artifact_id: str | None = None,
+) -> DerivedMatch | None:
+    """The first way `num` is the difference, sum, ratio, percentage change or share of two
+    numbers present in `df`, within rounding (the number's own precision or `rel_tol`). The
+    operands are cells of the same artifact; signs are ignored, like in `match_in_frame`."""
+    cells = _cells(df)
+    if len(cells) < 2:
+        return None
+    target = abs(num.value)
+    tol = max(num.abs_tol, rel_tol * target)
+
+    def hit(x: float) -> bool:
+        return math.isfinite(x) and abs(abs(x) - target) <= tol
+
+    pairs = [(a, b) for i, a in enumerate(cells) for b in cells[i + 1 :]]
+
+    def additive() -> DerivedMatch | None:  # difference, sum (percentage points for a percent)
+        for a, b in pairs:
+            hi, lo = (a, b) if abs(a) >= abs(b) else (b, a)
+            if hit(a - b):
+                return DerivedMatch(num, "difference", hi, lo, artifact_id)
+            if hit(a + b):
+                return DerivedMatch(num, "sum", a, b, artifact_id)
+        return None
+
+    def relative() -> DerivedMatch | None:  # ratio, percentage change, share
+        for a, b in pairs:
+            for x, y in ((a, b), (b, a)):
+                if y == 0:
+                    continue
+                if num.is_percent:
+                    if hit((x - y) / y * 100.0):
+                        return DerivedMatch(num, "pct_change", x, y, artifact_id)
+                    if x + y != 0 and hit(x / (x + y) * 100.0):
+                        return DerivedMatch(num, "share", x, y, artifact_id)
+                    if hit(x / y * 100.0) or hit(x / y):
+                        return DerivedMatch(num, "ratio", x, y, artifact_id)
+                elif hit(x / y):
+                    return DerivedMatch(num, "ratio", x, y, artifact_id)
+        return None
+
+    # a percentage is more likely a relative figure than a difference of two cells
+    order = (relative, additive) if num.is_percent else (additive, relative)
+    return order[0]() or order[1]()

@@ -1,8 +1,8 @@
 """L2: an LLM critic with an isolated context.
 
-Isolation is structural: `CriticInput` has exactly four string fields (question, claim, SQL,
-artifact preview), forbids extras, and is the only thing `LlmCritic.review` accepts, so planner
-reasoning, the ledger, other findings or chat history cannot reach the prompt.
+Isolation is structural: `CriticInput` has exactly five string fields (question, step scope,
+claim, SQL, artifact preview), forbids extras, and is the only thing `LlmCritic.review` accepts,
+so planner reasoning, the ledger, other findings or chat history cannot reach the prompt.
 
 The critic can only make a finding worse: `combine` takes the worse of the L1 and critic
 severities, so an L1 FAIL stays a FAIL whatever the model says.
@@ -38,6 +38,7 @@ from dataworker.verification.prompts import (
 )
 
 MAX_QUESTION = 2_000
+MAX_SCOPE = 600
 MAX_CLAIM = 300
 MAX_SQL = 4_000
 MAX_PREVIEW = 3_000
@@ -49,6 +50,9 @@ class CriticInput(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     question: str = Field(min_length=1, max_length=MAX_QUESTION)
+    # What the step this finding came from was meant to answer (its hypothesis and description,
+    # from the plan). The claim is judged against this, not against the whole question.
+    scope: str = Field(default="", max_length=MAX_SCOPE)
     claim: str = Field(min_length=1, max_length=MAX_CLAIM)
     sql: str = Field(max_length=MAX_SQL)
     artifact_preview: str = Field(max_length=MAX_PREVIEW)
@@ -84,11 +88,12 @@ def _cell(v: Any) -> str:
 
 
 def build_critic_input(
-    question: str, claim: str, artifacts: Sequence[EvidenceArtifact]
+    question: str, claim: str, artifacts: Sequence[EvidenceArtifact], scope: str | None = None
 ) -> CriticInput:
     sql = "\n\n".join(a.sql for a in artifacts if a.sql)
     return CriticInput(
         question=question[:MAX_QUESTION] or "(none)",
+        scope=(scope or "")[:MAX_SCOPE],
         claim=claim[:MAX_CLAIM],
         sql=sql[:MAX_SQL],
         artifact_preview=build_preview(artifacts),
@@ -98,6 +103,7 @@ def build_critic_input(
 class CriticVerdictKind(enum.StrEnum):
     SUPPORTED = "supported"
     UNSUPPORTED = "unsupported"
+    CONTRADICTED = "contradicted"
     UNCERTAIN = "uncertain"
 
 
@@ -106,8 +112,11 @@ class CriticVerdict(BaseModel):
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    verdict: Literal["supported", "unsupported", "uncertain"]
+    verdict: Literal["supported", "unsupported", "contradicted", "uncertain"]
     reasons: list[str] = Field(min_length=1, max_length=5)
+    # Causality, scope the claim does not cover, sample limits: noted on the finding, never a
+    # reason to reject it.
+    caveats: list[str] = Field(default_factory=list, max_length=5)
     alternative_explanations: list[str] = Field(default_factory=list, max_length=3)
 
     @property
@@ -122,7 +131,83 @@ class CriticResult(BaseModel):
     valid: bool = True  # False: the model never produced a valid reply (verdict is "uncertain")
     attempts: int = 1
     tokens_used: int = 0
+    # Set when the deterministic guard changed the model's verdict or reasons (`apply_guard`).
+    guard: str | None = None
     prompt_version: str = CRITIC_PROMPT_VERSION
+
+
+# -- deterministic guard -----------------------------------------------------------------------
+# A rejecting verdict (`unsupported`, `contradicted`) stands only on a reason about the claim's own
+# content: a number that does not match, SQL that does not compute the stated metric, a wrong
+# population or period. A reason that only says the finding leaves something out (scope), is not
+# causal, or even confirms the claim is not such a reason. If none is left, the verdict becomes
+# `supported` and the scope / causality reasons become caveats. A reason the guard cannot place
+# counts as a defect: the check is never weakened by what it does not understand.
+_SCOPE_REASON = re.compile(
+    r"caus(?:al|ation|ality)|confound|correlat|associat|observational|spurious|"
+    r"generali[sz]|externally valid|representative|sample size|"
+    r"(?:does not|doesn't|did not|not)\s+(?:group|break|split|segment|slice|stratif|answer|"
+    r"address|cover|show|establish|prove|control|account|adjust)|"
+    r"\bby\s+(?:product\s+)?categor|per[- ]categor|\bacross categor|"
+    r"other steps?|whole (?:question|objective)|overall (?:question|objective)|"
+    r"out of scope|beyond (?:the )?scope|\bscope\b|alternative explanation",
+    re.IGNORECASE,
+)
+_CLAIM_DEFECT = re.compile(
+    r"mismatch|(?:does not|doesn't|do not|don't|not)\s+(?:match|appear)|"
+    r"not (?:found|present|shown|in) (?:in )?(?:the )?(?:preview|result|artifact|evidence|output)|"
+    r"absent from|missing from|wrong|incorrect|miscalculat|contradict|duplicat|double[- ]?count|"
+    r"fan[- ]?out|inflat|\bjoin|\bfilter|\bwhere\b|population|time (?:window|range)|period|"
+    r"(?:preview|result|data) (?:shows?|says?|gives?|reports?|has)\b",
+    re.IGNORECASE,
+)
+_NEGATION = re.compile(
+    r"\bnot\b|n't|\bno\b|\bnever\b|\bdiffers?\b|\bbut\b|however|instead|cannot|fails?\b|missing",
+    re.IGNORECASE,
+)
+_POSITIVE = re.compile(
+    r"\bmatch(?:es|ed)?\b|\bcorrect\b|consistent|\bagrees?\b|accurate|\bsupports?\b|\bconfirms?\b",
+    re.IGNORECASE,
+)
+
+
+def reason_kind(reason: str) -> Literal["defect", "scope", "positive", "other"]:
+    """How a rejecting reason bears on the claim: `defect` (a concrete mismatch), `scope` (what
+    the claim leaves out, or causality), `positive` (it confirms the claim) or `other`."""
+    if _CLAIM_DEFECT.search(reason):
+        return "defect"
+    if _SCOPE_REASON.search(reason):
+        return "scope"
+    if _POSITIVE.search(reason) and not _NEGATION.search(reason):
+        return "positive"
+    return "other"
+
+
+def apply_guard(verdict: CriticVerdict) -> tuple[CriticVerdict, str | None]:
+    """Never reject for what the claim does not say (see above). Returns the verdict and what the
+    guard did (None: nothing)."""
+    if verdict.kind not in (CriticVerdictKind.UNSUPPORTED, CriticVerdictKind.CONTRADICTED):
+        return verdict, None
+    kinds = [(r, reason_kind(r)) for r in verdict.reasons]
+    scope = [r for r, k in kinds if k == "scope"]
+    standing = [r for r, k in kinds if k in ("defect", "other")]
+    if not scope and not any(k == "positive" for _, k in kinds):
+        return verdict, None
+    caveats = [*verdict.caveats, *scope][:5]
+    if standing:
+        return (
+            verdict.model_copy(update={"reasons": standing, "caveats": caveats}),
+            "scope_reasons_to_caveats",
+        )
+    return (
+        CriticVerdict(
+            verdict="supported",
+            reasons=["no defect in the claim's own numbers, SQL or population was found"],
+            caveats=caveats,
+            alternative_explanations=verdict.alternative_explanations,
+        ),
+        "scope_only_rejection_downgraded",
+    )
 
 
 _FENCE = re.compile(r"```(?:json)?\s*\n?(.*?)```", re.DOTALL | re.IGNORECASE)
@@ -180,7 +265,7 @@ def critic_messages(
     """The critic prompt, built through the isolated verifier context (claim + evidence only)."""
     return build_verification_prompt(
         system=SYSTEM,
-        claim_text=render_claim(inp.question, inp.claim),
+        claim_text=render_claim(inp.question, inp.claim, inp.scope),
         evidence_text=render_evidence(inp.sql, inp.artifact_preview),
         budgets=budgets,
         counter=counter,
@@ -216,13 +301,15 @@ class LlmCritic:
         reply = _text(response)
         verdict, errors = _parse(reply)
         if verdict is not None:
-            return CriticResult(verdict=verdict, tokens_used=tokens)
+            verdict, guard = apply_guard(verdict)
+            return CriticResult(verdict=verdict, tokens_used=tokens, guard=guard)
         repair = build_repair_messages(messages, reply, errors)
         response2 = self.model.invoke(repair)
         tokens += _tokens(response2, repair)
         verdict2, errors2 = _parse(_text(response2))
         if verdict2 is not None:
-            return CriticResult(verdict=verdict2, attempts=2, tokens_used=tokens)
+            verdict2, guard2 = apply_guard(verdict2)
+            return CriticResult(verdict=verdict2, attempts=2, tokens_used=tokens, guard=guard2)
         fallback = CriticVerdict(
             verdict="uncertain",
             reasons=[f"critic reply invalid after one repair: {'; '.join(errors2)[:200]}"],
@@ -234,6 +321,7 @@ _SEVERITY = {
     CriticVerdictKind.SUPPORTED: Severity.INFO,
     CriticVerdictKind.UNCERTAIN: Severity.WARN,
     CriticVerdictKind.UNSUPPORTED: Severity.FAIL,
+    CriticVerdictKind.CONTRADICTED: Severity.FAIL,
 }
 
 
@@ -253,7 +341,10 @@ class FindingVerification(BaseModel):
 
     @property
     def refuted(self) -> bool:
-        return self.critic is not None and self.critic.verdict.kind is CriticVerdictKind.UNSUPPORTED
+        return self.critic is not None and self.critic.verdict.kind in (
+            CriticVerdictKind.UNSUPPORTED,
+            CriticVerdictKind.CONTRADICTED,
+        )
 
 
 def combine(l1: VerificationReport, critic: CriticResult | None = None) -> FindingVerification:

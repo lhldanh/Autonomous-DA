@@ -19,6 +19,7 @@ and single-agent mode (one invocation from the Execute node); see ``execute_node
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Callable, Collection, Sequence
 from contextlib import nullcontext, suppress
 from typing import Annotated, Any, TypedDict
@@ -71,11 +72,14 @@ from dataworker.investigator.scratchpad import (
 )
 from dataworker.investigator.state import (
     EVENT_FINALIZE_NUDGE,
+    EVENT_WRAP_UP_HINT,
     FINALIZE_NUDGE,
+    WRAP_UP_HINT,
     InvestigatorConfig,
     InvestigatorResult,
     StopReason,
     decide_stop,
+    wrap_up_due,
 )
 from dataworker.investigator.tools import NOTE, RECORD_FINDING, NoteArgs
 from dataworker.orchestrator.state import FindingRef, merge_findings
@@ -143,6 +147,10 @@ class InvestigatorState(TypedDict, total=False):
     scratchpad_total: int
     # the finalize nudge was given (once per investigation)
     finalize_nudged: bool
+    # the wrap-up hint was given (once per investigation) and the artifacts of the data-reading
+    # calls that succeeded (capped, oldest first)
+    wrapped_up: bool
+    artifact_ids: list[str]
 
 
 def _invocation(config: RunnableConfig) -> int:
@@ -246,6 +254,7 @@ class Investigator:
             tool_errors=out.get("tool_errors", 0),
             sql_calls=self._sql.used,
             final_answer=out.get("final_answer"),
+            artifact_ids=list(out.get("artifact_ids") or []),
             prompt_version=PROMPT_VERSION,
             stuck_caveat=out.get("stuck_caveat"),
             scratchpad_notes=out.get("scratchpad_total", 0),
@@ -433,6 +442,18 @@ def build_investigator(
     def model_node(state: InvestigatorState, config: RunnableConfig) -> dict[str, Any]:
         cancel_checkpoint()  # before building the prompt and before the LLM call
         history = state.get("messages", [])
+        wrap: HumanMessage | None = None
+        if (
+            can_record
+            and not state.get("findings")
+            and not state.get("wrapped_up")
+            and wrap_up_due(
+                steps=state.get("steps", 0), tokens_used=state.get("tokens_used", 0), config=cfg
+            )
+        ):
+            wrap = HumanMessage(WRAP_UP_HINT)
+            history = [*history, wrap]
+        pre: list[HumanMessage] = [wrap] if wrap is not None else []
         compacted, stats = compact_messages_with_stats(
             history,
             budget_tokens=cfg.compaction_budget_tokens,
@@ -469,10 +490,28 @@ def build_investigator(
         if not isinstance(reply, AIMessage):
             raise TypeError(f"chat model returned {type(reply).__name__}, expected AIMessage")
         update: dict[str, Any] = {
-            "messages": [*replaced, reply],
+            "messages": [*replaced, *pre, reply],
             "steps": state.get("steps", 0) + 1,
             "tokens_used": state.get("tokens_used", 0) + _reply_tokens(reply, sent, count_tokens),
         }
+        if wrap is not None:
+            update["wrapped_up"] = True
+            with suppress(Exception):  # telemetry never breaks a run
+                run_id = run_id_from_config(config)
+                sink.emit(
+                    run_id,
+                    EventType.TOOL_RESULT,
+                    node=MODEL_NODE,
+                    payload={
+                        "kind": EVENT_WRAP_UP_HINT,
+                        "agent": agent,
+                        "step": state.get("steps", 0) + 1,
+                        "tokens_used": state.get("tokens_used", 0),
+                        "tokens_left": max(0, cfg.max_tokens - state.get("tokens_used", 0)),
+                    },
+                    idempotency_key=f"{run_id}:{current_agent_run_id() or ''}:"
+                    f"inv{_invocation(config)}:{EVENT_WRAP_UP_HINT}",
+                )
         if state.get("stuck_narrow"):
             update["stuck_narrow"] = []  # the tools come back after this one turn
         if not (reply.tool_calls or reply.invalid_tool_calls):
@@ -489,7 +528,7 @@ def build_investigator(
                     is None
                 ):
                     # no finding yet: one more turn to record one before the stop is accepted
-                    update["messages"] = [*replaced, reply, HumanMessage(FINALIZE_NUDGE)]
+                    update["messages"] = [*replaced, *pre, reply, HumanMessage(FINALIZE_NUDGE)]
                     update["finalize_nudged"] = True
                     with suppress(Exception):  # telemetry never breaks a run
                         run_id = run_id_from_config(config)
@@ -539,12 +578,15 @@ def build_investigator(
         consecutive = state.get("consecutive_errors", 0)
         errors = 0
         findings: list[FindingRef] = []
+        artifacts = list(state.get("artifact_ids") or [])
         for m in out:
             if m.status == "error":
                 consecutive += 1
                 errors += 1
             else:
                 consecutive = 0
+                if m.name in SQL_CALL_TOOLS:
+                    artifacts += [a for a in _artifact_ids(m) if a not in artifacts]
                 if m.name == RECORD_FINDING and (ref := _finding_ref(m)) is not None:
                     findings.append(ref)
         reason = decide_stop(
@@ -571,6 +613,7 @@ def build_investigator(
             "findings": findings,
             "consecutive_errors": consecutive,
             "tool_errors": state.get("tool_errors", 0) + errors,
+            "artifact_ids": artifacts[-MAX_ARTIFACT_IDS:],
             "stop_reason": reason.value if reason else None,
             **extra,
         }
@@ -662,6 +705,23 @@ def build_investigator(
     return Investigator(
         compiled, cfg, phase, sql_limit, checkpointer=checkpointer, scratch=scratch_ledger
     )
+
+
+_ARTIFACT_IDS = re.compile(r'"artifact_ids"\s*:\s*\[([^\]]*)\]')
+MAX_ARTIFACT_IDS = 20
+
+
+def _artifact_ids(msg: ToolMessage) -> list[str]:
+    """Artifact ids of a successful tool result (also from a result the gateway cut short)."""
+    text = str(msg.content)
+    try:
+        ids = json.loads(text).get("artifact_ids")
+        if isinstance(ids, list):
+            return [str(i) for i in ids if i]
+    except (ValueError, AttributeError):
+        pass
+    m = _ARTIFACT_IDS.search(text)
+    return re.findall(r'"([^"]+)"', m.group(1)) if m else []
 
 
 def _finding_ref(msg: ToolMessage) -> FindingRef | None:
