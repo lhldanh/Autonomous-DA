@@ -134,7 +134,8 @@ def _type_of(rows: list[list[Any]], i: int) -> str:
 
 class RoutedChatModel(BaseChatModel):
     """Replies by role: the route whose key appears in the SYSTEM prompt supplies the next
-    scripted reply. Routes: `plan`, `generate` (Text-to-SQL), `repair`, `reflect`, `plan_critic`."""
+    scripted reply. Routes: `plan`, `generate` (Text-to-SQL), `repair`, `reflect`, `plan_critic`,
+    `synthesize`."""
 
     model_config = ConfigDict(arbitrary_types_allowed=True)
 
@@ -149,6 +150,7 @@ class RoutedChatModel(BaseChatModel):
         "generate": "expert data analyst who writes Spark SQL",
         "reflect": "reflection step of an autonomous data analyst",
         "plan_critic": "review the plan of an autonomous data analyst",
+        "synthesize": "write the ANSWER section of a data-analysis report",
     }
 
     @property

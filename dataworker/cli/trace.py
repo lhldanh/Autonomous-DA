@@ -203,6 +203,19 @@ def _finding_deduplicated(p: dict[str, Any]) -> tuple[str, str]:
     return f"finding {_num(p.get('dropped'))} dropped, same as {_num(p.get('kept'))}", ""
 
 
+def _synthesis_built(p: dict[str, Any]) -> tuple[str, str]:
+    detail = (
+        f"answer synthesized: {_num(p.get('key_points'), '0')} key points, "
+        f"{_num(p.get('dropped_sentences'), '0')} dropped, confidence {_num(p.get('confidence'))}, "
+        f"{_num(p.get('tokens'), '0')} tokens"
+    )
+    return detail, "retry" if p.get("fallback") else "ok"
+
+
+def _synthesis_fallback(p: dict[str, Any]) -> tuple[str, str]:
+    return f"answer fell back to the findings: {clip(p.get('reason', ''), DETAIL_WIDTH)}", "retry"
+
+
 # kind -> (detail, status) for tool_result events; unknown kinds use the generic line.
 _KIND_RENDERERS: dict[str, Callable[[dict[str, Any]], tuple[str, str]]] = {
     "orchestrator_started": _orchestrator_started,
@@ -223,6 +236,8 @@ _KIND_RENDERERS: dict[str, Callable[[dict[str, Any]], tuple[str, str]]] = {
     "wrap_up_hint": _wrap_up_hint,
     "step_stopped_early": _step_stopped_early,
     "finding_deduplicated": _finding_deduplicated,
+    "synthesis_built": _synthesis_built,
+    "synthesis_fallback": _synthesis_fallback,
 }
 
 

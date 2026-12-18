@@ -250,12 +250,13 @@ def build_markdown_report(
     assumptions: Sequence[str] = (),
     extra_caveats: Sequence[str] = (),
     footer: Sequence[str] = (),
+    answer: Sequence[str] = (),
 ) -> str:
     lines = [f"# Report: {objective}", ""]
     if tree is None:
         return "\n".join([*lines, "No plan was produced, so no analysis was run.", ""])
 
-    lines += ["## Findings", ""]
+    lines += [*answer, "## Findings", ""]
     if not evidence:
         lines += ["No step produced a result.", ""]
     for n, e in enumerate(evidence, 1):
@@ -303,7 +304,7 @@ def safe_evidence(
 # -- audit helpers ------------------------------------------------------------------------
 
 # Sections that restate plan text, SQL or run metadata rather than claim anything about the data.
-_NOT_CLAIMS = frozenset({"Hypotheses investigated", "SQL used", "Caveats", "Run"})
+_NOT_CLAIMS = frozenset({"Answer", "Hypotheses investigated", "SQL used", "Caveats", "Run"})
 _BOLD = re.compile(r"\*\*.*?\*\*")
 
 

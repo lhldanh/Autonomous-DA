@@ -183,6 +183,9 @@ const NEW_KINDS = [
   ["verification_skipped", { level: "report", reason: "disabled by config" }, "Verification skipped · report", "disabled by config"],
   ["sql_cache_hit", { coalesced: true, artifact_id: "art_1" }, "SQL cache hit", "coalesced with an in-flight query"],
   ["tool_narrowing", { k: 8, allowed: 27, selected: ["execute_sql", "record_finding"], dropped: ["run_python"] }, "Tools narrowed · 2 of 27", "selected 2: execute_sql, record_finding · dropped 1: run_python"],
+  ["synthesis_built", { key_points: 3, dropped_sentences: 1, tokens: 1200, confidence: "medium", fallback: false }, "Answer synthesized · confidence medium", "3 key points · 1 statement dropped · 1,200 tokens"],
+  ["synthesis_built", { key_points: 2, dropped_sentences: 0, tokens: 0, confidence: "low", fallback: true }, "Answer synthesized · confidence low · from findings", "2 key points · 0 statements dropped · 0 tokens"],
+  ["synthesis_fallback", { reason: "invalid_reply: no JSON object found in the reply", findings: 2 }, "Answer fell back to the findings", "invalid_reply: no JSON object found in the reply"],
   ["scratchpad_note", { note: "orders.total is net" }, "Scratchpad note", "orders.total is net"],
   ["memory_used", { memories: [{ id: "m1", key: "orders.status", kind: "data_quirk", version: 1 }] }, "Used 1 workspace memory", "orders.status"],
 ];
