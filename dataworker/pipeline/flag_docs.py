@@ -265,7 +265,7 @@ EVENTS: tuple[EventDoc, ...] = (
         "dataworker.pipeline.events:EVENT_SYNTHESIS_BUILT",
         TR,
         "pipeline/synthesis.py",
-        "key_points, dropped_sentences, dropped, tokens, findings, confidence, fallback, partial",
+        "key_points, dropped_sentences, dropped, tokens, findings, confidence, model_confidence, confidence_ceiling, ceiling_rules, ceiling_inputs, fallback, partial",
     ),
     _e(
         "dataworker.pipeline.events:EVENT_SYNTHESIS_FALLBACK",

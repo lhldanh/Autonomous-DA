@@ -136,6 +136,7 @@ class RunManager:
         has_checkpoint = snapshot.created_at is not None
         if status is RunStatus.CANCELLING:
             return self._finish_cancelled(run_id)
+        self._reopen(run_id)
         self._mark(run_id, RunStatus.RUNNING)
         try:
             if has_checkpoint and not snapshot.next:
@@ -151,6 +152,7 @@ class RunManager:
         except RunCancelled:
             return self._finish_cancelled(run_id)
         except Exception as exc:
+            self._close(run_id)
             self._mark(run_id, RunStatus.FAILED, error=f"{type(exc).__name__}: {exc}")
             raise
         self._mark(run_id, RunStatus.SUCCEEDED)
@@ -198,7 +200,17 @@ class RunManager:
                 guard = AnalysisRun.status != RunStatus.CANCELLED
             s.execute(update(AnalysisRun).where(AnalysisRun.id == run_id, guard).values(**values))
 
+    def _close(self, run_id: str) -> None:
+        """Stop the run's event stream (sinks without the hook decide from the run status)."""
+        if (close := getattr(self._sink, "close", None)) is not None:
+            close(run_id)
+
+    def _reopen(self, run_id: str) -> None:
+        if (reopen := getattr(self._sink, "reopen", None)) is not None:
+            reopen(run_id)
+
     def _finish_cancelled(self, run_id: str) -> RunStatus:
+        self._close(run_id)
         self._mark(run_id, RunStatus.CANCELLED)
         self._sink.emit(run_id, EventType.CANCELLED, idempotency_key="run:cancelled")
         return RunStatus.CANCELLED

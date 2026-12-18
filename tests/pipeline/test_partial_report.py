@@ -102,3 +102,15 @@ def test_trace_renders_the_stop_and_nudge_events() -> None:
             {"agent": "inv", "step": 2, "step_id": "s1", "dropped": "a", "kept": "b"}
         )
         assert detail and "None" not in detail
+
+
+def test_headline_names_at_most_three_failed_steps_with_short_descriptions() -> None:
+    from dataworker.pipeline.nodes import FAILED_STEP_DESC, _clip  # pyright: ignore
+
+    long = "Group all orders by order_status; count orders and calculate each status share of all."
+    steps = [f"r2.s{i} ({_clip(long, FAILED_STEP_DESC)})" for i in range(1, 6)]
+    text = stop_headline(BudgetReason.COST, [], steps)
+    assert text.count("r2.s") == 3 and "and 2 more" in text and "r2.s4" not in text
+    assert all(len(x) <= len("r2.s1 ()") + FAILED_STEP_DESC for x in steps)
+    assert len(text) < 260
+    assert " more" not in stop_headline(BudgetReason.COST, [], steps[:3])

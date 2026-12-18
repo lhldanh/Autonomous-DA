@@ -29,6 +29,8 @@ class FindingFacts:
     status: str = "supported"  # supported | refuted | inconclusive
     figures: str = ""
     numbers: tuple[float, ...] = ()
+    truncated: bool = False  # an evidence artifact was cut by the row cap
+    verifier: str | None = None  # confirmed | inconclusive | contradicted; None: not verified
 
 
 @dataclass(frozen=True)
@@ -83,6 +85,10 @@ class Synthesis:
     dropped: tuple[str, ...] = ()  # sentences removed by the grounding check, with the reason
     tokens: int = 0
     findings: int = 0
+    model_confidence: Confidence | None = None  # what the model wrote (None: no model value)
+    confidence_ceiling: Confidence | None = None  # what the verified facts allow
+    ceiling_inputs: dict[str, object] = field(default_factory=dict)
+    ceiling_rules: tuple[str, ...] = ()
     notes: tuple[str, ...] = field(default=())
 
     @property

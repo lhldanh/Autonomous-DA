@@ -208,3 +208,21 @@ def _assert_no_duplicates(sf: sessionmaker[Session], rid: str) -> None:
         assert (
             s.execute(select(AnalysisRun.last_seq).where(AnalysisRun.id == rid)).scalar_one() == n
         )
+
+
+def test_event_of_a_worker_finishing_after_cancel_is_not_written(session_factory, pg_url):
+    mgr, sink = _mgr(session_factory)
+    mgr.start_run("late", run_id="late1")
+
+    def on_node(name: str) -> None:
+        if name == "a":
+            mgr.request_cancel("late1")
+
+    with postgres_checkpointer(pg_url) as saver:
+        graph = build_graph(sink, saver, cancel_check=mgr.is_cancel_requested, on_node=on_node)
+        assert mgr.run_graph("late1", graph, {"log": []}) is RunStatus.CANCELLED
+    n = len(sink.list_events("late1"))
+    sink.emit("late1", EventType.LLM_CALL, node="investigator", duration_ms=5000)  # a worker
+    sink.emit("late1", EventType.NODE_END, node="investigator")
+    events = sink.list_events("late1")
+    assert len(events) == n and events[-1].event_type is EventType.CANCELLED

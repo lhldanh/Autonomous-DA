@@ -162,9 +162,11 @@ def test_partial_run_gets_a_partial_answer_after_the_headline(make_pipeline) -> 
     assert report.index("## Answer") < report.index("## Findings so far")
     answer = report.split("## Answer")[1].split("## Findings so far")[0]
     assert "This analysis is incomplete" in answer and "**Confidence:** low" in answer
-    assert "step budget" in answer  # the stop reason is among the limits
+    assert answer.count("incomplete") == 1  # said once, not repeated among the limits
     [built] = kinds(pipe, "synthesis_built")
     assert built["partial"] is True and built["confidence"] == "low"
+    assert built["model_confidence"] == "medium" and built["confidence_ceiling"] == "low"
+    assert "partial_run" in built["ceiling_rules"] and built["ceiling_inputs"]["partial"] is True
 
 
 def test_partial_run_without_findings_still_has_an_answer_and_calls_no_model(

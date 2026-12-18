@@ -23,6 +23,7 @@ _NO_VERIFY = ("no findings to verify", "no new findings since the rejected ones"
 _VERIFY_NOTE = (
     "verification had no findings to check (none recorded, or none new since the rejected ones)"
 )
+MAX_HEADLINE_STEPS = 3  # failed steps named in the headline; the rest are counted
 _FINDING_FAIL = re.compile(r"^finding \S+: ")
 
 
@@ -87,7 +88,9 @@ def stop_headline(
     else:
         why = "the run was stopped early"
     if failed_steps and not cancelled:
-        why += f" (failed steps: {', '.join(failed_steps)})"
+        named = ", ".join(failed_steps[:MAX_HEADLINE_STEPS])
+        more = len(failed_steps) - MAX_HEADLINE_STEPS
+        why += f" (failed steps: {named}{f' and {more} more' if more > 0 else ''})"
     return why
 
 
