@@ -9,10 +9,14 @@ functions in-process: no sandbox, no network, no writes. Results are small and a
 
 from __future__ import annotations
 
+import math
+import random
+import re
+import statistics
 from typing import Annotated, Literal
 
 import polars as pl
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 from dataworker import stats
 from dataworker.execution.artifacts import ArtifactStore
@@ -34,6 +38,8 @@ _PHASES = frozenset({Phase.EXPLORE, Phase.EXECUTE, Phase.VERIFY})
 _AGENTS = frozenset({Agent.INVESTIGATOR, Agent.VERIFIER})
 MAX_ROWS = 200_000
 MAX_CATEGORIES = 50
+MAX_LOGISTIC_ROWS = 100_000  # pure-Python Newton fit: ~4 s at 12 predictors
+MAX_PREDICTORS = stats.models.MAX_PREDICTORS
 DEFAULT_CALLS_PER_TOOL = 20
 
 ArtifactId = Annotated[str, StringConstraints(pattern=r"^[a-z0-9][a-z0-9_-]{0,63}$")]
@@ -46,6 +52,9 @@ TOOL_NAMES = (
     "compare_groups",
     "chi_square",
     "adjust_p_values",
+    "logistic_regression",
+    "proportion_test",
+    "mann_whitney",
 )
 
 
@@ -115,6 +124,60 @@ class AdjustArgs(_Args):
     alpha: float = Field(default=0.05, gt=0, lt=1, description="Significance level.")
 
 
+class LogisticArgs(_Args):
+    artifact_id: ArtifactId = Field(description=_ART)
+    outcome: Annotated[str, StringConstraints(min_length=1, max_length=160)] = Field(
+        description=(
+            "Binary outcome: a 0/1 or boolean column, or a threshold spec on a numeric column "
+            "such as 'review_score <= 2' (operators <, <=, >, >=, ==, !=). Rows where it is null "
+            "are dropped."
+        )
+    )
+    predictors: list[ColumnName] = Field(
+        min_length=1,
+        max_length=MAX_PREDICTORS,
+        description=f"Numeric predictor columns (1 to {MAX_PREDICTORS}).",
+    )
+    standardize: bool = Field(
+        default=False,
+        description="Report coefficients per 1 SD of each predictor instead of per unit.",
+    )
+
+
+class ProportionArgs(_Args):
+    artifact_id: ArtifactId | None = Field(
+        default=None, description="Artifact with the rows (use with outcome and group_column)."
+    )
+    outcome: Annotated[str, StringConstraints(min_length=1, max_length=160)] | None = Field(
+        default=None,
+        description="0/1 or boolean column, or a threshold spec like 'review_score <= 2'.",
+    )
+    group_column: ColumnName | None = Field(default=None, description="Column defining groups.")
+    group_a: str | None = Field(default=None, description="Label of group A (optional if 2).")
+    group_b: str | None = Field(default=None, description="Label of group B (optional if 2).")
+    successes_a: int | None = Field(default=None, ge=0, description="Counts mode: successes in A.")
+    n_a: int | None = Field(default=None, ge=1, description="Counts mode: size of A.")
+    successes_b: int | None = Field(default=None, ge=0, description="Counts mode: successes in B.")
+    n_b: int | None = Field(default=None, ge=1, description="Counts mode: size of B.")
+
+    @model_validator(mode="after")
+    def _one_mode(self) -> ProportionArgs:
+        counts = [self.successes_a, self.n_a, self.successes_b, self.n_b]
+        artifact = [self.artifact_id, self.outcome, self.group_column]
+        if all(c is not None for c in counts) and all(a is None for a in artifact):
+            return self
+        if all(a is not None for a in artifact) and all(c is None for c in counts):
+            return self
+        raise ValueError(
+            "give either the four counts (successes_a, n_a, successes_b, n_b) or "
+            "artifact_id + outcome + group_column, not a mix"
+        )
+
+
+class MannWhitneyArgs(CompareArgs):
+    pass
+
+
 class _ToolResult(BaseModel):
     artifact_id: str | None = None
     interpretation_warnings: list[str] = Field(default_factory=list)
@@ -156,6 +219,35 @@ class ChiSquareToolResult(_ToolResult):
 
 class AdjustResult(_ToolResult):
     result: stats.PAdjustResult
+
+
+class LogisticToolResult(_ToolResult):
+    outcome: str
+    predictors: list[str]
+    n_rows_input: int
+    n_dropped_missing: int
+    result: stats.LogisticResult
+
+
+class ProportionToolResult(_ToolResult):
+    outcome: str | None = None
+    group_column: str | None = None
+    group_a: str | None = None
+    group_b: str | None = None
+    result: stats.ProportionTestResult
+
+
+class MannWhitneyToolResult(_ToolResult):
+    value_column: str
+    group_a: str
+    group_b: str
+    median_a: float
+    median_b: float
+    common_language_effect: float  # P(a > b) + 0.5 P(a = b)
+    result: stats.MannWhitneyResult
+
+
+_THRESHOLD = re.compile(r"^(.+?)\s*(<=|>=|==|!=|<|>|=)\s*(-?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?)$")
 
 
 def _quiet[T: StatResult](res: T) -> tuple[T, list[str]]:
@@ -273,10 +365,9 @@ def register_stats_tools(registry: ToolRegistry, store: ArtifactStore) -> None:
             interpretation_warnings=list(dict.fromkeys(warns + w)),
         )
 
-    def compare_groups(args: CompareArgs, ctx: ToolCallContext) -> CompareResult:
-        df, warns = load(args.artifact_id, ctx.run_id)
-        values = column(df, args.value_column, numeric=True)
-        groups = column(df, args.group_column, numeric=False)
+    def two_groups(
+        values: pl.Series, groups: pl.Series, args: CompareArgs
+    ) -> tuple[str, str, list[str], list[float | None], list[float | None]]:
         labels = [_norm(g) for g in groups.to_list()]
         present = sorted(
             {lab for lab, v in zip(labels, values.to_list(), strict=True) if v is not None}
@@ -305,6 +396,13 @@ def register_stats_tools(registry: ToolRegistry, store: ArtifactStore) -> None:
         vals = values.to_list()
         xa = [v for lab, v in zip(labels, vals, strict=True) if lab == a]
         xb = [v for lab, v in zip(labels, vals, strict=True) if lab == b]
+        return a, b, present, xa, xb
+
+    def compare_groups(args: CompareArgs, ctx: ToolCallContext) -> CompareResult:
+        df, warns = load(args.artifact_id, ctx.run_id)
+        values = column(df, args.value_column, numeric=True)
+        groups = column(df, args.group_column, numeric=False)
+        a, b, present, xa, xb = two_groups(values, groups, args)
         try:
             res, w = _quiet(stats.compare_groups(xa, xb))
         except stats.StatsError as exc:
@@ -366,6 +464,212 @@ def register_stats_tools(registry: ToolRegistry, store: ArtifactStore) -> None:
             column_b=args.column_b,
             n_rows=len(rows),
             n_cols=len(cols),
+            result=res,
+            interpretation_warnings=list(dict.fromkeys(warns + w)),
+        )
+
+    def binary_outcome(df: pl.DataFrame, spec_text: str) -> tuple[list[int | None], str]:
+        """The 0/1 outcome (None where it is missing) and a normalized label for it."""
+        spec_text = spec_text.strip()
+        if spec_text in df.columns:
+            s = df[spec_text]
+            if s.dtype == pl.Boolean:
+                return [None if v is None else int(v) for v in s.to_list()], spec_text
+            if s.dtype.is_numeric():
+                vals = s.to_list()
+                if any(
+                    v is not None
+                    and not (isinstance(v, float) and math.isnan(v))
+                    and v not in (0, 1)
+                    for v in vals
+                ):
+                    raise ToolHandlerError(
+                        "invalid_column_type",
+                        f"Column '{spec_text}' is numeric with values other than 0/1.",
+                        repairable=True,
+                        hint=f"Pass a threshold spec such as '{spec_text} <= 2' instead.",
+                    )
+                return [
+                    None if v is None or (isinstance(v, float) and math.isnan(v)) else int(v)
+                    for v in vals
+                ], spec_text
+            raise ToolHandlerError(
+                "invalid_column_type",
+                f"Column '{spec_text}' is {s.dtype}; the outcome must be 0/1, boolean or a "
+                "numeric threshold spec.",
+                repairable=True,
+                hint="Make a 0/1 column with CASE in SQL, or use a spec like 'col <= 2'.",
+            )
+        m = _THRESHOLD.match(spec_text)
+        if m is None or m.group(1).strip() not in df.columns:
+            raise ToolHandlerError(
+                "unknown_column",
+                f"Outcome '{spec_text}' is neither a column nor a threshold spec on one.",
+                repairable=True,
+                hint=f"Columns: {', '.join(df.columns)}. Spec form: 'column <= 2'.",
+            )
+        col = m.group(1).strip()
+        vals = column(df, col, numeric=True).to_list()
+        limit = float(m.group(3))
+        ops = {
+            "<": lambda v: v < limit,
+            "<=": lambda v: v <= limit,
+            ">": lambda v: v > limit,
+            ">=": lambda v: v >= limit,
+            "==": lambda v: v == limit,
+            "=": lambda v: v == limit,
+            "!=": lambda v: v != limit,
+        }
+        test = ops[m.group(2)]
+        out = [
+            None if v is None or (isinstance(v, float) and math.isnan(v)) else int(test(v))
+            for v in vals
+        ]
+        return out, f"{col} {m.group(2)} {m.group(3)}"
+
+    def logistic_regression(args: LogisticArgs, ctx: ToolCallContext) -> LogisticToolResult:
+        df, warns = load(args.artifact_id, ctx.run_id)
+        outcome, label = binary_outcome(df, args.outcome)
+        if len(set(args.predictors)) != len(args.predictors):
+            raise ToolHandlerError("invalid_arguments", "Predictors must be distinct.")
+        cols = []
+        for name in args.predictors:
+            if name == args.outcome.strip():
+                raise ToolHandlerError(
+                    "invalid_arguments", f"'{name}' is the outcome; it cannot also be a predictor."
+                )
+            cols.append(column(df, name, numeric=True).to_list())
+        m = _THRESHOLD.match(args.outcome.strip())
+        if m is not None and m.group(1).strip() in args.predictors:
+            raise ToolHandlerError(
+                "invalid_arguments",
+                f"'{m.group(1).strip()}' defines the outcome; it cannot also be a predictor.",
+                repairable=True,
+            )
+        keep: list[int] = []
+        for i, yi in enumerate(outcome):
+            if yi is None:
+                continue
+            if all(c[i] is not None and math.isfinite(c[i]) for c in cols):
+                keep.append(i)
+        dropped = df.height - len(keep)
+        if dropped:
+            warns.append(
+                f"{dropped} of {df.height} row(s) with a missing outcome or predictor were dropped"
+            )
+        if len(keep) > MAX_LOGISTIC_ROWS:
+            warns.append(
+                f"fitted on a seeded random sample of {MAX_LOGISTIC_ROWS} of {len(keep)} rows"
+            )
+            keep = sorted(random.Random(0).sample(keep, MAX_LOGISTIC_ROWS))
+        y = [int(outcome[i] or 0) for i in keep]
+        x = [[float(c[i]) for c in cols] for i in keep]
+        try:
+            res, w = _quiet(
+                stats.logistic_regression(y, x, args.predictors, standardize=args.standardize)
+            )
+        except stats.StatsError as exc:
+            raise _stats_error(exc) from exc
+        return LogisticToolResult(
+            artifact_id=args.artifact_id,
+            outcome=label,
+            predictors=args.predictors,
+            n_rows_input=df.height,
+            n_dropped_missing=dropped,
+            result=res,
+            interpretation_warnings=list(dict.fromkeys(warns + w)),
+        )
+
+    def proportion_test(args: ProportionArgs, ctx: ToolCallContext) -> ProportionToolResult:
+        if args.artifact_id is None:
+            assert args.successes_a is not None and args.n_a is not None
+            assert args.successes_b is not None and args.n_b is not None
+            try:
+                res, w = _quiet(
+                    stats.two_proportion_z_test(
+                        args.successes_a, args.n_a, args.successes_b, args.n_b
+                    )
+                )
+            except stats.StatsError as exc:
+                raise _stats_error(exc) from exc
+            return ProportionToolResult(result=res, interpretation_warnings=w)
+        assert args.outcome is not None and args.group_column is not None
+        df, warns = load(args.artifact_id, ctx.run_id)
+        outcome, label = binary_outcome(df, args.outcome)
+        groups = column(df, args.group_column, numeric=False)
+        labels = [_norm(g) for g in groups.to_list()]
+        present = sorted({lab for lab, o in zip(labels, outcome, strict=True) if o is not None})
+        a, b = args.group_a, args.group_b
+        if a is None or b is None:
+            if len(present) != 2:
+                raise ToolHandlerError(
+                    "invalid_arguments",
+                    f"Column '{args.group_column}' has {len(present)} groups; name two.",
+                    repairable=True,
+                    hint=f"Groups: {', '.join(present[:20])}"
+                    + (" ..." if len(present) > 20 else ""),
+                )
+            a, b = present
+        if a == b:
+            raise ToolHandlerError("invalid_arguments", "group_a and group_b must differ.")
+        for g in (a, b):
+            if g not in present:
+                raise ToolHandlerError(
+                    "invalid_arguments",
+                    f"Group '{g}' not found in '{args.group_column}'.",
+                    repairable=True,
+                    hint=f"Groups: {', '.join(present[:20])}",
+                )
+        na = [o for lab, o in zip(labels, outcome, strict=True) if lab == a and o is not None]
+        nb = [o for lab, o in zip(labels, outcome, strict=True) if lab == b and o is not None]
+        missing = sum(1 for o in outcome if o is None)
+        if missing:
+            warns.append(f"{missing} row(s) with a missing outcome were excluded")
+        if len(present) > 2:
+            warns.append(
+                f"'{args.group_column}' has {len(present)} groups; only two were compared."
+            )
+            extra = multiple_comparison_warning(len(present) * (len(present) - 1) // 2)
+            if extra:
+                warns.append(extra)
+        try:
+            res, w = _quiet(stats.two_proportion_z_test(sum(na), len(na), sum(nb), len(nb)))
+        except stats.StatsError as exc:
+            raise _stats_error(exc) from exc
+        return ProportionToolResult(
+            artifact_id=args.artifact_id,
+            outcome=label,
+            group_column=args.group_column,
+            group_a=a,
+            group_b=b,
+            result=res,
+            interpretation_warnings=list(dict.fromkeys(warns + w)),
+        )
+
+    def mann_whitney(args: MannWhitneyArgs, ctx: ToolCallContext) -> MannWhitneyToolResult:
+        df, warns = load(args.artifact_id, ctx.run_id)
+        values = column(df, args.value_column, numeric=True)
+        groups = column(df, args.group_column, numeric=False)
+        a, b, present, xa, xb = two_groups(values, groups, args)
+        try:
+            res, w = _quiet(stats.mann_whitney_u(xa, xb))
+        except stats.StatsError as exc:
+            raise _stats_error(exc) from exc
+        ca, _ = stats.descriptive.clean_values(xa)
+        cb, _ = stats.descriptive.clean_values(xb)
+        if len(present) > 2:
+            w.append(f"'{args.group_column}' has {len(present)} groups; only two were compared.")
+            extra = multiple_comparison_warning(len(present) * (len(present) - 1) // 2)
+            if extra:
+                w.append(extra)
+        return MannWhitneyToolResult(
+            artifact_id=args.artifact_id,
+            value_column=args.value_column,
+            group_a=a,
+            group_b=b,
+            median_a=statistics.median(ca),
+            median_b=statistics.median(cb),
+            common_language_effect=(res.rank_biserial + 1.0) / 2.0,
             result=res,
             interpretation_warnings=list(dict.fromkeys(warns + w)),
         )
@@ -438,6 +742,34 @@ def register_stats_tools(registry: ToolRegistry, store: ArtifactStore) -> None:
         AdjustArgs,
         AdjustResult,
         adjust_p_values,
+    )
+    spec(
+        "logistic_regression",
+        "Logistic regression: fit a model predicting whether a yes/no outcome happens from "
+        "numeric predictors; odds ratios, p-values, AUC, which factors matter most or drive it. "
+        "Use when: predict whether, classification, odds ratio. Not for: a numeric response or "
+        "one predictor. Example: outcome 'churned', predictors tenure, spend.",
+        LogisticArgs,
+        LogisticToolResult,
+        logistic_regression,
+    )
+    spec(
+        "proportion_test",
+        "Test for a difference in proportions between two groups: difference with 95% CI, "
+        "p-value, from counts or a 0/1 outcome. Use when: comparing a rate or share. Not for: "
+        "numeric values or 3+ categories. Example: conversion, group A vs B.",
+        ProportionArgs,
+        ProportionToolResult,
+        proportion_test,
+    )
+    spec(
+        "mann_whitney",
+        "Mann-Whitney rank-sum test, non-parametric: p-value, rank-biserial and common-language "
+        "effect, medians. Use when: skewed or ordinal values, two groups. Not for: comparing "
+        "means. Example: rating by plan.",
+        MannWhitneyArgs,
+        MannWhitneyToolResult,
+        mann_whitney,
     )
 
 

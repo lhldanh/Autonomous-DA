@@ -141,4 +141,34 @@ def test_ranking_puts_statistics_tools_first_for_a_statistics_question() -> None
     allowed = Toolset().registry.list(agent=Agent.INVESTIGATOR, phase=Phase.EXECUTE)
     out = narrow_tools(allowed, "correlation between review score and delay", 3)
     assert out.retrieved[0] == "correlation"
-    assert set(out.retrieved[1:]) <= {"compare_groups", "chi_square", "linear_regression"}
+    assert set(out.retrieved[1:]) <= {
+        "compare_groups",
+        "chi_square",
+        "linear_regression",
+        "mann_whitney",
+        "proportion_test",
+    }
+
+
+@pytest.mark.parametrize(
+    ("query", "tool"),
+    [
+        ("predict whether a customer churns", "logistic_regression"),
+        ("fit a model predicting whether an order gets review score 1-2 from delay, freight and "
+         "price", "logistic_regression"),
+        ("logistic regression", "logistic_regression"),
+        ("odds ratio of late delivery", "logistic_regression"),
+        ("which factors matter most for bad reviews", "logistic_regression"),
+        ("difference in proportions between two groups", "proportion_test"),
+        ("is the share of late orders different between states", "proportion_test"),
+        ("is conversion rate higher in group A than B", "proportion_test"),
+        ("non-parametric test of review score by group", "mann_whitney"),
+        ("rank-sum test", "mann_whitney"),
+        ("Mann-Whitney U", "mann_whitney"),
+        ("linear regression of price on weight", "linear_regression"),
+        ("compare mean delivery days between two states", "compare_groups"),
+    ],
+)  # fmt: skip
+def test_new_statistics_tools_rank_first_for_their_questions(query: str, tool: str) -> None:
+    allowed = Toolset().registry.list(agent=Agent.INVESTIGATOR, phase=Phase.EXECUTE)
+    assert narrow_tools(allowed, query, 3).retrieved[0] == tool

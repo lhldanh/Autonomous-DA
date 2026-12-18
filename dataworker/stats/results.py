@@ -122,3 +122,62 @@ class PAdjustResult(StatResult):
     alpha: float
     adjusted: list[float]
     rejected: list[bool]
+
+
+class LogisticTerm(StatResult):
+    name: str
+    coefficient: float  # log-odds per unit (per SD when the fit was standardized)
+    std_error: float
+    z: float
+    p_value: float  # two-sided Wald
+    odds_ratio: float
+    or_ci_low: float
+    or_ci_high: float
+    standardized_coefficient: float | None = None  # log-odds per 1 SD (None for the intercept)
+
+
+class StandardizedEffect(StatResult):
+    rank: int
+    name: str
+    standardized_coefficient: float  # log-odds per 1 SD of the predictor, others held fixed
+    odds_ratio_per_sd: float
+    or_per_sd_ci_low: float
+    or_per_sd_ci_high: float
+    p_value: float
+
+
+class LogisticResult(StatResult):
+    n: int
+    events: int
+    non_events: int
+    n_predictors: int
+    standardized: bool
+    confidence: float = 0.95
+    intercept: LogisticTerm
+    terms: list[LogisticTerm]
+    standardized_effect: list[StandardizedEffect]  # predictors ranked by |standardized coefficient|
+    converged: bool
+    iterations: int
+    log_likelihood: float
+    null_log_likelihood: float
+    mcfadden_r2: float
+    auc: float
+    separation: bool = False
+    events_per_predictor: float
+    max_abs_predictor_correlation: float | None = None
+
+
+class ProportionTestResult(StatResult):
+    x_a: int
+    n_a: int
+    x_b: int
+    n_b: int
+    p_a: float
+    p_b: float
+    diff: float  # p_a - p_b
+    ci_low: float  # Newcombe hybrid-score interval for the difference
+    ci_high: float
+    confidence: float = 0.95
+    z: float  # pooled two-sample z statistic
+    p_value: float  # two-sided
+    risk_ratio: float | None = None  # p_a / p_b

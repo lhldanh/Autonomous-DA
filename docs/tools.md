@@ -47,14 +47,14 @@ model is never offered it. The tables below describe the registry with a sandbox
 
 ## Statistics tools (`stats` toolbox, `dataworker/tools/stats_tools.py`)
 
-`describe_data`, `correlation`, `linear_regression`, `compare_groups`, `chi_square` and
-`adjust_p_values` read a stored result by `artifact_id` (resolved by trusted code), run in-process
+`describe_data`, `correlation`, `linear_regression`, `compare_groups`, `chi_square`,
+`adjust_p_values`, `logistic_regression`, `proportion_test` and `mann_whitney` read a stored result by `artifact_id` (resolved by trusted code), run in-process
 and return compact results with `interpretation_warnings`. Investigator and verifier, phases
 explore/execute/verify. See `docs/stats-and-catalog.md`.
 
 ## Toolset inventory (ADA-150)
 
-The design intent above is now built: **27 tools** in 7 toolboxes, assembled by
+The design intent above is now built: **31 tools** in 8 toolboxes, assembled by
 `dataworker/tools/toolset.py` (`build_registry(ToolsetDeps(...))`). Before ADA-150 there were 11
 (4 SQL, 1 Python, 6 stats); 16 were added. Names of the existing tools were kept (the plan's
 `describe_table` is `describe_schema`, `run_sql` is `execute_sql`, `sample_rows` is `sample_table`),
@@ -69,6 +69,7 @@ than adding near-duplicates.
 | `execute_sql` | sql | `sql_tools.py` | existing | 40 |
 | `execute_python` | python | `python_tool.py` | existing | 10 |
 | `describe_data`, `correlation`, `linear_regression`, `compare_groups`, `chi_square`, `adjust_p_values` | stats | `stats_tools.py` | existing | 20 each |
+| `logistic_regression`, `proportion_test`, `mann_whitney` | stats | `stats_tools.py` | new | 20 each |
 | `search_schema` | catalog | `catalog_tools.py` | new | 15 |
 | `profile_table` | catalog | `catalog_tools.py` | new | 10 |
 | `find_joins` | catalog | `catalog_tools.py` | new | 10 |
@@ -222,17 +223,20 @@ R reporter). `tests/tools/test_toolset.py` regenerates both tables and fails if 
 | `correlation` | stats | cheap | read | - | - | - | - | IV | IV | - |
 | `describe_data` | stats | cheap | read | - | - | - | - | IV | IV | - |
 | `linear_regression` | stats | cheap | read | - | - | - | - | IV | IV | - |
+| `logistic_regression` | stats | cheap | read | - | - | - | - | IV | IV | - |
+| `mann_whitney` | stats | cheap | read | - | - | - | - | IV | IV | - |
+| `proportion_test` | stats | cheap | read | - | - | - | - | IV | IV | - |
 <!-- allowlist:end -->
 
-Tools offered per role and phase (the menu a model sees; a test caps it at 20). The tool-selection
+Tools offered per role and phase (the menu a model sees; a test caps it at 23). The tool-selection
 eval below also measures the prompt size of these menus.
 
 <!-- menu-sizes:start -->
 | Agent | understand | clarify | explore | plan | execute | verify | report |
 |-------|---|---|---|---|---|---|---|
 | planner | 3 | 2 | 8 | 8 | 3 | 1 | 1 |
-| investigator | 3 | 2 | 15 | 8 | 20 | 17 | 4 |
-| verifier | 1 | 1 | 6 | 1 | 15 | 17 | 3 |
+| investigator | 3 | 2 | 15 | 8 | 23 | 20 | 4 |
+| verifier | 1 | 1 | 6 | 1 | 18 | 20 | 3 |
 | reporter | 1 | 1 | 2 | 1 | 4 | 3 | 4 |
 <!-- menu-sizes:end -->
 
