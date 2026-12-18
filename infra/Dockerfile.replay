@@ -1,0 +1,29 @@
+# Replay-only demo image (DEMO_REPLAY_ONLY=1, docs/deploy-replay.md): no JVM, no pyspark, no model
+# client, no S3. Only the base dependencies are installed (base dependencies only), plus the code and the
+# curated fixtures. Build from the repository root: docker build -f infra/Dockerfile.replay .
+FROM python:3.12-slim-bookworm AS builder
+COPY --from=ghcr.io/astral-sh/uv:latest /uv /usr/local/bin/uv
+WORKDIR /app
+ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy UV_PYTHON_DOWNLOADS=never
+COPY pyproject.toml uv.lock README.md LICENSE ./
+RUN uv sync --frozen --no-dev --no-install-project
+COPY dataworker ./dataworker
+COPY apps ./apps
+RUN uv sync --frozen --no-dev --no-editable
+
+FROM python:3.12-slim-bookworm AS runtime
+RUN useradd --system --uid 10001 --create-home --home-dir /home/dw dw
+ENV PATH="/app/.venv/bin:$PATH" \
+    PYTHONUNBUFFERED=1 \
+    DEMO_REPLAY_ONLY=1 \
+    REPLAY_FIXTURES_DIR=/app/demo/fixtures
+WORKDIR /app
+COPY --from=builder --chown=dw:dw /app/.venv /app/.venv
+COPY --chown=dw:dw apps ./apps
+COPY --chown=dw:dw dataworker ./dataworker
+COPY --chown=dw:dw demo/fixtures ./demo/fixtures
+USER dw
+EXPOSE 7860
+HEALTHCHECK --interval=15s --timeout=5s --start-period=20s --retries=5 \
+    CMD python -c "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:7860/health', timeout=4).status == 200 else 1)"
+CMD ["uvicorn", "apps.api.main:app", "--host", "0.0.0.0", "--port", "7860"]
