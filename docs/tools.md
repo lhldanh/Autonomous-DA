@@ -48,8 +48,8 @@ model is never offered it. The tables below describe the registry with a sandbox
 ## Statistics tools (`stats` toolbox, `dataworker/tools/stats_tools.py`)
 
 `describe_data`, `correlation`, `linear_regression`, `compare_groups`, `chi_square`,
-`adjust_p_values`, `logistic_regression`, `proportion_test`, `mann_whitney` and
-`compare_means_summary` read a stored result by `artifact_id` (resolved by trusted code), run in-process
+`adjust_p_values`, `logistic_regression`, `proportion_test`, `mann_whitney`,
+`compare_means_summary` and `heterogeneity_test` read a stored result by `artifact_id` (resolved by trusted code), run in-process
 and return compact results with `interpretation_warnings`. Investigator and verifier, phases
 explore/execute/verify. See `docs/stats-and-catalog.md`.
 
@@ -224,21 +224,22 @@ R reporter). `tests/tools/test_toolset.py` regenerates both tables and fails if 
 | `compare_means_summary` | stats | cheap | read | - | - | - | - | IV | IV | - |
 | `correlation` | stats | cheap | read | - | - | - | - | IV | IV | - |
 | `describe_data` | stats | cheap | read | - | - | - | - | IV | IV | - |
+| `heterogeneity_test` | stats | cheap | read | - | - | - | - | IV | IV | - |
 | `linear_regression` | stats | cheap | read | - | - | - | - | IV | IV | - |
 | `logistic_regression` | stats | cheap | read | - | - | - | - | IV | IV | - |
 | `mann_whitney` | stats | cheap | read | - | - | - | - | IV | IV | - |
 | `proportion_test` | stats | cheap | read | - | - | - | - | IV | IV | - |
 <!-- allowlist:end -->
 
-Tools offered per role and phase (the menu a model sees; a test caps it at 24). The tool-selection
+Tools offered per role and phase (the menu a model sees; a test caps it at 25). The tool-selection
 eval below also measures the prompt size of these menus.
 
 <!-- menu-sizes:start -->
 | Agent | understand | clarify | explore | plan | execute | verify | report |
 |-------|---|---|---|---|---|---|---|
 | planner | 3 | 2 | 8 | 8 | 3 | 1 | 1 |
-| investigator | 3 | 2 | 15 | 8 | 24 | 21 | 4 |
-| verifier | 1 | 1 | 6 | 1 | 19 | 21 | 3 |
+| investigator | 3 | 2 | 15 | 8 | 25 | 22 | 4 |
+| verifier | 1 | 1 | 6 | 1 | 20 | 22 | 3 |
 | reporter | 1 | 1 | 2 | 1 | 4 | 3 | 4 |
 <!-- menu-sizes:end -->
 

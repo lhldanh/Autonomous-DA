@@ -148,6 +148,7 @@ def test_ranking_puts_statistics_tools_first_for_a_statistics_question() -> None
         "mann_whitney",
         "proportion_test",
         "compare_means_summary",
+        "heterogeneity_test",
     }
 
 
@@ -171,6 +172,10 @@ def test_ranking_puts_statistics_tools_first_for_a_statistics_question() -> None
         ("is the difference in mean order value across payment methods real, from group "
          "summaries", "compare_means_summary"),
         ("Welch ANOVA from per-group mean, sd and count", "compare_means_summary"),
+        ("does the late delivery effect on review score differ by product category",
+         "heterogeneity_test"),
+        ("test heterogeneity of an effect across subgroups, Cochran Q and I-squared",
+         "heterogeneity_test"),
     ],
 )  # fmt: skip
 def test_new_statistics_tools_rank_first_for_their_questions(query: str, tool: str) -> None:

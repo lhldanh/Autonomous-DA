@@ -9,6 +9,12 @@ from dataworker.stats.association import (
 )
 from dataworker.stats.compare import cohens_d, compare_groups, mann_whitney_u, welch_t_test
 from dataworker.stats.descriptive import bootstrap_ci, describe, detect_outliers
+from dataworker.stats.heterogeneity import (
+    MeanArms,
+    ProportionArms,
+    heterogeneity_test,
+    pool_effects,
+)
 from dataworker.stats.models import logistic_regression, two_proportion_z_test
 from dataworker.stats.multiple import (
     adjust_p_values,
@@ -23,6 +29,7 @@ from dataworker.stats.results import (
     CorrelationResult,
     DescriptiveResult,
     GroupComparison,
+    HeterogeneityResult,
     LogisticResult,
     LogisticTerm,
     MannWhitneyResult,
@@ -51,12 +58,15 @@ __all__ = [
     "DescriptiveResult",
     "GroupComparison",
     "GroupSummary",
+    "HeterogeneityResult",
     "LogisticResult",
     "LogisticTerm",
     "MannWhitneyResult",
+    "MeanArms",
     "MeansSummaryResult",
     "OutlierResult",
     "PAdjustResult",
+    "ProportionArms",
     "ProportionHomogeneityResult",
     "ProportionTestResult",
     "RegressionResult",
@@ -76,12 +86,14 @@ __all__ = [
     "describe",
     "descriptive",
     "detect_outliers",
+    "heterogeneity_test",
     "holm",
     "linear_regression",
     "logistic_regression",
     "mann_whitney_u",
     "models",
     "multiple_comparison_warning",
+    "pool_effects",
     "proportions_homogeneity",
     "two_proportion_z_test",
     "welch_anova",

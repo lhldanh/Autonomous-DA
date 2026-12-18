@@ -542,3 +542,94 @@ def test_capped_artifact_warning_tells_to_aggregate_in_sql(env: Env) -> None:
     assert isinstance(out, ToolResult), out
     warns = " ".join(out.data["interpretation_warnings"])
     assert "capped subset" in warns and "Aggregate in SQL" in warns
+
+
+# -- heterogeneity_test ----------------------------------------------------------------------
+
+
+def _het_df() -> pl.DataFrame:
+    return pl.DataFrame(
+        {
+            "category": ["a", "b", "c", "d", "tiny"],
+            "n_late": [400, 500, 450, 600, 1],
+            "avg_late": [3.0, 3.1, 2.9, 4.5, 3.0],
+            "sd_late": [1.2, 1.1, 1.3, 1.0, 0.0],
+            "n_ontime": [4000, 5000, 4500, 6000, 50],
+            "avg_ontime": [4.2, 4.3, 4.1, 4.4, 4.0],
+            "sd_ontime": [1.0, 1.0, 1.1, 1.0, 1.0],
+        }
+    )
+
+
+_HET_COLS = {
+    "group_column": "category",
+    "kind": "means",
+    "n_a_column": "n_late",
+    "n_b_column": "n_ontime",
+    "mean_a_column": "avg_late",
+    "sd_a_column": "sd_late",
+    "mean_b_column": "avg_ontime",
+    "sd_b_column": "sd_ontime",
+    "arm_a": "late",
+    "arm_b": "on time",
+}
+
+
+def test_heterogeneity_test_means(env: Env) -> None:
+    out = env.call("heterogeneity_test", {"artifact_id": env.put(_het_df()), **_HET_COLS})
+    assert isinstance(out, ToolResult), out
+    d = out.data
+    res = d["result"]
+    assert (d["arm_a"], d["arm_b"]) == ("late", "on time")
+    assert res["k"] == 4 and res["df"] == 3 and res["p_heterogeneity"] < 1e-6
+    assert [x["label"] for x in res["excluded"]] == ["tiny"]
+    flagged = {g["label"] for g in res["groups"] if g["differs_from_pooled"]}
+    assert "d" in flagged
+    assert res["fixed"]["effect"] < 0 and res["i_squared"] > 50
+    assert any("excluded" in w for w in d["interpretation_warnings"])
+
+
+def test_heterogeneity_test_proportions_and_nulls(env: Env) -> None:
+    df = pl.DataFrame(
+        {
+            "country": ["x", "y", "z", "w"],
+            "u_a": [1000, 1500, 800, None],
+            "r_a": [200, 330, 100, 5],
+            "u_b": [1000, 1400, 900, 50],
+            "r_b": [150, 200, 120, 5],
+        }
+    )
+    out = env.call(
+        "heterogeneity_test",
+        {
+            "artifact_id": env.put(df),
+            "group_column": "country",
+            "kind": "proportions",
+            "n_a_column": "u_a",
+            "n_b_column": "u_b",
+            "successes_a_column": "r_a",
+            "successes_b_column": "r_b",
+        },
+    )
+    assert isinstance(out, ToolResult), out
+    res = out.data["result"]
+    assert res["kind"] == "proportions" and res["k"] == 3
+    assert any("missing value" in w for w in out.data["interpretation_warnings"])
+
+
+def test_heterogeneity_test_rejects_bad_calls(env: Env) -> None:
+    aid = env.put(_het_df())
+    bad = {**_HET_COLS, "kind": "proportions"}
+    out = env.call("heterogeneity_test", {"artifact_id": aid, **bad})
+    assert isinstance(out, ToolError)
+    missing = {k: v for k, v in _HET_COLS.items() if k != "sd_b_column"}
+    assert isinstance(env.call("heterogeneity_test", {"artifact_id": aid, **missing}), ToolError)
+    one = env.put(_het_df().head(1))
+    out = env.call("heterogeneity_test", {"artifact_id": one, **_HET_COLS})
+    assert isinstance(out, ToolError) and out.code == "invalid_data"
+    nan = _het_df().with_columns(pl.Series("avg_late", [float("nan")] * 5))
+    out = env.call("heterogeneity_test", {"artifact_id": env.put(nan), **_HET_COLS})
+    assert isinstance(out, ToolError) and out.code == "invalid_data"
+    out = env.call("heterogeneity_test", {}, agent=Agent.REPORTER, phase=Phase.REPORT)
+    assert isinstance(out, ToolError) and out.code == "not_allowed"
+    assert "heterogeneity_test" in TOOL_NAMES and stats_call_limits()["heterogeneity_test"] == 20
