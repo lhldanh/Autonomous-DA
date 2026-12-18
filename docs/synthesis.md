@@ -23,8 +23,11 @@ they rest on, what is not established, and a confidence. Flag off, the report is
 
 1. **Input** (`dataworker/pipeline/synthesis.py`). The findings of the run that were not rejected by
    verification and are the newest per plan step (`superseded_findings`), each with its claim,
-   caveat, confidence, status and the key figures of its evidence artifacts (at most 3 artifacts,
-   5 rows, 600 characters; small numeric facts only), the plan's hypotheses with their status
+   caveat, confidence, status and the figures of its evidence artifacts (at most 3 artifacts;
+   `synthesis/figures.py`): a table of <= 60 rows and <= 12 columns whole as CSV, marked
+   `complete`; a larger one as a digest marked `PARTIAL` (row count, min/max/mean, top 10 and
+   bottom 5 rows by the first numeric column, distinct counts); a time-ordered series also gets
+   `trend` lines (first/last, % change, peak, trough, step signs) computed from the artifact), the plan's hypotheses with their status
    (`supported`, `refuted`, `inconclusive`; an `open` one is derived from its steps' findings) and
    the plan steps that failed, were rejected or never ran.
 2. **Model** (`dataworker/synthesis/`). `Synthesizer` makes one call (caller `synthesizer`, the

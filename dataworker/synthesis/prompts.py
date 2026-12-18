@@ -9,14 +9,18 @@ from langchain_core.messages import AIMessage, BaseMessage, HumanMessage
 from dataworker.context.sections import Item
 from dataworker.synthesis.models import FindingFacts, HypothesisFacts, SynthesisInput
 
-SYNTHESIS_PROMPT_VERSION = "synthesis-v1"
+SYNTHESIS_PROMPT_VERSION = "synthesis-v2"
 
 SYSTEM = """You write the ANSWER section of a data-analysis report. You get the question, the \
 verified findings (id, claim, status, confidence, caveat and the key figures of their evidence), \
 and the plan's hypotheses with their status. Answer the question in plain words using ONLY these.
 Rules:
 - Use only information in the findings. Never introduce a number, entity, period or cause that is \
-not in them. Quote numbers exactly as the findings write them; do not compute new ones.
+not in them. Quote numbers exactly as the findings write them; do not compute new ones (the \
+"trend" lines give changes, peaks and troughs already computed).
+- The figures of a finding's evidence are marked "complete table" (every row is listed: you may \
+describe the whole series, the busiest/highest period and changes between periods) or "PARTIAL" \
+(a digest only: say what is missing and do not claim anything about rows not shown).
 - Answer the question directly in 2-5 sentences. If the evidence is inconclusive, or only part of \
 the question is answered, say so in the answer itself.
 - An association is not a cause: never write "because", "due to", "drives" or "leads to" unless a \

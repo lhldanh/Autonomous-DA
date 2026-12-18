@@ -18,6 +18,7 @@ from dataworker.planning import PlanStep, PlanTree, StepStatus
 from dataworker.verification import FindingEvidence, audit_report
 
 HEAD_ROWS = 5
+FULL_TABLE_ROWS = 15  # a table of up to this many rows is shown whole
 MAX_CELL = 40
 SUMMARY_COLS = 8
 SUMMARY_ROWS = 5
@@ -54,7 +55,8 @@ def load_evidence(
             if aid is None:
                 raise LookupError("no artifact")
             prov = store.read_provenance(aid)
-            frame = store.read_table(aid).head(head_rows)
+            table = store.read_table(aid)
+            frame = table.head(FULL_TABLE_ROWS if table.height <= FULL_TABLE_ROWS else head_rows)
         except Exception:
             missing.append(step.id)
             continue
@@ -268,7 +270,7 @@ def build_markdown_report(
         if e.head:
             lines += ["Key results:", "", markdown_table(e.columns, e.head), ""]
             if e.row_count > len(e.head):
-                lines += [f"_{e.row_count} rows in total; the table shows the first ones._", ""]
+                lines += [f"_(showing {len(e.head)} of {e.row_count} rows)_", ""]
 
     lines += ["## Hypotheses investigated", ""]
     for h in tree.hypotheses:
