@@ -37,6 +37,7 @@ from dataworker.execution.artifacts import (
 )
 from dataworker.sandbox.base import ErrorKind, Sandbox, SandboxLimits, SandboxResult
 from dataworker.sandbox.classify import PythonFailure, check_code, gate_class
+from dataworker.tools.common import fit_text, free_text
 from dataworker.tools.context import RunContext
 from dataworker.tools.gateway import CallHook
 from dataworker.tools.registry import ToolRegistry
@@ -105,10 +106,8 @@ class ExecutePythonArgs(_Args):
         description="Map of input name to artifact_id (from execute_sql, sample_table or an "
         "earlier execute_python in this run). The name is how your code reads it.",
     )
-    purpose: str = Field(
-        min_length=5,
-        max_length=300,
-        description="One sentence: what this computation answers (kept in the audit log).",
+    purpose: str = free_text(
+        300, "One sentence: what this computation answers (kept in the audit log)", min_length=5
     )
 
 
@@ -138,6 +137,7 @@ class ExecutePythonResult(BaseModel):
     outputs: list[PythonOutput]
     artifact_ids: list[str]
     skipped: list[str] = Field(default_factory=list)
+    notes: list[str] = Field(default_factory=list)
 
 
 # -- events ----------------------------------------------------------------------------------
@@ -532,6 +532,8 @@ def register_python_tools(
         ), prov
 
     def handler(args: ExecutePythonArgs, ctx: ToolCallContext) -> ExecutePythonResult:
+        notes: list[str] = []
+        fit_text(args.purpose, 300, "purpose", notes)
         if ast_gate:
             _gate(args.code)
         refs = {name: resolve(ctx.run_id, aid)[0] for name, aid in args.inputs.items()}
@@ -581,6 +583,7 @@ def register_python_tools(
                 outputs=outputs,
                 artifact_ids=[o.artifact_id for o in outputs if o.artifact_id],
                 skipped=skipped,
+                notes=notes,
             )
 
     def rows(result: ExecutePythonResult) -> int:

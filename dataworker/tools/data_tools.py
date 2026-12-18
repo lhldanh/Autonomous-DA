@@ -26,6 +26,7 @@ from dataworker.tools.common import (
     TableName,
     clip,
     column_exp,
+    free_text,
     redact_values_event,
     sql_where,
 )
@@ -46,6 +47,9 @@ class ExplainQueryArgs(StrictArgs):
         min_length=1,
         max_length=MAX_SQL_CHARS,
         description="One read-only SELECT (or WITH ... SELECT) to check; it is not executed.",
+    )
+    purpose: str | None = free_text(
+        300, "Optional: why you check this query (not needed; ignored)", default=None
     )
 
 

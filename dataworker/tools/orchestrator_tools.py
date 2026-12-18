@@ -16,7 +16,7 @@ from typing import Literal, Protocol
 from pydantic import BaseModel, Field, model_validator
 
 from dataworker.orchestrator.phases import Phase
-from dataworker.tools.common import StrictArgs
+from dataworker.tools.common import StrictArgs, fit_list, fit_text, free_text
 from dataworker.tools.registry import ToolRegistry
 from dataworker.tools.spec import Agent, CostClass, SideEffect, ToolCallContext, ToolSpec
 
@@ -80,8 +80,10 @@ class SpawnInvestigationResult(BaseModel):
 class CollectFindingsArgs(StrictArgs):
     handles: list[str] | None = Field(
         default=None,
-        max_length=MAX_HANDLES,
-        description="Handles returned by spawn_investigation. Omit and set all=true for every one.",
+        max_length=100,
+        description="Handles returned by spawn_investigation (at most "
+        f"{MAX_HANDLES}). Omit and set all=true for every one.",
+        json_schema_extra={"maxItems": MAX_HANDLES},
     )
     all: bool = Field(default=False, description="Collect every investigation of this run.")
     wait: Literal["none", "any", "all"] = Field(
@@ -123,15 +125,14 @@ class CollectFindingsResult(BaseModel):
     pool_tokens_left: int
     pool_usd_left: float | None = None  # dollars still unassigned (None: no dollar budget)
     waited_s: float
+    note: str | None = None
 
 
 class CancelInvestigationArgs(StrictArgs):
     handle: str = Field(
         min_length=1, max_length=64, description="Handle returned by spawn_investigation."
     )
-    reason: str = Field(
-        min_length=3, max_length=MAX_REASON, description="Why it is stuck or not worth finishing."
-    )
+    reason: str = free_text(MAX_REASON, "Why it is stuck or not worth finishing", min_length=3)
 
 
 class CancelInvestigationResult(BaseModel):
@@ -142,10 +143,10 @@ class CancelInvestigationResult(BaseModel):
 
 
 class RequestClarificationArgs(StrictArgs):
-    question: str = Field(
+    question: str = free_text(
+        MAX_QUESTION,
+        "One question for the user, with the assumption you would make otherwise",
         min_length=10,
-        max_length=MAX_QUESTION,
-        description="One question for the user, with the assumption you would make otherwise.",
     )
 
 
@@ -178,13 +179,24 @@ def register_orchestrator_tools(registry: ToolRegistry, backend: OrchestratorBac
         return backend.spawn(args, ctx)
 
     def collect(args: CollectFindingsArgs, ctx: ToolCallContext) -> CollectFindingsResult:
-        return backend.collect(args, ctx)
+        notes: list[str] = []
+        if args.handles:
+            handles = fit_list(args.handles, MAX_HANDLES, "handles", notes)
+            args = args.model_copy(update={"handles": handles})
+        out = backend.collect(args, ctx)
+        return out.model_copy(update={"note": "; ".join(notes) or None}) if notes else out
 
     def cancel(args: CancelInvestigationArgs, ctx: ToolCallContext) -> CancelInvestigationResult:
-        return backend.cancel(args, ctx)
+        notes: list[str] = []
+        reason = fit_text(args.reason, MAX_REASON, "reason", notes)
+        out = backend.cancel(args.model_copy(update={"reason": reason}), ctx)
+        return out.model_copy(update={"note": "; ".join([out.note, *notes])}) if notes else out
 
     def clarify(args: RequestClarificationArgs, ctx: ToolCallContext) -> RequestClarificationResult:
-        return backend.clarify(args, ctx)
+        notes: list[str] = []
+        question = fit_text(args.question, MAX_QUESTION, "question", notes)
+        out = backend.clarify(args.model_copy(update={"question": question}), ctx)
+        return out.model_copy(update={"note": "; ".join([out.note, *notes])}) if notes else out
 
     execute = frozenset({Phase.EXECUTE})
     orchestrator = frozenset({Agent.ORCHESTRATOR})
