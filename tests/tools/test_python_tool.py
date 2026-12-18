@@ -341,3 +341,20 @@ def test_end_to_end_error_and_policy(local_env: Env) -> None:
     assert "ZeroDivisionError" in err.message
     bad = env.call(env.args("import subprocess\nsubprocess.run(['id'])"))
     assert isinstance(bad, ToolError) and bad.code == "python_policy_violation"
+
+
+def test_runtime_error_without_stderr_still_explains_itself(tmp_path: Path) -> None:
+    resp = FakeResponse(error_kind=ErrorKind.RUNTIME_ERROR, stderr="", error_message="exited 1")
+    env, _ = fake_env(tmp_path, resp)
+    out = env.call(env.args("print(1)"))
+    assert isinstance(out, ToolError) and out.code == "python_error"
+    assert "no error output" in out.message and "exited 1" in out.message
+    assert out.message.strip() != "Your code failed."
+
+
+def test_runtime_error_without_anything_names_the_cause(tmp_path: Path) -> None:
+    resp = FakeResponse(error_kind=ErrorKind.RUNTIME_ERROR, stderr="  \n", stdout="partial 1\n")
+    env, _ = fake_env(tmp_path, resp)
+    out = env.call(env.args("print(1)"))
+    assert isinstance(out, ToolError)
+    assert "sandbox returned no error output" in out.message and "partial 1" in out.message

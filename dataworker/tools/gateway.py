@@ -78,6 +78,9 @@ def _error_summary(exc: ValidationError) -> str:
     return "; ".join(parts)
 
 
+LOW_BUDGET_CALLS = 2  # tell the model when this many calls (or fewer) of a tool remain
+
+
 class PolicyGateway:
     def __init__(
         self,
@@ -274,10 +277,17 @@ class PolicyGateway:
                 reason.code, reason.message, repairable=reason.repairable, hint=reason.hint
             )
         if reason is not None:
+            finish = (
+                "record_finding for what the evidence supports, then give your final answer "
+                "and say what you could not check"
+                if "record_finding" in available
+                else "report what you know and say what you could not check"
+            )
             return reject(
                 ToolErrorCode.BUDGET_EXCEEDED,
                 f"Call refused: {reason}.",
-                hint="Work with the results you already have, or finish and report what you know.",
+                hint=f"Do not call '{name}' again. Finish with the evidence you already have: "
+                f"{finish}.",
             )
 
         ctx.charge_call(spec.name, ph.value)
@@ -311,12 +321,14 @@ class PolicyGateway:
         data, truncated = cap_data(full, self.max_result_bytes)
         # Collected from the full result so a cut preview does not lose the ids.
         ids = [full.get("artifact_id"), *(full.get("artifact_ids") or [])]
+        left = ctx.remaining_calls(spec.name, ph.value)
         return ToolResult(
             tool=name,
             call_id=call_id,
             data=data,
             truncated=truncated,
             artifact_ids=list(dict.fromkeys(i for i in ids if isinstance(i, str))),
+            budget_note=_budget_note(name, left),
         )
 
     def _observe(
@@ -458,6 +470,20 @@ class PolicyGateway:
             message=message,
             retryable=True,
         )
+
+
+def _budget_note(tool: str, left: int | None) -> str | None:
+    if left is None or left > LOW_BUDGET_CALLS:
+        return None
+    if left == 0:
+        return (
+            f"That was the last allowed call to '{tool}'. Finish with the evidence you have "
+            "(record the findings, then answer)."
+        )
+    return (
+        f"Only {left} call{'s' if left != 1 else ''} to '{tool}' left in this run. Make each "
+        "count, and be ready to finish with the evidence you have."
+    )
 
 
 __all__ = ["CallHook", "CallObserver", "HookDenial", "PolicyGateway"]

@@ -8,7 +8,7 @@ or an old fixture, must not leak through the printer) and clipped to one line.
 from __future__ import annotations
 
 import json
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
 from dataworker.db.models import EventType
@@ -280,18 +280,31 @@ def describe(event: EventRecord) -> tuple[str, str]:
             return _kind_detail(p)
         tool = p.get("tool", "tool")
         if p.get("status") == "error":
-            reason = clip(p.get("message", ""), DETAIL_WIDTH)
+            reason = _error_message(p)
             return f"{tool} {p.get('error_code', 'error')}: {reason}", "error"
         if "rows" in p:
             more = ", truncated" if p.get("truncated") else ""
             return f"{tool} {p['rows']} rows{more}, artifact {p.get('artifact_id', '-')}", "ok"
         return f"{tool} {clip(p.get('output', ''), DETAIL_WIDTH)}".rstrip(), "ok"
     if t is EventType.ERROR:
-        name = p.get("error_type") or p.get("source") or "error"
-        return f"{name}: {clip(p.get('message', ''), DETAIL_WIDTH)}", "ERROR"
+        name = p.get("error_type") or p.get("source") or p.get("code") or "error"
+        return f"{name}: {_error_message(p)}", "ERROR"
     if t in (EventType.CANCEL_REQUESTED, EventType.CANCELLED):
         return "", "cancel"
     return clip(json.dumps(p, default=str), DETAIL_WIDTH), ""
+
+
+def _error_message(p: Mapping[str, Any]) -> str:
+    """The message of an error event, never empty. Some tools keep the text out of the log (it may
+    quote the model's code) and record only its size."""
+    text = p.get("message")
+    if isinstance(text, str) and text.strip():
+        return clip(text, DETAIL_WIDTH)
+    tool = f"{p['tool']} " if p.get("tool") else ""
+    size = p.get("message_chars")
+    if isinstance(size, int) and size > 0:
+        return f"{tool}message withheld from the log ({size} chars)"
+    return f"{tool}no message recorded"
 
 
 def run_outcome(events: Sequence[EventRecord]) -> str:

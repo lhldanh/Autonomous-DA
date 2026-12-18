@@ -150,6 +150,37 @@ def _within(path: str, roots: list[str]) -> bool:
     return any(path == r or path.startswith(r + os.sep) for r in roots)
 
 
+def frame_is_library(frame: object, site_roots: list[str], stdlib_root: str) -> bool:
+    """True when the nearest frame that is not import machinery, this runner or the standard
+    library is a file inside site-packages: numpy, scipy and polars import ``ctypes`` themselves,
+    and that is fine. User code (``<sandbox>``, ``<string>``, any other file) never qualifies."""
+    while frame is not None:
+        name = frame.f_code.co_filename  # type: ignore[attr-defined]
+        if not name.startswith("<frozen ") and name != __file__:
+            real = os.path.realpath(name) if os.path.isabs(name) else name
+            if _within(real, site_roots):
+                return True
+            if not _within(real, [stdlib_root]):
+                return False
+        frame = frame.f_back  # type: ignore[attr-defined]
+    return False
+
+
+def _print_exception(exc: BaseException) -> None:
+    """Print a traceback without the runner's own guard frames (they are noise to the model)."""
+
+    def strip(te: traceback.TracebackException, depth: int = 0) -> None:
+        te.stack = traceback.StackSummary.from_list([f for f in te.stack if f.filename != __file__])
+        if depth < 8:
+            for inner in (te.__cause__, te.__context__):
+                if inner is not None:
+                    strip(inner, depth + 1)
+
+    te = traceback.TracebackException.from_exception(exc)
+    strip(te)
+    sys.stderr.write("".join(te.format()))
+
+
 def main() -> None:
     root = sys.argv[1]
     meta = os.path.join(root, "meta")
@@ -191,8 +222,22 @@ def main() -> None:
     for p in site.getsitepackages():
         read_roots.append(os.path.realpath(p))
     read_roots = sorted(set(read_roots))
+    # The runner's own source: tracebacks of a refused call print its lines.
+    read_roots.append(os.path.realpath(__file__))
+    site_roots = [os.path.realpath(p) for p in site.getsitepackages()]
+    stdlib_root = os.path.realpath(sysconfig.get_paths()["stdlib"])
+
+    def ctypes_by_library(event: str, args: tuple) -> bool:  # type: ignore[type-arg]
+        """A library may use ``ctypes`` internally, but never to load a library by name."""
+        if event == "ctypes.dlopen" and args and args[0] is not None:
+            return False
+        return requested_by_library(sys._getframe(2))
+
     write_roots = [os.path.join(work, "outputs"), os.path.join(work, "scratch")]
     system_prefixes = [os.path.realpath(p) for p in READ_SYSTEM_PREFIXES]
+
+    def requested_by_library(frame: object) -> bool:
+        return frame_is_library(frame, site_roots, stdlib_root)
 
     def violate(what: str) -> SandboxViolation:
         msg = f"{what} is not allowed in the sandbox"
@@ -229,7 +274,7 @@ def main() -> None:
                 (check_write if writing else check_read)(path, "opening")
             elif event == "import":
                 top = str(args[0]).split(".")[0]
-                if top in DENY_IMPORTS:
+                if top in DENY_IMPORTS and not requested_by_library(sys._getframe(1)):
                     raise violate(f"importing '{top}'")
             elif event == "os.fork":
                 state["forks"] += 1
@@ -242,6 +287,8 @@ def main() -> None:
                 for i in READ_EVENTS.get(event, ()):
                     if i < len(args) and args[i] is not None:
                         check_read(args[i], event)
+            elif event.startswith("ctypes.") and ctypes_by_library(event, args):
+                return  # numpy / scipy set up ``ctypes`` while importing; user code never gets here
             elif event.startswith(DENY_EVENTS):
                 raise violate(f"'{event}'")
         except SandboxViolation:
@@ -255,6 +302,29 @@ def main() -> None:
             sys.modules.pop(name, None)
 
     _guard_polars(pl, can_read, can_write, violate)
+
+    # The audit hook only sees imports that are not cached yet; a library that already pulled in
+    # ``ctypes`` would let user code import it for free. Check every request for a denied module.
+    import builtins
+    import importlib
+
+    real_import = builtins.__import__
+    real_import_module = importlib.import_module
+
+    def guarded_import(name, globals=None, locals=None, fromlist=(), level=0):  # type: ignore[no-untyped-def]
+        top = name.split(".")[0]
+        if level == 0 and top in DENY_IMPORTS and not requested_by_library(sys._getframe(1)):
+            raise violate(f"importing '{top}'")
+        return real_import(name, globals, locals, fromlist, level)
+
+    def guarded_import_module(name, package=None):  # type: ignore[no-untyped-def]
+        top = name.split(".")[0] if isinstance(name, str) else ""
+        if top in DENY_IMPORTS and not requested_by_library(sys._getframe(1)):
+            raise violate(f"importing '{top}'")
+        return real_import_module(name, package)
+
+    builtins.__import__ = guarded_import
+    importlib.import_module = guarded_import_module
 
     class Inputs:
         """Read-only mapping ``name -> polars DataFrame`` over the staged Parquet inputs."""
@@ -325,10 +395,7 @@ def main() -> None:
     except SystemExit as exc:
         exit_code = exc.code if isinstance(exc.code, int) else (0 if exc.code is None else 1)
     except BaseException as exc:
-        tb = exc.__traceback__
-        if tb is not None and tb.tb_next is not None:
-            tb = tb.tb_next  # hide the runner's own frame
-        traceback.print_exception(type(exc), exc, tb, file=sys.stderr)
+        _print_exception(exc)
         exit_code = 1
     try:
         sys.stdout.flush()

@@ -291,3 +291,23 @@ def test_new_kind_payloads_are_redacted_before_rendering():
     secret = "sk-abcdefghijklmnop1234"
     event = _kind("orchestrator_decision", turn=1, tool="t", reason=f"use {secret}", ok=True)
     assert secret not in render_trace([event])
+
+
+def test_error_event_without_a_message_is_never_blank() -> None:
+    redacted = ev(
+        1,
+        EventType.ERROR,
+        "investigator",
+        payload={
+            "code": "python_error",
+            "tool": "execute_python",
+            "message_chars": 1211,
+        },
+    )
+    detail, status = describe(redacted)
+    assert status == "ERROR"
+    assert detail.startswith("python_error: ") and "withheld" in detail
+    bare, _ = describe(ev(2, EventType.ERROR, "investigator", payload={"code": "x"}))
+    assert bare == "x: no message recorded"
+    plain, _ = describe(ev(3, EventType.ERROR, "n", payload={"error_type": "E", "message": "boom"}))
+    assert plain == "E: boom"

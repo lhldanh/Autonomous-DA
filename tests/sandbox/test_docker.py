@@ -12,6 +12,7 @@ import uuid
 from pathlib import Path
 from types import SimpleNamespace
 
+import polars as pl
 import pytest
 
 from dataworker.execution.artifacts import LocalArtifactStore
@@ -209,3 +210,33 @@ def test_memory_bomb_is_killed_by_the_cgroup(tmp_path: Path) -> None:
     code = "x = []\nwhile True:\n    x.append(bytearray(20_000_000))\n"
     r = _raw(tmp_path, code, memory_mb=96)
     assert r.returncode == 137, (r.returncode, r.stderr)
+
+
+def test_numpy_and_scipy_import_in_the_image(tmp_path: Path) -> None:
+    """They import ``ctypes`` themselves; that must not trip the import guard (b2_2, b2_4)."""
+    code = (
+        "import numpy as np\n"
+        "from scipy import stats\n"
+        "r = stats.ttest_ind([1.0, 2.0, 3.0, 4.0], [3.0, 4.0, 5.0, 7.0], equal_var=False)\n"
+        "print(round(float(np.mean([1, 2, 3])), 1), 0 < float(r.pvalue) < 1)\n"
+    )
+    with _sb(tmp_path).run(code, {}, limits(memory_mb=512)) as res:
+        assert res.ok, res.stderr[-400:]
+        assert res.stdout.split() == ["2.0", "True"]
+
+
+def test_polars_to_numpy_works(tmp_path: Path) -> None:
+    store = LocalArtifactStore(tmp_path / "a")
+    ref = make_artifact(store, pl.DataFrame({"x": [1.0, 2.0, 3.0]}), "t")
+    with DockerSandbox(store).run(
+        "print(inputs['t']['x'].to_numpy().sum())", {"t": ref}, limits(memory_mb=512)
+    ) as res:
+        assert res.ok, res.stderr[-400:]
+        assert res.stdout.strip() == "6.0"
+
+
+def test_runtime_error_traceback_hides_the_runner_frames(tmp_path: Path) -> None:
+    with _sb(tmp_path).run("import not_a_module_xyz", {}, limits()) as res:
+        assert not res.ok
+        assert "runner.py" not in res.stderr
+        assert "ModuleNotFoundError" in res.stderr

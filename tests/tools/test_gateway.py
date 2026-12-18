@@ -298,3 +298,56 @@ def test_audit_failure_blocks_execution() -> None:
     gw = PolicyGateway(make_registry(make_spec(handler=handler)), BrokenSink())
     e = err(gw.call(INV, Phase.EXPLORE, "echo", {"text": "a"}, RunContext("r")))
     assert e.code == ToolErrorCode.INTERNAL and not ran
+
+
+def test_refusal_tells_the_model_to_finish_with_what_it_has() -> None:
+    gw, _, ctx = setup()
+    ctx.budget = ToolBudget(max_calls_per_tool={"echo": 1})
+    gw.call(INV, Phase.EXPLORE, "echo", {"text": "a"}, ctx)
+    e = err(gw.call(INV, Phase.EXPLORE, "echo", {"text": "a"}, ctx))
+    assert e.code == ToolErrorCode.BUDGET_EXCEEDED
+    assert e.hint is not None
+    assert "Do not call 'echo' again" in e.hint and "evidence" in e.hint
+
+
+def test_result_warns_when_two_or_fewer_calls_are_left() -> None:
+    gw, _, ctx = setup()
+    ctx.budget = ToolBudget(max_calls_per_tool={"echo": 4})
+    notes = []
+    out: object = None
+    for _ in range(4):
+        out = gw.call(INV, Phase.EXPLORE, "echo", {"text": "a"}, ctx)
+        assert isinstance(out, ToolResult)
+        notes.append(out.budget_note)
+    assert notes[0] is None and notes[1] is not None
+    assert "Only 2 calls to 'echo' left" in notes[1]
+    assert "Only 1 call to 'echo' left" in str(notes[2])
+    assert "last allowed call" in str(notes[3])
+    assert isinstance(out, ToolResult) and "budget_note" in out.render()  # the model sees it
+
+
+def test_no_warning_without_a_call_limit() -> None:
+    gw, _, ctx = setup()
+    ctx.budget = ToolBudget(
+        default_max_calls_per_tool=None, default_max_calls_per_phase=None, max_total_calls=None
+    )
+    out = gw.call(INV, Phase.EXPLORE, "echo", {"text": "a"}, ctx)
+    assert isinstance(out, ToolResult) and out.budget_note is None
+    assert "budget_note" not in out.render()
+
+
+def test_the_warning_cannot_be_cut_off_by_a_large_result() -> None:
+    gw, _, ctx = setup(make_spec())
+    ctx.budget = ToolBudget(max_calls_per_tool={"echo": 1})
+    out = gw.call(INV, Phase.EXPLORE, "echo", {"text": "x" * 100, "times": 5}, ctx)
+    assert isinstance(out, ToolResult)
+    assert out.budget_note and "budget_note" in out.render(300)
+
+
+def test_a_tool_error_never_has_an_empty_message() -> None:
+    from dataworker.tools.results import ToolError
+
+    for blank in ("", "   ", "\n"):
+        e = ToolError(tool="execute_python", call_id="c", code="python_error", message=blank)
+        assert e.message.strip() and "execute_python" in e.message and "python_error" in e.message
+        assert '"message":""' not in e.render()

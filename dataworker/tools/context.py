@@ -69,6 +69,22 @@ class RunContext:
                 return f"the row budget ({b.max_rows_returned} rows returned) is used up"
         return None
 
+    def remaining_calls(self, tool: str, phase: str) -> int | None:
+        """Calls left before a call-count budget refuses ``tool`` (the tightest of the per-tool,
+        per-phase and total limits), or None when none of them applies."""
+        b = self.budget
+        with self._lock:
+            left: list[int] = []
+            per_tool = b.max_calls_per_tool.get(tool, b.default_max_calls_per_tool)
+            if per_tool is not None:
+                left.append(per_tool - self.calls_by_tool[tool])
+            per_phase = b.max_calls_per_phase.get(phase, b.default_max_calls_per_phase)
+            if per_phase is not None:
+                left.append(per_phase - self.calls_by_phase[phase])
+            if b.max_total_calls is not None:
+                left.append(b.max_total_calls - self.total_calls)
+        return max(min(left), 0) if left else None
+
     def charge_call(self, tool: str, phase: str) -> None:
         with self._lock:
             self.calls_by_tool[tool] += 1
