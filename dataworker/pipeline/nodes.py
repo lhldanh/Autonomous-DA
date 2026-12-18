@@ -713,6 +713,8 @@ class PipelineNodes:
                 self._note_warnings(
                     step, [f"not independently re-derived ({vf.verifier.stop}): {why}"]
                 )
+            elif step is not None and vf.verifier is not None and vf.verifier.salvaged:
+                self._note_warnings(step, [vf.verifier.reasons[0]])  # confirmed, with its caveat
         if reasons and any(vf.contradicted for vf in self._verified):
             verdict = Verdict.REPLAN  # a contradicted claim means the approach needs revising
 

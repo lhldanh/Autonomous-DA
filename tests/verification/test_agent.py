@@ -236,7 +236,7 @@ def test_first_prompt_is_exactly_system_plus_rendered_input(venv: VEnv) -> None:
     assert first[1].content == render_user_message(inp)
     assert first == build_verifier_messages(inp)
     text = str(first[1].content)
-    assert text.splitlines()[0] == "[verification brief verifier-v2]"
+    assert text.splitlines()[0] == "[verification brief verifier-v3]"
     assert "art-claimed-1" in text and "check the period" in text and "relative 0.02" in text
     assert "SQL:" not in text and "PREVIEW" not in text
 

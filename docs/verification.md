@@ -166,6 +166,25 @@ re-derives the claim from the data instead of judging the investigator's work.
   (role `verifier`, parent: the orchestrator), tags its events with that `agent_run_id`, and maps
   `contradicted` to `Verdict.REPLAN` with an error the planner can read.
 - **Budgets**: tokens, steps and SQL calls are sub-limits of the verifier's own `AgentBudget`.
+  Every model turn re-sends the conversation plus ~5k tokens of tool definitions, so a flat 30k
+  budget bought four turns. `size_verifier_budget(claim)` sizes it from the finding (unless the
+  caller passes `VerificationBrief(budget=...)`): tokens = 30k floor + 3k per claimed number
+  beyond two (analysis parameters such as `95% CI` do not count) + 6k when the claim cites a
+  test result (p, CI, Q, Welch, regression...), clamped to a 60k ceiling; steps `5 + numbers`
+  clamped to 8..12; SQL calls `4 + numbers // 2` clamped to 6..10.
+- **Wrap-up notice**: when the remaining tokens are at most the larger of 20% of the budget and
+  one average turn so far (or one step is left), the verifier gets a `BUDGET NOTICE` message and
+  its next call is made without tools, so the reply is the verdict. A tool call after the notice
+  is a `budget` stop.
+- **Budget stop with the numbers reproduced**: if it still stops on `budget` and every number in
+  the claim (parameters excluded) matches a number in the results of its own computing tool calls
+  (not `describe_artifact` / `preview_artifact`; a p-value bound like `p<0.001` is matched by a
+  smaller p-value), the verdict is `confirmed` with a `caveat:` reason, `salvaged: true` and
+  `stop: budget`. Any number unmatched, a claim without numbers, a timeout: `inconclusive`.
+- **Cost in the event**: the `verifier` event records `tokens_used`, `steps`, `sql_calls`,
+  `call_tokens` (tokens of each model call), `tools_called`, `budget_tokens`, `budget_steps`,
+  `wrapped_up` and `salvaged`. Tool results are shown to the model with lists longer than 12
+  items cut, so a test statistic next to a 60-row group table is not cut off by the 8 KB cap.
 - **Memory veto** (`verification/memory_veto.py`): the verifier never sees memory, so its
   re-derivation is the fresh check of a claim that rests on a memory (`Finding.memory_ids`
   non-empty). If that check completes and does not confirm the claim (`contradicted`, or

@@ -415,7 +415,7 @@ EVENTS: tuple[EventDoc, ...] = (
         "dataworker.verification.agent:EVENT_KIND_VERIFIER",
         TR,
         "verification/agent.py",
-        "finding_id, severity, verdict, stop, reasons, differences, evidence_artifact_ids, agent_run_id, prompt_version, memory_veto",
+        "finding_id, severity, verdict, stop, reasons, differences, evidence_artifact_ids, agent_run_id, prompt_version, memory_veto, tokens_used, steps, sql_calls, call_tokens, tools_called, budget_tokens, budget_steps, wrapped_up, salvaged",
     ),
     _e(
         "dataworker.verification.memory_veto:EVENT_KIND_DEPRECATION",
