@@ -67,10 +67,12 @@ from dataworker.pipeline.events import (
 )
 from dataworker.pipeline.memory import add_memory_to_messages, memory_block_for
 from dataworker.pipeline.report import (
+    SqlCall,
     audit_claims,
     build_markdown_report,
     build_sql_section,
     llm_latency_lines,
+    load_sql_calls,
     safe_evidence,
     summarize_result,
 )
@@ -884,11 +886,21 @@ class PipelineNodes:
         tree = p.repo.get_current(p.run_id)
         evidence, _ = safe_evidence(tree, p.store)
         hide = self._deduplicate(state)
+        failed = [
+            f"{s.id} ({s.description})"
+            for s in (tree.steps if tree else [])
+            if s.status in (StepStatus.FAILED, StepStatus.REJECTED)
+        ]
+        calls: list[SqlCall] = []
+        with contextlib.suppress(Exception):
+            calls = load_sql_calls(
+                p.sink.list_events(p.run_id), p.store, skip={e.artifact_id for e in evidence}
+            )
         text = "\n".join(
             [
-                build_partial_report(state, state.budget_exhausted, hide),
+                build_partial_report(state, state.budget_exhausted, hide, failed_steps=failed),
                 "",
-                *build_sql_section(evidence),
+                *build_sql_section(evidence, calls),
             ]
         )
         self._publish("partial", text)

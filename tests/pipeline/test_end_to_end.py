@@ -115,7 +115,8 @@ def test_failing_run_ends_in_a_partial_report(make_pipeline):
     result = pipe.run(OBJECTIVE)
 
     assert result.status == "partial" and result.report_kind == "partial"
-    assert "incomplete" in (result.report or "") and "retry budget" in (result.report or "")
+    assert "incomplete" in (result.report or "") and "replan budget" in (result.report or "")
+    assert "failed steps: r1.s1" in (result.report or "")
     tree = pipe.plan_repo.get_current(RUN_ID)
     assert tree is not None and tree.steps[0].status is StepStatus.FAILED
     assert [e.node for e in types(pipe, EventType.NODE_START)][-2:] == ["partial", "reflect"]

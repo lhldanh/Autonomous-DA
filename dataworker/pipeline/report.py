@@ -8,7 +8,7 @@ from __future__ import annotations
 import contextlib
 import math
 import re
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any
@@ -169,9 +169,54 @@ def step_caveats(
     return notes
 
 
-def build_sql_section(evidence: Sequence[StepEvidence]) -> list[str]:
+@dataclass(frozen=True)
+class SqlCall:
+    """A successful data-reading tool call that is not a plan step's own evidence."""
+
+    tool: str
+    artifact_id: str
+    sql: str
+    row_count: int
+    elapsed_ms: int
+
+
+DATA_READING_TOOLS = frozenset({"execute_sql", "materialize_rollup"})
+
+
+def load_sql_calls(
+    events: Sequence[Any], store: ArtifactStore, *, skip: Collection[str] = ()
+) -> list[SqlCall]:
+    """Every successful data-reading call recorded in the run's events (execute_sql,
+    materialize_rollup), one per artifact and in call order, whether or not a plan step finished."""
+    seen = set(skip)
+    out: list[SqlCall] = []
+    for ev in events:
+        payload = getattr(ev, "payload", None) or {}
+        if payload.get("tool") not in DATA_READING_TOOLS:
+            continue
+        if str(getattr(ev.event_type, "value", ev.event_type)) != "tool_result":
+            continue
+        for aid in payload.get("artifact_ids") or []:
+            if aid in seen:
+                continue
+            seen.add(aid)
+            with contextlib.suppress(Exception):
+                prov = store.read_provenance(aid)
+                out.append(
+                    SqlCall(
+                        str(payload["tool"]),
+                        aid,
+                        prov.normalized_sql,
+                        prov.row_count,
+                        prov.elapsed_ms,
+                    )
+                )
+    return out
+
+
+def build_sql_section(evidence: Sequence[StepEvidence], calls: Sequence[SqlCall] = ()) -> list[str]:
     lines = ["## SQL used", ""]
-    if not evidence:
+    if not evidence and not calls:
         return [*lines, "No SQL was executed successfully.", ""]
     for e in evidence:
         lines += [
@@ -181,6 +226,16 @@ def build_sql_section(evidence: Sequence[StepEvidence]) -> list[str]:
             e.sql,
             "```",
             f"_{e.row_count} row(s), {e.elapsed_ms} ms, artifact `{e.artifact_id}`_",
+            "",
+        ]
+    for c in calls:
+        lines += [
+            f"### {c.tool}",
+            "",
+            "```sql",
+            c.sql,
+            "```",
+            f"_{c.row_count} row(s), {c.elapsed_ms} ms, artifact `{c.artifact_id}`_",
             "",
         ]
     return lines

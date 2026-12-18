@@ -29,6 +29,7 @@ export const RESULT_KINDS = [
   "memory_used", "memory_decision",
   "orchestrator_started", "orchestrator_decision", "orchestrator_stopped", "investigator_cancelled", "investigator_stuck",
   "context_built", "cost_budget", "plan_critique", "verification_skipped", "sql_cache_hit", "tool_narrowing", "scratchpad_note",
+  "finalize_nudge", "wrap_up_hint", "step_stopped_early", "finding_deduplicated",
 ];
 
 // `payload.kind` values carried by checkpoint events (dataworker/clarify/node.py).
@@ -276,14 +277,44 @@ function toolResult(st, ev, p, dur, tok) {
       return;
     }
     case "plan_critique": {
-      const failed = p.verdict === "revise_failed";
+      if (p.verdict === "revise_failed") {
+        addRow(st, ev, { kind: "plan", title: "Plan critique failed", detail: clip(p.error ?? "", 240), status: "error" });
+        return;
+      }
+      const n = Number(p.n_issues ?? 0);
+      const revised = p.verdict === "revise";
+      const kinds = p.by_kind && typeof p.by_kind === "object" ? Object.entries(p.by_kind).map(([k, c]) => `${k} ×${c}`).join(", ") : "";
       addRow(st, ev, {
-        kind: "plan", title: failed ? "Plan critique failed" : `Plan critique · ${p.verdict ?? "?"}`,
-        detail: clip(failed ? p.error ?? "" : `round ${p.round ?? "?"} · revision ${p.rev ?? "?"} · ${p.n_issues ?? 0} issue${p.n_issues === 1 ? "" : "s"}`, 240),
-        status: failed ? "error" : p.verdict === "revise" ? "retry" : "ok",
+        kind: "plan", title: `Plan critique · round ${p.round ?? "?"}${p.rounds ? `/${p.rounds}` : ""} · ${revised ? "revised" : "accepted"}`,
+        detail: clip(`${n} issue${n === 1 ? "" : "s"} found${kinds ? ` (${kinds})` : ""} · revision ${p.rev ?? "?"}`, 240),
+        status: revised ? "retry" : "ok",
       });
       return;
     }
+    case "finalize_nudge":
+      addRow(st, ev, {
+        kind: "agent", title: `Nudged to record a finding · ${clip(p.agent ?? "?", 60)}`,
+        detail: `stopped with no finding at step ${p.step ?? "?"}; one more turn to record one`, status: "retry",
+      });
+      return;
+    case "wrap_up_hint":
+      addRow(st, ev, {
+        kind: "agent", title: `Wrap-up hint · ${clip(p.agent ?? "?", 60)}`,
+        detail: `step ${p.step ?? "?"} · ${fmtNumber(p.tokens_left ?? 0)} tokens left (${fmtNumber(p.tokens_used ?? 0)} used)`, status: "retry",
+      });
+      return;
+    case "step_stopped_early":
+      addRow(st, ev, {
+        kind: "agent", title: `Step ${p.step_id ?? "?"} stopped early · ${clip(p.stop_reason ?? "?", 60)}`,
+        detail: clip(`${p.findings ?? 0} finding${p.findings === 1 ? "" : "s"} kept, counted as done${p.caveat ? ` · ${p.caveat}` : ""}`, 240), status: "retry",
+      });
+      return;
+    case "finding_deduplicated":
+      addRow(st, ev, {
+        kind: "verify", title: "Duplicate finding dropped",
+        detail: clip(`${p.dropped ?? "?"} restates ${p.kept ?? "?"}; the newer one is kept`, 200), status: "ok",
+      });
+      return;
     case "orchestrator_started":
       addRow(st, ev, { kind: "agent", title: "Orchestrator started", detail: `up to ${p.max_turns ?? "?"} turns`, status: "ok" });
       return;
@@ -323,7 +354,7 @@ function toolResult(st, ev, p, dur, tok) {
       const n = Array.isArray(p.truncated) ? p.truncated.length : 0;
       addRow(st, ev, {
         kind: "info", title: `Context built · ${clip(p.agent ?? "?", 60)}`,
-        detail: `${fmtNumber(p.total_tokens ?? 0)} / ${fmtNumber(p.budget ?? 0)} tokens · ${n} truncated`, status: "ok",
+        detail: `${fmtNumber(p.total_tokens ?? 0)} / ${fmtNumber(p.budget ?? 0)} tokens · ${n} truncated${p.over_budget ? " · over budget" : ""}`, status: p.over_budget ? "retry" : "ok",
       });
       return;
     }
@@ -347,9 +378,10 @@ function toolResult(st, ev, p, dur, tok) {
       return;
     case "tool_narrowing": {
       const sel = Array.isArray(p.selected) ? p.selected : [];
+      const dropped = Array.isArray(p.dropped) ? p.dropped : [];
       addRow(st, ev, {
         kind: "tool", title: `Tools narrowed · ${sel.length} of ${p.allowed ?? "?"}`,
-        detail: clip(sel.join(", "), 200), status: "ok",
+        detail: clip(`selected ${sel.length}: ${sel.join(", ")}${dropped.length ? ` · dropped ${dropped.length}: ${dropped.join(", ")}` : ""}`, 240), status: "ok",
       });
       return;
     }
