@@ -78,6 +78,7 @@ from dataworker.retrieval.schema import datasource_fingerprint
 from dataworker.runs import RunManager, memory_checkpointer
 from dataworker.sandbox.base import Sandbox
 from dataworker.sql import SchemaCatalog
+from dataworker.synthesis import SYNTHESIZER_CALLER, Synthesizer
 from dataworker.text2sql import FewShotStore, SchemaLinker, SemanticLayer
 from dataworker.verification import CheckConfig, LlmCritic
 
@@ -308,6 +309,8 @@ def build_pipeline(
       shared_cache  identical SQL of the run's investigators runs and is stored once
       llm_max_concurrency  every `ManagedChatModel` shares one `LlmCallQueue` (`llm_queue`
                     overrides the process-wide one)
+      synthesis     a grounded `## Answer` section on top of the final and partial reports
+                    (caller `synthesizer`; docs/synthesis.md)
       memory/reflect  build a default in-memory `MemoryManager` / `Reflector` when none is given
     """
     cfg = config if config is not None else PipelineConfig()
@@ -418,6 +421,15 @@ def build_pipeline(
                 sink, run_id, built, node="plan", agent="planner"
             ),
         )
+    if cfg.synthesis:
+        parts.synthesizer = Synthesizer(
+            _with_events(model_factory, SYNTHESIZER_CALLER, sink, run_id),
+            budgets=ctx_budgets,
+            on_context=lambda built: emit_context_built(
+                sink, run_id, built, node="report", agent="synthesizer"
+            ),
+        )
+        parts.cancel_check = cancel_check
     if cfg.verifier_agent and cfg.verify_finding:
         parts.verifier, parts.verifier_ctx = build_verifier(
             parts, cfg, chat_model_factory=model_factory, sandbox=sandbox

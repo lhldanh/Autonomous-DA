@@ -67,6 +67,7 @@ ALL_ON: dict[str, Any] = {
     "verifier_agent": True,
     "plan_critique": True,
     "python_repair": True,
+    "synthesis": True,
 }
 
 
@@ -338,7 +339,8 @@ def test_all_flags_on_run_is_consistent(tmp_path: Path, baseline: set[int | None
     result = pipe.run(CASE.task.question)
 
     assert result.status in ("succeeded", "partial"), result.errors
-    assert result.report
+    assert result.report and "## Answer" in result.report
+    assert len(env.kinds("synthesis_built")) == 1  # once, whatever the model replied
     check_events(env)
     check_agent_runs(env)
     check_tool_roles(env)

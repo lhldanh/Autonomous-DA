@@ -98,6 +98,7 @@ def build_partial_report(
     *,
     failed_steps: Sequence[str] = (),
     cancelled: bool = False,
+    answer: Sequence[str] = (),
 ) -> str:
     """Findings so far, what was not done, and why: the user keeps the work that was finished.
     A section with nothing to say is left out rather than printed empty."""
@@ -117,6 +118,8 @@ def build_partial_report(
         f"This analysis is incomplete because {why}."
         + ("" if shown else " No findings were recorded."),
     ]
+    if answer:  # the synthesized answer (PIPELINE_SYNTHESIS) comes first, then the evidence
+        lines += ["", *(answer[:-1] if answer[-1] == "" else answer)]
     if shown:
         lines += ["", "## Findings so far", *_findings_lines(state, hide)]
     if not_done or remaining:

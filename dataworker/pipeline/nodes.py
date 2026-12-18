@@ -50,7 +50,7 @@ from dataworker.orchestrator import (
     Verdict,
     build_partial_report,
 )
-from dataworker.orchestrator.report import cost_line
+from dataworker.orchestrator.report import cost_line, stop_headline
 from dataworker.orchestrator.state import MAX_CLAIM
 from dataworker.pipeline.events import (
     EVENT_ASSUMPTION,
@@ -77,6 +77,7 @@ from dataworker.pipeline.report import (
     summarize_result,
 )
 from dataworker.pipeline.schema import render_connector_schema
+from dataworker.pipeline.synthesis import AnswerSection, build_answer
 from dataworker.planning import (
     Planner,
     PlanRepository,
@@ -92,6 +93,7 @@ from dataworker.planning.models import MAX_CAVEAT, PlanStep, render_for_prompt
 from dataworker.planning.prompts import MAX_PREVIOUS_PLAN_CHARS
 from dataworker.planning.replan import check_finding_rejected
 from dataworker.repair import RepairLoop, TaskContext, extract_sql
+from dataworker.synthesis import Synthesizer
 from dataworker.text2sql import (
     FewShotStore,
     SchemaLinker,
@@ -182,6 +184,8 @@ class PipelineParts:
     # (hypothesis_refuted, schema_assumption_invalid, step_failed after repair). Set by build.
     replan_source: Callable[[GraphState], ReplanDecision | None] | None = None
     plan_critiquer: PlanCritiquer | None = None  # PIPELINE_PLAN_CRITIQUE; None = off
+    synthesizer: Synthesizer | None = None  # PIPELINE_SYNTHESIS: the `## Answer` section
+    cancel_check: Callable[[str], bool] | None = None  # a cancelled run is not synthesized
     context_budgets: ContextBudgets = DEFAULT_BUDGETS
     _full_schema: str | None = field(default=None, repr=False)
 
@@ -848,10 +852,33 @@ class PipelineNodes:
             ]
         return []
 
+    def _answer(self, state: GraphState, tree: PlanTree | None, **kw: Any) -> AnswerSection | None:
+        """The synthesized `## Answer` (once per run, after the final verify); None with the flag
+        off or for a cancelled run."""
+        p = self.p
+        if p.synthesizer is None:
+            return None
+        if p.cancel_check is not None and p.cancel_check(p.run_id):
+            return None
+        return build_answer(
+            p.synthesizer,
+            state,
+            ledger=p.ledger,
+            store=p.store,
+            tree=tree,
+            sink=p.sink,
+            run_id=p.run_id,
+            rejected=self._rejected_ids,
+            **kw,
+        )
+
     def report(self, state: GraphState, /) -> NodeResult:
         p = self.p
         tree = p.repo.get_current(p.run_id)
         evidence, missing = safe_evidence(tree, p.store)
+        synthesis = self._answer(state, tree, partial=False)
+        answer = synthesis.lines if synthesis is not None else ()
+        tokens = synthesis.tokens if synthesis is not None else 0
         assumptions = self.assumptions(state.objective)
         footer: list[str] = [
             f"plan revision {tree.rev}" if tree else "no plan",
@@ -860,7 +887,13 @@ class PipelineNodes:
             *llm_latency_lines(self._llm_calls()),
         ]
         text = build_markdown_report(
-            state.objective, tree, evidence, missing=missing, assumptions=assumptions, footer=footer
+            state.objective,
+            tree,
+            evidence,
+            missing=missing,
+            assumptions=assumptions,
+            footer=footer,
+            answer=answer,
         )
         claim_caveats, coverage = self._audit(text, evidence)
         if claim_caveats or coverage:
@@ -872,9 +905,10 @@ class PipelineNodes:
                 assumptions=assumptions,
                 extra_caveats=claim_caveats,
                 footer=[*footer, *([coverage] if coverage else [])],
+                answer=answer,
             )
         self._publish("full", text)
-        return NodeResult(report=text)
+        return NodeResult(report=text, tokens_used=tokens)
 
     def _deduplicate(self, state: GraphState) -> set[str]:
         """Ids of findings the report leaves out: one that restates a newer one (same claim, same
@@ -916,15 +950,27 @@ class PipelineNodes:
             calls = load_sql_calls(
                 p.sink.list_events(p.run_id), p.store, skip={e.artifact_id for e in evidence}
             )
+        synthesis = self._answer(
+            state,
+            tree,
+            partial=True,
+            stop_reason=stop_headline(state.budget_exhausted, state.errors, failed),
+        )
         text = "\n".join(
             [
-                build_partial_report(state, state.budget_exhausted, hide, failed_steps=failed),
+                build_partial_report(
+                    state,
+                    state.budget_exhausted,
+                    hide,
+                    failed_steps=failed,
+                    answer=synthesis.lines if synthesis is not None else (),
+                ),
                 "",
                 *build_sql_section(evidence, calls),
             ]
         )
         self._publish("partial", text)
-        return NodeResult(report=text)
+        return NodeResult(report=text, tokens_used=synthesis.tokens if synthesis else 0)
 
 
 def make_nodes(

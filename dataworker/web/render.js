@@ -30,6 +30,7 @@ export const RESULT_KINDS = [
   "orchestrator_started", "orchestrator_decision", "orchestrator_stopped", "investigator_cancelled", "investigator_stuck",
   "context_built", "cost_budget", "plan_critique", "verification_skipped", "sql_cache_hit", "tool_narrowing", "scratchpad_note",
   "finalize_nudge", "wrap_up_hint", "step_stopped_early", "finding_deduplicated",
+  "synthesis_built", "synthesis_fallback",
 ];
 
 // `payload.kind` values carried by checkpoint events (dataworker/clarify/node.py).
@@ -313,6 +314,22 @@ function toolResult(st, ev, p, dur, tok) {
       addRow(st, ev, {
         kind: "verify", title: "Duplicate finding dropped",
         detail: clip(`${p.dropped ?? "?"} restates ${p.kept ?? "?"}; the newer one is kept`, 200), status: "ok",
+      });
+      return;
+    case "synthesis_built": {
+      const fb = p.fallback === true;
+      const dropped = Number(p.dropped_sentences ?? 0);
+      addRow(st, ev, {
+        kind: "report", title: `Answer synthesized · confidence ${p.confidence ?? "?"}${fb ? " · from findings" : ""}`,
+        detail: clip(`${p.key_points ?? 0} key points · ${dropped} statement${dropped === 1 ? "" : "s"} dropped · ${fmtNumber(p.tokens ?? 0)} tokens`, 200),
+        status: fb ? "retry" : "ok",
+      });
+      return;
+    }
+    case "synthesis_fallback":
+      addRow(st, ev, {
+        kind: "report", title: "Answer fell back to the findings",
+        detail: clip(p.reason ?? "", 240), status: "retry",
       });
       return;
     case "orchestrator_started":

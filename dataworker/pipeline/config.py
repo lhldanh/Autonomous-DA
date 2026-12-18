@@ -43,6 +43,9 @@ that calls tools is off.
   plan_critique               off     self-critique of the plan between Plan and Execute: checks
                               without a model, then an LLM critic (caller `plan_critic`, planner
                               tier); a `revise` verdict sends the issues back to the planner
+  synthesis                   off     a direct `## Answer` ahead of the findings: one LLM call
+                              (caller `synthesizer`, orchestrator tier) over the verified findings,
+                              every number checked against them, a template summary on failure
   plan_critique_rounds        1       at most this many critique rounds (revisions) per run
   context_*_tokens            see below  per-section token budgets of the prompts (planner, report)
 """
@@ -202,6 +205,12 @@ class PipelineConfig(BaseSettings):
     )
     verifier_agent: bool = Field(
         default=False, description="Build the isolated verifier agent (needs `verify_finding`)."
+    )
+    # -- answer synthesis --------------------------------------------------------------------
+    synthesis: bool = Field(
+        default=False,
+        description="Write a grounded `## Answer` section (answer, key points, limits) at the top "
+        "of the final and partial reports; one LLM call, deterministic fallback.",
     )
     # -- plan self-critique ------------------------------------------------------------------
     plan_critique: bool = Field(
