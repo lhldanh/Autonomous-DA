@@ -93,6 +93,7 @@ from dataworker.tools.spec import Agent, Phase, ToolSpec
 MODEL_NODE = "investigator.model"
 TOOLS_NODE = "investigator.tools"
 INVOCATION_KEY = "investigator_invocation"
+TOOL_QUERY_KEY = "investigator_tool_query"
 
 
 def checkpoint_thread(run_id: str, agent_run_id: str) -> str:
@@ -206,6 +207,7 @@ class Investigator:
         invocation: int = 0,
         agent_run_id: str | None = None,
         initial_messages: Sequence[AnyMessage] | None = None,
+        tool_query: str | None = None,
     ) -> InvestigatorResult:
         """Run one investigation. ``invocation`` must differ between runs of the same run id
         (it scopes event idempotency keys) and be stable when the same one is replayed.
@@ -222,7 +224,11 @@ class Investigator:
         (it lived in the dead process) is dropped and the investigation starts again."""
         self._sql.reset()  # one instance serves one investigation at a time
         cfg: RunnableConfig = {
-            "configurable": {"thread_id": run_id, INVOCATION_KEY: invocation},
+            "configurable": {
+                "thread_id": run_id,
+                INVOCATION_KEY: invocation,
+                TOOL_QUERY_KEY: tool_query or "",
+            },
             "recursion_limit": 2 * self.config.max_steps + 6,
         }
         first: list[AnyMessage] = (
@@ -353,6 +359,10 @@ def build_investigator(
         first = next((m for m in state.get("messages", []) if isinstance(m, HumanMessage)), None)
         content = first.content if first is not None else ""
         query = content if isinstance(content, str) else json.dumps(content)
+        # The step's question and hypothesis, when the caller gave them: the full first message
+        # also carries the schema slice and standing rules, which drown out words like "model".
+        override = str((config.get("configurable") or {}).get(TOOL_QUERY_KEY) or "").strip()
+        query = override or query
         run_id = run_id_from_config(config)
         key = (run_id, _invocation(config), query)
         if key not in narrowed:

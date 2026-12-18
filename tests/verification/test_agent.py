@@ -170,12 +170,13 @@ def test_confirmed_without_values_to_compare_is_inconclusive(venv: VEnv) -> None
 # -- isolation -------------------------------------------------------------------------------
 
 
-def test_input_forbids_extras_and_has_exactly_four_fields() -> None:
+def test_input_forbids_extras_and_has_exactly_five_fields() -> None:
     assert set(VerifierInput.model_fields) == {
         "question",
         "claim",
         "evidence_artifact_ids",
         "brief",
+        "schema_text",
     }
     for extra in ("investigator_reasoning", "sql", "plan", "memory", "history", "caveat"):
         with pytest.raises(ValidationError):
@@ -201,7 +202,7 @@ def test_first_prompt_is_exactly_system_plus_rendered_input(venv: VEnv) -> None:
     assert first[1].content == render_user_message(inp)
     assert first == build_verifier_messages(inp)
     text = str(first[1].content)
-    assert text.splitlines()[0] == "[verification brief verifier-v1]"
+    assert text.splitlines()[0] == "[verification brief verifier-v2]"
     assert "art-claimed-1" in text and "check the period" in text and "relative 0.02" in text
     assert "SQL:" not in text and "PREVIEW" not in text
 

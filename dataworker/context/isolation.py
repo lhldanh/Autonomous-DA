@@ -73,7 +73,7 @@ ALLOWED_SECTIONS: dict[AgentType, frozenset[str]] = {
     AgentType.INVESTIGATOR: frozenset(
         {SYSTEM_RULES, BRIEF, SCHEMA, FINDINGS, TOOL_RESULTS, SCRATCHPAD}
     ),
-    AgentType.VERIFIER: frozenset({SYSTEM_RULES, CLAIM, EVIDENCE}),
+    AgentType.VERIFIER: frozenset({SYSTEM_RULES, CLAIM, SCHEMA, EVIDENCE}),
     AgentType.REPORTER: frozenset(
         {
             SYSTEM_RULES,

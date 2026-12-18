@@ -86,7 +86,7 @@ def test_unknown_section_names_are_denied_by_default() -> None:
 
 
 def test_whitelists_match_the_isolation_contract() -> None:
-    assert ALLOWED_SECTIONS[AgentType.VERIFIER] == {SYSTEM_RULES, CLAIM, EVIDENCE}
+    assert ALLOWED_SECTIONS[AgentType.VERIFIER] == {SYSTEM_RULES, CLAIM, SCHEMA, EVIDENCE}
     inv = ALLOWED_SECTIONS[AgentType.INVESTIGATOR]
     assert BRIEF in inv and TOOL_RESULTS in inv and OBJECTIVE not in inv and PLAN_OUTLINE not in inv
     orch = ALLOWED_SECTIONS[AgentType.ORCHESTRATOR]

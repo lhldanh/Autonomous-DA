@@ -422,6 +422,12 @@ def build_investigator_context(
     return built
 
 
+def tool_query_for(brief: InvestigatorBrief) -> str:
+    """Text tool retrieval ranks the tools against: the step's question and hypothesis, not the
+    whole brief (schema names and standing rules would dominate it)."""
+    return " ".join(p.strip() for p in (brief.question, brief.hypothesis or "") if p.strip())
+
+
 def run_with_brief(
     investigator: Investigator,
     brief: InvestigatorBrief,
@@ -445,6 +451,7 @@ def run_with_brief(
         invocation=invocation,
         agent_run_id=agent_run_id,
         initial_messages=built.as_langchain_messages(),
+        tool_query=tool_query_for(brief),
     )
 
 
@@ -464,4 +471,5 @@ __all__ = [
     "run_with_brief",
     "schema_for_brief",
     "score_brief",
+    "tool_query_for",
 ]

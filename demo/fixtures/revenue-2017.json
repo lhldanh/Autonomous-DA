@@ -293,15 +293,15 @@
       "payload": {
         "type": "context.built",
         "budget": 40000,
-        "total_tokens": 625,
+        "total_tokens": 773,
         "framing_tokens": 8,
         "dropped": [],
         "compacted": [],
         "sections": [
           {
             "name": "system_rules",
-            "tokens": 500,
-            "original_tokens": 500,
+            "tokens": 648,
+            "original_tokens": 648,
             "max_tokens": 4000,
             "status": "kept",
             "actions": [],
@@ -837,15 +837,15 @@
           "payload": {
             "type": "context.built",
             "budget": 40000,
-            "total_tokens": 625,
+            "total_tokens": 773,
             "framing_tokens": 8,
             "dropped": [],
             "compacted": [],
             "sections": [
               {
                 "name": "system_rules",
-                "tokens": 500,
-                "original_tokens": 500,
+                "tokens": 648,
+                "original_tokens": 648,
                 "max_tokens": 4000,
                 "status": "kept",
                 "actions": [],
@@ -1381,15 +1381,15 @@
           "payload": {
             "type": "context.built",
             "budget": 40000,
-            "total_tokens": 625,
+            "total_tokens": 773,
             "framing_tokens": 8,
             "dropped": [],
             "compacted": [],
             "sections": [
               {
                 "name": "system_rules",
-                "tokens": 500,
-                "original_tokens": 500,
+                "tokens": 648,
+                "original_tokens": 648,
                 "max_tokens": 4000,
                 "status": "kept",
                 "actions": [],

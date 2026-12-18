@@ -429,7 +429,7 @@ def test_all_flags_on_with_a_crashing_investigator(
 def test_all_flags_on_with_tight_context_budgets(tmp_path: Path) -> None:
     env = Env(tmp_path)
     cfg = all_on(
-        context_total_tokens=600,
+        context_total_tokens=800,  # the planner system prompt alone is ~650 tokens
         context_findings_tokens=100,
         context_memory_tokens=60,
         context_schema_tokens=200,

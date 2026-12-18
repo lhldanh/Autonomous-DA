@@ -71,6 +71,7 @@ class IssueKind(enum.StrEnum):
     NO_SUCCESS_CRITERION = "no_success_criterion"  # expected evidence is empty
     UNTESTABLE_CRITERION = "untestable_criterion"  # expected evidence cannot be checked
     FAN_IN_OVER_BUDGET = "fan_in_over_budget"
+    MODEL_REQUESTED_BUT_NO_MODEL_STEP = "model_requested_but_no_model_step"
     NO_REFUTATION = "no_refutation"  # nothing says what would refute the hypothesis
     OTHER = "other"  # critic issues outside the list above
 
@@ -418,18 +419,125 @@ def check_refutation(tree: PlanTree) -> list[CritiqueIssue]:
     return out
 
 
+def replan_duplicates(tree: PlanTree, findings: Sequence[Any]) -> list[CritiqueIssue]:
+    """Repeated hypotheses of a replan: against each other and against recorded findings."""
+    within = [i for i in check_duplicates(tree) if i.kind is IssueKind.DUPLICATE_HYPOTHESIS]
+    return [*within, *check_known_findings(tree, findings)]
+
+
+_MODEL_OBJECTIVE = re.compile(
+    r"\b(fit(s|ting)?\s+(a|an|the|some)?\s*([a-z-]+\s+){0,3}model|predict\w*|regress\w*|"
+    r"classif\w*|which\s+(factors?|variables?|features?|drivers?)\s+(matter|explain|drive)\w*|"
+    r"(factors?|features?|variables?)\s+(that\s+)?matter\w*|logistic)\b",
+    re.IGNORECASE,
+)
+_MODEL_STEP = re.compile(
+    r"\b(model\w*|regress\w*|logistic\w*|classif\w*|predictors?|coefficients?|odds[ -]ratios?)\b",
+    re.IGNORECASE,
+)
+
+
+def check_model_step(tree: PlanTree, objective: str) -> list[CritiqueIssue]:
+    """An objective that asks for a fitted model (predict, regress, classify, "which factors
+    matter") needs a step that fits one with the statistics tools (`logistic_regression`,
+    `linear_regression`); marginal correlations from SQL do not rank factors jointly."""
+    if not _MODEL_OBJECTIVE.search(objective):
+        return []
+    for s in tree.steps:
+        if _MODEL_STEP.search(f"{s.description} {s.tool_hint or ''} {s.intent or ''}"):
+            return []
+    return [
+        _issue(
+            IssueKind.MODEL_REQUESTED_BUT_NO_MODEL_STEP,
+            "objective",
+            Severity.HIGH,
+            "the objective asks for a fitted model: add a step that fits it with "
+            "logistic_regression (binary outcome) or linear_regression, not a SQL correlation",
+        )
+    ]
+
+
+_STATUS_WORDS = frozenset(
+    {"supported", "refuted", "partially", "partial", "finding", "claim", "hypothesis", "among"}
+)
+_SYNONYMS = {
+    "vary": "differ",
+    "varies": "differ",
+    "varied": "differ",
+    "difference": "differ",
+    "differs": "differ",
+    "differences": "differ",
+    "higher": "high",
+    "lower": "low",
+    "driven": "drive",
+    "drives": "drive",
+}
+_KNOWN_OVERLAP = 0.7  # |shared| / |smaller topic| at or above this: the same question
+_KNOWN_MIN_SHARED = 3
+
+
+def _stem_topic(w: str) -> str:
+    w = _SYNONYMS.get(w, w)
+    if len(w) > 4 and w.endswith("ies"):
+        return w[:-3] + "y"
+    if len(w) > 3 and w.endswith("s") and not w.endswith("ss"):
+        return w[:-1]
+    return w
+
+
+def topic_tokens(text: str) -> frozenset[str]:
+    """Normalised topic words of a hypothesis or a finding claim: stop words, status words
+    ("Supported:") and plural / "vary" vs "differ" variants removed."""
+    return frozenset(
+        _stem_topic(t) for t in tokens_of(text) if t not in _STATUS_WORDS and not t.isdigit()
+    )
+
+
+def check_known_findings(
+    tree: PlanTree, findings: Sequence[Any], threshold: float = _KNOWN_OVERLAP
+) -> list[CritiqueIssue]:
+    """Hypotheses of this (re)plan that a finding already recorded answers: same topic words
+    (overlap coefficient). `findings` are `FindingRef`s (`id`, `claim`); a claim that starts with
+    "inconclusive" or "failed" answers nothing and is skipped."""
+    pool = [
+        (f.id, topic_tokens(f.claim))
+        for f in findings
+        if not f.claim.strip().lower().startswith(("inconclusive", "failed"))
+    ]
+    out: list[CritiqueIssue] = []
+    for h in tree.hypotheses:
+        ht = topic_tokens(h.statement)
+        for fid, ft in pool:
+            shared = len(ht & ft)
+            if shared >= _KNOWN_MIN_SHARED and shared / min(len(ht), len(ft)) >= threshold:
+                out.append(
+                    _issue(
+                        IssueKind.DUPLICATE_HYPOTHESIS,
+                        f"{h.id}~{fid}",
+                        Severity.MEDIUM,
+                        f"hypothesis {h.id} repeats what finding {fid} already answers: drop it "
+                        "or ask something new",
+                    )
+                )
+                break
+    return out
+
+
 def deterministic_checks(
     tree: PlanTree,
     objective: str = "",
     *,
     max_fan_in: int = 6,
     duplicate_threshold: float = DUPLICATE_THRESHOLD,
+    findings: Sequence[Any] = (),
 ) -> list[CritiqueIssue]:
     """All the model-free checks, most severe first."""
     issues = [
         *check_coverage(tree, objective),
         *check_dependencies(tree),
         *check_duplicates(tree, duplicate_threshold),
+        *check_known_findings(tree, findings),
+        *check_model_step(tree, objective),
         *check_criteria(tree),
         *check_fan_in(tree, max_fan_in),
         *check_refutation(tree),
@@ -571,6 +679,10 @@ def critique_decision(report: CritiqueReport, tree: PlanTree) -> ReplanDecision:
     )
 
 
+def format_issue_lines(issues: Sequence[CritiqueIssue], limit: int = MAX_DETAIL_ISSUES) -> str:
+    return "\n".join(f"- {i.line()}" for i in issues[:limit])
+
+
 def critique_planner_input(
     decision: ReplanDecision,
     report: CritiqueReport,
@@ -589,7 +701,7 @@ def critique_planner_input(
         metrics_text=metrics_text,
         schema_slice=schema_slice,
     )
-    lines = "\n".join(f"- {i.line()}" for i in report.issues[:MAX_DETAIL_ISSUES])
+    lines = format_issue_lines(report.issues)
     reason = f"{inp.replan_reason}\nIssues to fix (keep what is sound):\n{lines}"
     return replace(inp, replan_reason=reason, on_context=on_context)
 

@@ -63,7 +63,7 @@ Notes on honesty:
 |---|---|---|
 | A | `SchemaLinker.link_for_prompt(step, objective)` links the step **and** the objective and keeps the whole schema (all tables and columns, with descriptions, relevance-ordered) when it has at most `full_schema_max_columns` (150) columns; bigger schemas get the union of the slices. `PipelineParts.schema_for` uses it. Planner and repair prompt schema caps raised 6,000 -> 10,000 characters so the whole schema is not cut | `test_link_for_prompt_*` (tests/text2sql), `test_sql_and_planner_prompts_see_the_whole_small_schema_not_a_pruned_slice` (tests/pipeline) |
 | B | `numeric_sanity`: signed percent columns (growth, change, delta, ...) are exempt from the 0..100 range; the "must sum to at most 100%" rule only applies to share-of-total columns (share, proportion, fraction, of_total), not per-group rates. `time_window`: an ISO day named as an exclusive bound (`< d`, `before d`, `d (exclusive)`, including the clipped `(e...`) ends the period without belonging to it | `growth-pct-signed`, `per-group-rate-sums-past-100`, `rate-over-100-still-fails`, `window-*` cases in tests/verification |
-| C | Planner prompt (`plan-v2`) states the 300-character limit of description/statement/evidence and the repair turn repeats it | `test_prompts_state_the_text_length_limit_the_validator_enforces` |
+| C | Planner prompt (`plan-v3`) states the 300-character limit of description/statement/evidence and the repair turn repeats it | `test_prompts_state_the_text_length_limit_the_validator_enforces` |
 | E | Text-to-SQL prompt (`t2s-spark-v2`): "select exactly the columns the question asks for, no helper columns" | golden prompt files |
 
 The comparator, gold answers and answer extraction were not changed. The pipeline still plans,
