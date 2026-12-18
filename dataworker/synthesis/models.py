@@ -9,8 +9,8 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 Confidence = Literal["low", "medium", "high"]
 CONFIDENCE_ORDER: tuple[Confidence, ...] = ("low", "medium", "high")
-MAX_FIGURES = 600  # chars of key figures per finding in the prompt
-MAX_NUMBERS = 200  # raw numeric facts kept per finding for the grounding check
+MAX_FIGURES = 8_000  # chars of figures per finding in the prompt (a whole small table fits)
+MAX_NUMBERS = 1_500  # raw numeric facts kept per finding for the grounding check
 
 
 def lowest(*levels: Confidence) -> Confidence:

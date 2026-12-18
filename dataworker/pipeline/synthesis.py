@@ -25,7 +25,7 @@ from dataworker.pipeline.events import (
     PIPELINE_NODE,
     emit,
 )
-from dataworker.pipeline.report import step_caveats, summarize_result
+from dataworker.pipeline.report import step_caveats
 from dataworker.planning import PlanTree
 from dataworker.synthesis import (
     FindingFacts,
@@ -36,11 +36,10 @@ from dataworker.synthesis import (
     fallback_synthesis,
     render_answer,
 )
+from dataworker.synthesis.figures import artifact_figures
 from dataworker.synthesis.models import MAX_FIGURES, MAX_NUMBERS
 
-HEAD_ROWS = 5
 ARTIFACTS_PER_FINDING = 3
-FIGURE_CHARS = 300
 MAX_GAPS = 6
 
 
@@ -65,25 +64,14 @@ def _figures(finding: Finding, store: ArtifactStore) -> tuple[str, tuple[float, 
     for aid in finding.evidence_artifact_ids[:ARTIFACTS_PER_FINDING]:
         with contextlib.suppress(Exception):
             prov = store.read_provenance(aid)
-            frame = store.read_table(aid).head(HEAD_ROWS)
-            texts.append(
-                f"{aid}: "
-                + summarize_result(
-                    list(frame.columns),
-                    [list(r) for r in frame.rows()],
-                    prov.row_count,
-                    max_chars=FIGURE_CHARS,
-                )
+            fig = artifact_figures(
+                aid, store.read_table(aid), prov.row_count, truncated=prov.truncated
             )
-            numbers.append(float(prov.row_count))
-            for row in frame.rows():
-                for v in row:
-                    is_num = isinstance(v, (int, float)) and not isinstance(v, bool)
-                    if is_num or hasattr(v, "is_finite"):  # Decimal
-                        numbers.append(float(v))
-    text = " | ".join(texts)
+            texts.append(fig.text)
+            numbers += fig.numbers
+    text = "\n".join(texts)
     if len(text) > MAX_FIGURES:
-        text = text[: MAX_FIGURES - 4].rstrip(", ;|") + " ..."
+        text = text[: MAX_FIGURES - 4].rstrip(", ;|\n") + " ..."
     return text, tuple(numbers[:MAX_NUMBERS])
 
 

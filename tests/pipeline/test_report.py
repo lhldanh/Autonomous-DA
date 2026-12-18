@@ -52,3 +52,48 @@ def test_latency_lines_group_by_caller():
         "LLM latency, plan: 1 call(s), 129.4 s",
         "LLM latency, text2sql: 2 call(s), 4.1 s, 3.9 s",
     ]
+
+
+# -- the report's "Key results" preview ------------------------------------------------------
+def _report_for(rows: int) -> str:
+    import polars as pl
+
+    from dataworker.pipeline.report import build_markdown_report, load_evidence
+    from dataworker.planning import Hypothesis, PlanStep, PlanTree, StepStatus
+
+    class Prov:
+        normalized_sql = "SELECT 1"
+        row_count = rows
+        truncated = False
+        elapsed_ms = 1
+
+    class Store:
+        def read_provenance(self, aid):
+            return Prov()
+
+        def read_table(self, aid):
+            return pl.DataFrame(
+                {"month": [f"2023-{i:02d}" for i in range(1, rows + 1)], "n": range(rows)}
+            )
+
+    step = PlanStep(
+        id="s1",
+        hypothesis_id="h1",
+        description="monthly",
+        status=StepStatus.DONE,
+        artifact_ids=["a1"],
+    )
+    tree = PlanTree(rev=1, hypotheses=[Hypothesis(id="h1", statement="x")], steps=[step])
+    evidence, _ = load_evidence(tree, Store())  # type: ignore[arg-type]
+    return build_markdown_report("q", tree, evidence)
+
+
+def test_a_table_of_up_to_15_rows_is_shown_whole():
+    md = _report_for(12)
+    assert "| 2023-12 | 11 |" in md and "showing" not in md and "first ones" not in md
+
+
+def test_a_larger_table_is_capped_and_says_how_many_rows_are_shown():
+    md = _report_for(40)
+    assert "| 2023-05 | 4 |" in md and "| 2023-06 |" not in md
+    assert "(showing 5 of 40 rows)" in md
