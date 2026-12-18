@@ -77,6 +77,7 @@ FLAG_NOTES: dict[str, str] = {
     "critic": "Builds the level 2 LLM critic; verification.md",
     "verifier_agent": "Builds the isolated verifier agent for level 2; verification.md",
     "plan_critique": "Checks and an LLM critique of the plan before Execute (`plan_critique` event); planning.md",
+    "synthesis": "A grounded `## Answer` section (answer, key points, limits) on top of the final and partial reports; `synthesis_built` and `synthesis_fallback` events; synthesis.md",
     "plan_critique_rounds": "Revision cap of that critique; planning.md",
     "context_total_tokens": "Whole-prompt token budget of the Context Builder; context.md",
     "context_system_tokens": "Token budget of one prompt section; context.md",
@@ -147,8 +148,8 @@ def render_flags() -> str:
 
 
 # -- agent roles ------------------------------------------------------------------------------
-ROLES = ("orchestrator", "planner", "investigator", "verifier", "reporter")
-OTHER_CALLERS = ("clarifier", "plan_critic", "critic", "text2sql", "reflect")
+ROLES = ("orchestrator", "planner", "investigator", "verifier", "reporter", "synthesizer")
+OTHER_CALLERS = ("clarifier", "plan_critic", "critic", "text2sql", "reflect", "synthesizer")
 
 
 def role_tools(role: str) -> list[str]:
@@ -259,6 +260,18 @@ EVENTS: tuple[EventDoc, ...] = (
         TR,
         "planning/critique.py",
         "round, rounds, rev, verdict, critic, n_issues, by_kind, by_severity, issues, critic_error; error (verdict revise_failed)",
+    ),
+    _e(
+        "dataworker.pipeline.events:EVENT_SYNTHESIS_BUILT",
+        TR,
+        "pipeline/synthesis.py",
+        "key_points, dropped_sentences, dropped, tokens, findings, confidence, fallback, partial",
+    ),
+    _e(
+        "dataworker.pipeline.events:EVENT_SYNTHESIS_FALLBACK",
+        TR,
+        "pipeline/synthesis.py",
+        "reason, findings, dropped_sentences",
     ),
     _e(
         "dataworker.planning.replan:EVENT_KIND_REPLAN",

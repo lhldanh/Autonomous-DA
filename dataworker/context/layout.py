@@ -29,6 +29,7 @@ INSTRUCTION = "instruction"
 BRIEF = "brief"
 CLAIM = "claim"
 EVIDENCE = "evidence"
+HYPOTHESES = "hypotheses"  # plan hypotheses with their status (the synthesizer)
 SCRATCHPAD = "scratchpad"  # the investigator's own working notes, pinned (never compacted)
 
 SECTION_ORDER = (

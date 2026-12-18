@@ -101,6 +101,9 @@ def _add_pipeline_flags(p: argparse.ArgumentParser) -> None:
     g.add_argument("--memory", action=flag, default=None, help="workspace memory in prompts (off)")
     g.add_argument("--reflect", action=flag, default=None, help="Reflect phase (off)")
     g.add_argument(
+        "--synthesis", action=flag, default=None, help="grounded Answer section in the report (off)"
+    )
+    g.add_argument(
         "--verifier-agent", action=flag, default=None, help="isolated verifier agent (off)"
     )
     g.add_argument("--critic", action=flag, default=None, help="L2 LLM critic (off)")
@@ -121,6 +124,7 @@ def config_from_args(args: argparse.Namespace) -> PipelineConfig:
         ("llm_concurrency", "llm_max_concurrency"),
         ("memory", "memory"),
         ("reflect", "reflect"),
+        ("synthesis", "synthesis"),
         ("verifier_agent", "verifier_agent"),
         ("critic", "critic"),
         ("verify_step", "verify_step"),

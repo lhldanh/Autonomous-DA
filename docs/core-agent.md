@@ -157,6 +157,7 @@ pipeline still appears where the code defines it: the orchestrator calls a model
 | `investigator` | `list_tables`, `describe_schema`, `search_schema`, `profile_table`, `find_joins`, `get_metric_definition`, `recall_memory`, `sample_table`, `explain_query`, `execute_sql`, `count_rows_where`, `distinct_values`, `materialize_rollup`, `describe_artifact`, `preview_artifact`, `join_artifacts`, `filter_artifact`, `aggregate_artifact`, `chart_spec`, `execute_python`, `describe_data`, `correlation`, `linear_regression`, `compare_groups`, `chi_square`, `adjust_p_values`, `logistic_regression`, `proportion_test`, `mann_whitney`, `record_finding`, `cite_evidence` | `brief`, `findings`, `schema`, `scratchpad`, `system_rules`, `tool_results` | `investigator` |
 | `verifier` | `get_metric_definition`, `execute_sql`, `count_rows_where`, `distinct_values`, `describe_artifact`, `preview_artifact`, `join_artifacts`, `filter_artifact`, `aggregate_artifact`, `execute_python`, `describe_data`, `correlation`, `linear_regression`, `compare_groups`, `chi_square`, `adjust_p_values`, `logistic_regression`, `proportion_test`, `mann_whitney`, `cite_evidence` | `claim`, `evidence`, `schema`, `system_rules` | `verifier` |
 | `reporter` | `get_metric_definition`, `describe_artifact`, `chart_spec`, `cite_evidence` | `findings`, `instruction`, `metrics`, `objective`, `plan_node`, `plan_outline`, `system_rules`, `tool_results` | `orchestrator` |
+| `synthesizer` | none | `findings`, `hypotheses`, `instruction`, `objective`, `system_rules` | `orchestrator` |
 <!-- END GENERATED: roles -->
 
 Model callers that are not agent roles:
@@ -169,6 +170,7 @@ Model callers that are not agent roles:
 | `critic` | `verifier` |
 | `text2sql` | `investigator` |
 | `reflect` | `orchestrator` |
+| `synthesizer` | `orchestrator` |
 <!-- END GENERATED: callers -->
 
 `LLM_MODEL_<TIER>` selects the model of a tier and falls back to `LLM_MODEL`; a caller label not
@@ -216,6 +218,7 @@ win over the environment. `on` and `off` are the boolean defaults.
 | `verify_report` | `PIPELINE_VERIFY_REPORT` | `on` | Level 3: audit of the final report. | Verify level 3: audit of the report's figures against stored results; [verification.md](verification.md) |
 | `critic` | `PIPELINE_CRITIC` | `off` | Build the L2 LLM critic when `critic=` is not passed. | Builds the level 2 LLM critic; [verification.md](verification.md) |
 | `verifier_agent` | `PIPELINE_VERIFIER_AGENT` | `off` | Build the isolated verifier agent (needs `verify_finding`). | Builds the isolated verifier agent for level 2; [verification.md](verification.md) |
+| `synthesis` | `PIPELINE_SYNTHESIS` | `off` | Write a grounded `## Answer` section (answer, key points, limits) at the top of the final and partial reports; one LLM call, deterministic fallback. | A grounded `## Answer` section (answer, key points, limits) on top of the final and partial reports; `synthesis_built` and `synthesis_fallback` events; [synthesis.md](synthesis.md) |
 | `plan_critique` | `PIPELINE_PLAN_CRITIQUE` | `off` | Critique the plan before Execute (checks + LLM critic `plan_critic`); a `revise` verdict replans, at most `plan_critique_rounds` times, outside the replan budget. | Checks and an LLM critique of the plan before Execute (`plan_critique` event); [planning.md](planning.md) |
 | `plan_critique_rounds` | `PIPELINE_PLAN_CRITIQUE_ROUNDS` | `1` | Most critique rounds (plan revisions) per run. | Revision cap of that critique; [planning.md](planning.md) |
 | `context_total_tokens` | `PIPELINE_CONTEXT_TOTAL_TOKENS` | `40000` | Token budget of a whole built prompt. | Whole-prompt token budget of the Context Builder; [context.md](context.md) |
@@ -258,6 +261,8 @@ CLI trace (`python -m dataworker.cli trace <run_id>`) and as a "Tool result" row
 | `context_built` | `tool_result` | `context/events.py`, `investigator/graph.py` | agent, source, budget, total_tokens, truncated, compacted, dropped, excluded, sections (prompt) or original_tokens, kept_verbatim_messages, digested_* (history) |
 | `plan_saved` | `tool_result` | `planning/node.py`, `planning/critique.py` | rev, steps, replan |
 | `plan_critique` | `tool_result` | `planning/critique.py` | round, rounds, rev, verdict, critic, n_issues, by_kind, by_severity, issues, critic_error; error (verdict revise_failed) |
+| `synthesis_built` | `tool_result` | `pipeline/synthesis.py` | key_points, dropped_sentences, dropped, tokens, findings, confidence, fallback, partial |
+| `synthesis_fallback` | `tool_result` | `pipeline/synthesis.py` | reason, findings, dropped_sentences |
 | `replan_triggered` | `tool_result` | `planning/replan.py` | trigger, reason, affected_step_ids, keep_findings, from_rev |
 | `replan_blocked` | `tool_result` | `planning/replan.py` | trigger, blocked_by, rev |
 | `brief_built` | `tool_result` | `agents/brief.py` | prompt_version, agent_run_id, plan_step_ids, quality_score, quality_missing, schema_slice_ids, schema_tables, memory_ids, known_finding_ids, budget, counts |

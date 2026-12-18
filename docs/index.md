@@ -45,6 +45,7 @@ is really wired and measured). The project overview is the [README](../README.md
 - [verification.md](verification.md): L1 deterministic checks, L2 critic, L3 report audit
 - [memory.md](memory.md): gated workspace memory, access rules, staleness, threat model
 - [reflect.md](reflect.md): Reflect phase and memory retrieval in prompts
+- [synthesis.md](synthesis.md): the grounded `## Answer` section of the report (`PIPELINE_SYNTHESIS`)
 
 ## LLM runtime and cost
 

@@ -251,6 +251,19 @@ GOLDEN: list[tuple[str, dict[str, Any], tuple[str, str]]] = [
         ("used 2 memories: orders.status, fx.rate", "ok"),
     ),
     (
+        "synthesis_built",
+        {"key_points": 3, "dropped_sentences": 1, "confidence": "medium", "tokens": 900},
+        ("answer synthesized: 3 key points, 1 dropped, confidence medium, 900 tokens", "ok"),
+    ),
+    (
+        "synthesis_fallback",
+        {"reason": "invalid_reply: no JSON object found in the reply"},
+        (
+            "answer fell back to the findings: invalid_reply: no JSON object found in the reply",
+            "retry",
+        ),
+    ),
+    (
         "scratchpad_note",
         {"note": "orders.total is net"},
         ("scratchpad note: orders.total is net", ""),
