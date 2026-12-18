@@ -26,6 +26,7 @@ from dataworker.verification.critic import (
     apply_guard,
     build_artifact_stats,
     critic_messages,
+    reason_kind,
 )
 from dataworker.verification.models import EvidenceArtifact
 from tests.llm.conftest import ScriptedChatModel
@@ -263,3 +264,19 @@ def test_guard_still_rejects_a_real_count_mismatch() -> None:
 def test_real_preview_limit_reasons_are_caveats(reason: str) -> None:
     out, guard = apply_guard(CriticVerdict(verdict="unsupported", reasons=[reason]))
     assert out.kind is CriticVerdictKind.SUPPORTED and out.caveats == [reason], guard
+
+
+@pytest.mark.parametrize(
+    ("reason", "kind"),
+    [
+        ("The result does not show the claimed 15% (it is 12%).", "defect"),
+        (
+            "Claimed total does not account for refunds; artifact says 980 vs 1,200 claimed",
+            "defect",
+        ),
+        ("The data does not cover 2018, so it cannot show the trend.", "scope"),
+        ("It does not establish causation.", "scope"),
+    ],
+)
+def test_a_scope_verb_around_a_differing_number_is_a_defect(reason: str, kind: str) -> None:
+    assert reason_kind(reason) == kind

@@ -36,6 +36,7 @@ _NUMBER = re.compile(
     (?P<cur>R\$|\$|€|£)?\s?
     (?P<int>\d{1,3}(?:,\d{3})+|\d+)
     (?:\.(?P<frac>\d+))?
+    (?P<exp>[eE][-+\u2212]?\d+)?
     (?P<suf>%|\s?percent\b|\s?(?:thousand|million|billion)\b|(?:k|mn|bn|m|b)\b)?
     (?![\w])""",
     re.VERBOSE | re.IGNORECASE,
@@ -66,7 +67,7 @@ _PARAMETER_PATTERNS: tuple[re.Pattern[str], ...] = tuple(
         # "last 6 months", "past 30 days", "first 3 quarters"
         r"\b(?:last|past|previous|trailing|first|next)\s+\d+\s+(?:calendar\s+)?(?:hours?|days?|weeks?|months?|quarters?|years?)\b",
         # "at least 100 orders", "at most 5 groups" (not "at least 5%": that is a result)
-        r"\b(?:at\s+least|at\s+most|minimum\s+of|a\s+minimum\s+of|no\s+fewer\s+than|no\s+more\s+than)\s+\d[\d,]*(?![\d,.]*\s?(?:%|percent\b|k\b|m\b|bn?\b))",
+        r"\b(?:at\s+least|at\s+most|minimum\s+of|a\s+minimum\s+of|no\s+fewer\s+than|no\s+more\s+than)\s+\d[\d,]*(?!\d|,\d|\.\d|[\d,.]*\s?(?:%|percent\b|thousand\b|million\b|billion\b|k\b|mn?\b|bn?\b))",
         # "n >= 30", "n ≥ 100"
         r"\bn\s*(?:>=|\u2265|>)\s*\d[\d,]*",
     )
@@ -113,6 +114,8 @@ def extract_numbers(
         suf = (m.group("suf") or "").strip().lower()
         is_percent = suf in ("%", "percent")
         scale = 1.0 if is_percent else _SCALES.get(suf, 1.0)
+        if m.group("exp"):  # scientific notation: 5.83e-10 is one number, not "5" and "10"
+            scale *= 10.0 ** int(m.group("exp")[1:].replace("\u2212", "-"))
         if (
             skip_years
             and frac is None

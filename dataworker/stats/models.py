@@ -92,6 +92,10 @@ def logistic_regression(
         raise StatsError("x must have one row per observation and one column per predictor")
     if len(set(names)) != k:
         raise StatsError("predictor names must be distinct")
+    if not 0.0 < confidence < 1.0:
+        raise StatsError("confidence must be in (0, 1)")
+    if not all(math.isfinite(v) for r in x for v in r):
+        raise StatsError("predictors must be finite (drop missing rows first)")
     events = sum(1 for v in y if v == 1)
     non_events = n - events
     if any(v not in (0, 1) for v in y):
@@ -286,6 +290,8 @@ def two_proportion_z_test(
 ) -> ProportionTestResult:
     """Two-sided pooled z-test of ``p_a == p_b`` with a Newcombe hybrid-score CI for the
     difference (Newcombe 1998, method 10; well behaved near 0 and 1, unlike the Wald interval)."""
+    if not 0.0 < confidence < 1.0:
+        raise StatsError("confidence must be in (0, 1)")
     if n_a < 1 or n_b < 1:
         raise StatsError("each group needs at least 1 observation")
     if not (0 <= x_a <= n_a and 0 <= x_b <= n_b):

@@ -160,3 +160,26 @@ def test_pipeline_logs_the_step_reason_and_hides_rejected() -> None:
         if e.payload.get("kind") == EVENT_FINDING_DEDUPLICATED
     ]
     assert ev["reason"] == "step_rejected" and ev["kept"] == "f-a"
+
+
+def test_a_rejected_duplicate_does_not_hide_the_one_that_survived() -> None:
+    kept, rejected_new = fnd("f-ok", minutes=0), fnd("f-bad", minutes=5)
+    assert duplicate_findings([kept, rejected_new], {"f-bad"}) == {"f-bad": "f-ok"}
+    assert superseded_findings([kept, rejected_new], {"f-bad"}) == {"f-bad": ("f-ok", "same_claim")}
+    # all rejected: the newest still stands for the group
+    assert duplicate_findings([kept, rejected_new], {"f-bad", "f-ok"}) == {"f-ok": "f-bad"}
+
+
+def test_a_sign_is_part_of_the_claim() -> None:
+    assert normalize_claim("Revenue changed by \u22125%") != normalize_claim(
+        "Revenue changed by 5%"
+    )
+    assert normalize_claim("Revenue changed by \u22125%") == normalize_claim(
+        "revenue changed by -5%"
+    )
+    assert (
+        duplicate_findings(
+            [fnd("f-a", "Revenue changed by -5%"), fnd("f-b", "Revenue changed by 5%", minutes=1)]
+        )
+        == {}
+    )

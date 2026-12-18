@@ -60,6 +60,9 @@ class EventSink(Protocol):
 # when the run ended must not append (`llm_call`, `node_end`, ...) behind the terminal event. Only
 # the `cancelled` event itself may still be written, and a resume reopens a failed run.
 CLOSED_STATUSES = frozenset({RunStatus.CANCELLED, RunStatus.FAILED})
+# The run manager's own cancel events: a run cancelled while still pending commits `cancelled`
+# before it announces `cancel_requested`, and both are idempotent (`run:cancel_requested`).
+ALLOWED_WHEN_CLOSED = frozenset({EventType.CANCELLED, EventType.CANCEL_REQUESTED})
 
 
 def _dropped(run_id: str, event_type: EventType, node: str | None) -> EventRecord:
@@ -129,7 +132,7 @@ class PostgresEventSink:
             ).one_or_none()
             if locked is None:
                 raise LookupError(f"unknown run {run_id!r}")
-            if locked.status in CLOSED_STATUSES and event_type is not EventType.CANCELLED:
+            if locked.status in CLOSED_STATUSES and event_type not in ALLOWED_WHEN_CLOSED:
                 return _dropped(run_id, event_type, node)
             if idempotency_key is not None:
                 existing = s.execute(
@@ -199,7 +202,7 @@ class InMemoryEventSink:
         data, truncated = prepare_payload(payload, self._redactor, self._max)
         tag = agent_run_id if agent_run_id is not None else current_agent_run_id()
         with self._lock:
-            if run_id in self._closed and event_type is not EventType.CANCELLED:
+            if run_id in self._closed and event_type not in ALLOWED_WHEN_CLOSED:
                 return _dropped(run_id, event_type, node)
             events = self._events.setdefault(run_id, [])
             if idempotency_key is not None:
