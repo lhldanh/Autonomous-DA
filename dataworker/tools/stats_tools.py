@@ -55,6 +55,7 @@ TOOL_NAMES = (
     "logistic_regression",
     "proportion_test",
     "mann_whitney",
+    "compare_means_summary",
 )
 
 
@@ -118,8 +119,9 @@ class AdjustArgs(_Args):
     p_values: list[float] = Field(
         min_length=1, max_length=1_000, description="Raw p-values of the family of tests."
     )
-    method: Literal["bonferroni", "benjamini_hochberg"] = Field(
-        default="benjamini_hochberg", description="Correction method."
+    method: Literal["bonferroni", "holm", "benjamini_hochberg"] = Field(
+        default="benjamini_hochberg",
+        description="Correction method (holm: familywise, never weaker than bonferroni).",
     )
     alpha: float = Field(default=0.05, gt=0, lt=1, description="Significance level.")
 
@@ -146,13 +148,23 @@ class LogisticArgs(_Args):
 
 class ProportionArgs(_Args):
     artifact_id: ArtifactId | None = Field(
-        default=None, description="Artifact with the rows (use with outcome and group_column)."
+        default=None,
+        description=(
+            "Artifact with the rows (outcome + group_column) or one row per group "
+            "(group_column + successes_column + n_column)."
+        ),
     )
     outcome: Annotated[str, StringConstraints(min_length=1, max_length=160)] | None = Field(
         default=None,
         description="0/1 or boolean column, or a threshold spec like 'review_score <= 2'.",
     )
     group_column: ColumnName | None = Field(default=None, description="Column defining groups.")
+    successes_column: ColumnName | None = Field(
+        default=None, description="Per-group mode: numeric column with the successes of the group."
+    )
+    n_column: ColumnName | None = Field(
+        default=None, description="Per-group mode: numeric column with the size of the group."
+    )
     group_a: str | None = Field(default=None, description="Label of group A (optional if 2).")
     group_b: str | None = Field(default=None, description="Label of group B (optional if 2).")
     successes_a: int | None = Field(default=None, ge=0, description="Counts mode: successes in A.")
@@ -163,15 +175,59 @@ class ProportionArgs(_Args):
     @model_validator(mode="after")
     def _one_mode(self) -> ProportionArgs:
         counts = [self.successes_a, self.n_a, self.successes_b, self.n_b]
-        artifact = [self.artifact_id, self.outcome, self.group_column]
-        if all(c is not None for c in counts) and all(a is None for a in artifact):
+        rows = [self.artifact_id, self.outcome, self.group_column]
+        per_group = [self.artifact_id, self.successes_column, self.n_column, self.group_column]
+        if all(c is not None for c in counts) and all(
+            a is None for a in (*rows, self.successes_column, self.n_column)
+        ):
             return self
-        if all(a is not None for a in artifact) and all(c is None for c in counts):
+        if (
+            all(a is not None for a in rows)
+            and all(c is None for c in counts)
+            and self.successes_column is None
+            and self.n_column is None
+        ):
+            return self
+        if (
+            all(a is not None for a in per_group)
+            and all(c is None for c in counts)
+            and self.outcome is None
+        ):
             return self
         raise ValueError(
-            "give either the four counts (successes_a, n_a, successes_b, n_b) or "
-            "artifact_id + outcome + group_column, not a mix"
+            "give either the four counts (successes_a, n_a, successes_b, n_b), or "
+            "artifact_id + outcome + group_column (one row per observation), or artifact_id + "
+            "group_column + successes_column + n_column (one row per group); do not mix them"
         )
+
+
+class MeansSummaryArgs(_Args):
+    artifact_id: ArtifactId = Field(
+        description="Artifact with ONE ROW PER GROUP (from a SQL GROUP BY), not raw rows."
+    )
+    group_column: ColumnName | None = Field(
+        default=None, description="Column with the group label (auto-detected if omitted)."
+    )
+    n_column: ColumnName | None = Field(
+        default=None, description="Column with the group size, e.g. COUNT(*) (auto: n/count)."
+    )
+    mean_column: ColumnName | None = Field(
+        default=None, description="Column with the group mean, e.g. AVG(x) (auto: mean/avg)."
+    )
+    sd_column: ColumnName | None = Field(
+        default=None,
+        description="Column with the sample SD, e.g. STDDEV_SAMP(x) (auto: sd/std/stddev).",
+    )
+    variance_column: ColumnName | None = Field(
+        default=None,
+        description="Column with the sample variance, e.g. VAR_SAMP(x), instead of sd_column.",
+    )
+
+    @model_validator(mode="after")
+    def _sd_or_variance(self) -> MeansSummaryArgs:
+        if self.sd_column is not None and self.variance_column is not None:
+            raise ValueError("give sd_column or variance_column, not both")
+        return self
 
 
 class MannWhitneyArgs(CompareArgs):
@@ -234,7 +290,16 @@ class ProportionToolResult(_ToolResult):
     group_column: str | None = None
     group_a: str | None = None
     group_b: str | None = None
-    result: stats.ProportionTestResult
+    result: stats.ProportionTestResult | None = None  # two groups
+    homogeneity: stats.ProportionHomogeneityResult | None = None  # 3+ groups (per-group rows)
+
+
+class MeansSummaryToolResult(_ToolResult):
+    group_column: str
+    n_column: str
+    mean_column: str
+    spread_column: str
+    result: stats.MeansSummaryResult
 
 
 class MannWhitneyToolResult(_ToolResult):
@@ -261,6 +326,42 @@ def _stats_error(exc: stats.StatsError) -> ToolHandlerError:
 
 def _norm(label: object) -> str:
     return "<null>" if label is None else str(label)
+
+
+_N_NAMES = (("n", "count", "cnt", "n_obs", "num_rows", "rows"), ("count", "_n", "n_"))
+_MEAN_NAMES = (("mean", "avg", "average"), ("mean", "avg", "average"))
+_SD_NAMES = (
+    ("sd", "std", "stdev", "std_dev", "stddev", "stddev_samp"),
+    ("stddev", "std_dev", "stdev", "_sd", "sd_", "std"),
+)
+_VAR_NAMES = (("var", "variance", "var_samp", "var_sample"), ("variance", "var_"))
+
+
+def _match(numeric: list[str], names: tuple[tuple[str, ...], tuple[str, ...]]) -> str | None:
+    """The one numeric column whose name equals one of ``names[0]`` or, failing that, contains one
+    of ``names[1]`` (case-insensitive); ``None`` when there is none or it is ambiguous."""
+    exact, hints = names
+    for hit in (
+        [c for c in numeric if c.lower() in exact],
+        [c for c in numeric if any(h in c.lower() for h in hints)],
+    ):
+        if hit:
+            return hit[0] if len(hit) == 1 else None
+    return None
+
+
+def _detect(
+    numeric: list[str], role: str, names: tuple[tuple[str, ...], tuple[str, ...]], cols: list[str]
+) -> str:
+    found = _match(numeric, names)
+    if found is None:
+        raise ToolHandlerError(
+            "invalid_arguments",
+            f"Cannot tell which column holds the {role}.",
+            repairable=True,
+            hint=f"Name it explicitly. Columns: {', '.join(cols)}.",
+        )
+    return found
 
 
 def register_stats_tools(registry: ToolRegistry, store: ArtifactStore) -> None:
@@ -580,6 +681,65 @@ def register_stats_tools(registry: ToolRegistry, store: ArtifactStore) -> None:
             interpretation_warnings=list(dict.fromkeys(warns + w)),
         )
 
+    def integer_column(df: pl.DataFrame, name: str) -> list[int | None]:
+        out: list[int | None] = []
+        for v in column(df, name, numeric=True).to_list():
+            if v is None or (isinstance(v, float) and math.isnan(v)):
+                out.append(None)
+            elif float(v) != int(v):
+                raise ToolHandlerError(
+                    "invalid_data", f"Column '{name}' must hold whole counts, found {v}."
+                )
+            else:
+                out.append(int(v))
+        return out
+
+    def proportion_per_group(args: ProportionArgs, ctx: ToolCallContext) -> ProportionToolResult:
+        assert args.artifact_id is not None and args.group_column is not None
+        assert args.successes_column is not None and args.n_column is not None
+        df, warns = load(args.artifact_id, ctx.run_id)
+        labels = [_norm(g) for g in column(df, args.group_column, numeric=False).to_list()]
+        xs = integer_column(df, args.successes_column)
+        ns = integer_column(df, args.n_column)
+        rows = [(lab, x, n) for lab, x, n in zip(labels, xs, ns, strict=True)]
+        usable = [(lab, x, n) for lab, x, n in rows if x is not None and n is not None]
+        if len(usable) < len(rows):
+            warns.append(
+                f"{len(rows) - len(usable)} group row(s) with a missing count were skipped"
+            )
+        if args.group_a is not None or args.group_b is not None:
+            wanted = {args.group_a, args.group_b}
+            usable = [r for r in usable if r[0] in wanted]
+        if len(usable) < 2:
+            raise ToolHandlerError(
+                "invalid_data",
+                f"Need at least 2 groups with counts; found {len(usable)}.",
+                repairable=True,
+                hint="Return one row per group: label, successes (SUM/COUNT of the event), n.",
+            )
+        groups = [(lab, int(x), int(n)) for lab, x, n in usable]  # type: ignore[arg-type]
+        try:
+            if len(groups) == 2:
+                (la, xa, na), (lb, xb, nb) = groups
+                res, w = _quiet(stats.two_proportion_z_test(xa, na, xb, nb))
+                return ProportionToolResult(
+                    artifact_id=args.artifact_id,
+                    group_column=args.group_column,
+                    group_a=la,
+                    group_b=lb,
+                    result=res,
+                    interpretation_warnings=list(dict.fromkeys(warns + w)),
+                )
+            homog, w = _quiet(stats.proportions_homogeneity(groups))
+        except stats.StatsError as exc:
+            raise _stats_error(exc) from exc
+        return ProportionToolResult(
+            artifact_id=args.artifact_id,
+            group_column=args.group_column,
+            homogeneity=homog,
+            interpretation_warnings=list(dict.fromkeys(warns + w)),
+        )
+
     def proportion_test(args: ProportionArgs, ctx: ToolCallContext) -> ProportionToolResult:
         if args.artifact_id is None:
             assert args.successes_a is not None and args.n_a is not None
@@ -593,7 +753,9 @@ def register_stats_tools(registry: ToolRegistry, store: ArtifactStore) -> None:
             except stats.StatsError as exc:
                 raise _stats_error(exc) from exc
             return ProportionToolResult(result=res, interpretation_warnings=w)
-        assert args.outcome is not None and args.group_column is not None
+        assert args.group_column is not None
+        if args.outcome is None:
+            return proportion_per_group(args, ctx)
         df, warns = load(args.artifact_id, ctx.run_id)
         outcome, label = binary_outcome(df, args.outcome)
         groups = column(df, args.group_column, numeric=False)
@@ -674,6 +836,73 @@ def register_stats_tools(registry: ToolRegistry, store: ArtifactStore) -> None:
             interpretation_warnings=list(dict.fromkeys(warns + w)),
         )
 
+    def compare_means_summary(
+        args: MeansSummaryArgs, ctx: ToolCallContext
+    ) -> MeansSummaryToolResult:
+        df, warns = load(args.artifact_id, ctx.run_id)
+        numeric = [c for c in df.columns if df[c].dtype.is_numeric() and df[c].dtype != pl.Boolean]
+        n_col = args.n_column or _detect(numeric, "group size", _N_NAMES, df.columns)
+        mean_col = args.mean_column or _detect(numeric, "group mean", _MEAN_NAMES, df.columns)
+        if args.sd_column or args.variance_column:
+            spread_col, is_variance = (
+                args.sd_column or args.variance_column or "",
+                bool(args.variance_column),
+            )
+        else:
+            sd = _match(numeric, _SD_NAMES)
+            spread_col = sd or _detect(numeric, "variance", _VAR_NAMES, df.columns)
+            is_variance = not sd
+        if args.group_column is not None:
+            group_col = args.group_column
+        else:
+            rest = [c for c in df.columns if c not in {n_col, mean_col, spread_col}]
+            text = [c for c in rest if c not in numeric]
+            cands = text or rest
+            if len(cands) != 1:
+                raise ToolHandlerError(
+                    "invalid_arguments",
+                    "Cannot tell which column holds the group label.",
+                    repairable=True,
+                    hint=f"Name group_column. Columns: {', '.join(df.columns)}.",
+                )
+            group_col = cands[0]
+        var_given = spread_col if is_variance else None
+        labels = [_norm(g) for g in column(df, group_col, numeric=False).to_list()]
+        ns = integer_column(df, n_col)
+        means = column(df, mean_col, numeric=True).cast(pl.Float64).to_list()
+        spread = column(df, spread_col, numeric=True).cast(pl.Float64).to_list()
+        groups: list[stats.GroupSummary] = []
+        skipped: list[str] = []
+        for lab, n, m, sp in zip(labels, ns, means, spread, strict=True):
+            if n is None or m is None or sp is None or n < 2:
+                skipped.append(lab)
+                continue
+            if var_given is not None:
+                if sp < 0:
+                    raise ToolHandlerError(
+                        "invalid_data", f"Group '{lab}' has a negative variance.", repairable=True
+                    )
+                sp = math.sqrt(sp)
+            groups.append(stats.GroupSummary(lab, n, float(m), float(sp)))
+        if skipped:
+            shown = ", ".join(f"'{x}'" for x in skipped[:5])
+            warns.append(
+                f"{len(skipped)} group(s) were excluded for n < 2 or a missing mean/sd: {shown}"
+            )
+        try:
+            res, w = _quiet(stats.compare_means_summary(groups))
+        except stats.StatsError as exc:
+            raise _stats_error(exc) from exc
+        return MeansSummaryToolResult(
+            artifact_id=args.artifact_id,
+            group_column=group_col,
+            n_column=n_col,
+            mean_column=mean_col,
+            spread_column=spread_col,
+            result=res,
+            interpretation_warnings=list(dict.fromkeys(warns + w)),
+        )
+
     def adjust_p_values(args: AdjustArgs, ctx: ToolCallContext) -> AdjustResult:
         try:
             res, w = _quiet(stats.adjust_p_values(args.p_values, args.method, args.alpha))
@@ -737,8 +966,8 @@ def register_stats_tools(registry: ToolRegistry, store: ArtifactStore) -> None:
     )
     spec(
         "adjust_p_values",
-        "Bonferroni or Benjamini-Hochberg adjustment of a family of p-values when you ran "
-        "several tests.",
+        "Bonferroni, Holm or Benjamini-Hochberg adjustment of a family of p-values when you "
+        "ran several tests.",
         AdjustArgs,
         AdjustResult,
         adjust_p_values,
@@ -755,12 +984,23 @@ def register_stats_tools(registry: ToolRegistry, store: ArtifactStore) -> None:
     )
     spec(
         "proportion_test",
-        "Test for a difference in proportions between two groups: difference with 95% CI, "
-        "p-value, from counts or a 0/1 outcome. Use when: comparing a rate or share. Not for: "
-        "numeric values or 3+ categories. Example: conversion, group A vs B.",
+        "Test for a difference in proportions between groups: with two, the difference with 95% "
+        "CI and p-value; with 3+, a chi-square test plus Holm-adjusted pairwise tests. Takes "
+        "counts, a 0/1 outcome, or one successes and n row per group. Use when: comparing a "
+        "rate or share. Not for: numeric values. Example: conversion, group A vs B.",
         ProportionArgs,
         ProportionToolResult,
         proportion_test,
+    )
+    spec(
+        "compare_means_summary",
+        "Exact test of averages from one summary row per group (count, avg, stddev) computed in "
+        "SQL, so no sampling: Welch t-test, or Welch ANOVA with Holm-adjusted pairwise tests. "
+        "Use when: is the average value really different across many rows; aggregate first. "
+        "Not for: raw rows. Example: average order value by payment method.",
+        MeansSummaryArgs,
+        MeansSummaryToolResult,
+        compare_means_summary,
     )
     spec(
         "mann_whitney",

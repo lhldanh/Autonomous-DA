@@ -147,6 +147,7 @@ def test_ranking_puts_statistics_tools_first_for_a_statistics_question() -> None
         "linear_regression",
         "mann_whitney",
         "proportion_test",
+        "compare_means_summary",
     }
 
 
@@ -167,6 +168,9 @@ def test_ranking_puts_statistics_tools_first_for_a_statistics_question() -> None
         ("Mann-Whitney U", "mann_whitney"),
         ("linear regression of price on weight", "linear_regression"),
         ("compare mean delivery days between two states", "compare_groups"),
+        ("is the difference in mean order value across payment methods real, from group "
+         "summaries", "compare_means_summary"),
+        ("Welch ANOVA from per-group mean, sd and count", "compare_means_summary"),
     ],
 )  # fmt: skip
 def test_new_statistics_tools_rank_first_for_their_questions(query: str, tool: str) -> None:

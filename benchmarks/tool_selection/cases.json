@@ -697,6 +697,42 @@
         "correlation",
         "execute_python"
       ]
+    },
+    {
+      "id": "ts-38",
+      "role": "investigator",
+      "phase": "execute",
+      "situation": "Do payment methods differ in average order value, over all orders? Artifact art-61 has one row per payment_type with order_count, avg_value and stddev_value from a GROUP BY.",
+      "acceptable_first": [
+        "compare_means_summary"
+      ],
+      "trajectory": [
+        "compare_means_summary"
+      ],
+      "alt_trajectories": [],
+      "forbidden": [
+        "compare_groups",
+        "sample_table",
+        "execute_python"
+      ]
+    },
+    {
+      "id": "ts-39",
+      "role": "investigator",
+      "phase": "execute",
+      "situation": "Is the late-delivery rate different across the 5 regions? Artifact art-62 has one row per region with late_orders and total_orders.",
+      "acceptable_first": [
+        "proportion_test"
+      ],
+      "trajectory": [
+        "proportion_test"
+      ],
+      "alt_trajectories": [],
+      "forbidden": [
+        "chi_square",
+        "compare_means_summary",
+        "execute_python"
+      ]
     }
   ]
 }

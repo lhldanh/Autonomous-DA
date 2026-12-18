@@ -109,6 +109,7 @@ def test_verifier_toolbox_is_read_only_data_tools(tool_env: ToolEnv) -> None:
         "logistic_regression",
         "proportion_test",
         "mann_whitney",
+        "compare_means_summary",
     }
     assert all(s.side_effect is SideEffect.READ_ONLY for s in visible)
     # and nothing outside the data phases: no plan-phase or report-phase tool for it

@@ -26,6 +26,19 @@ def benjamini_hochberg(p_values: Sequence[float]) -> list[float]:
     return adjusted
 
 
+def holm(p_values: Sequence[float]) -> list[float]:
+    """Holm step-down adjusted p-values (Holm 1979): controls the familywise error rate and is
+    never less powerful than Bonferroni."""
+    m = len(p_values)
+    order = sorted(range(m), key=lambda i: p_values[i])
+    adjusted = [0.0] * m
+    running = 0.0
+    for rank, i in enumerate(order):
+        running = max(running, min(1.0, (m - rank) * p_values[i]))
+        adjusted[i] = running
+    return adjusted
+
+
 def multiple_comparison_warning(m: int, alpha: float = 0.05) -> str | None:
     """Warning if ``m`` > 1 tests are read at level ``alpha`` without correction."""
     if m <= 1:
@@ -39,14 +52,19 @@ def multiple_comparison_warning(m: int, alpha: float = 0.05) -> str | None:
 
 def adjust_p_values(
     p_values: Sequence[float],
-    method: Literal["bonferroni", "benjamini_hochberg"] = "benjamini_hochberg",
+    method: Literal["bonferroni", "holm", "benjamini_hochberg"] = "benjamini_hochberg",
     alpha: float = 0.05,
 ) -> PAdjustResult:
     if not p_values:
         raise StatsError("no p-values")
     if any(not 0.0 <= p <= 1.0 for p in p_values):
         raise StatsError("p-values must be in [0, 1]")
-    adj = bonferroni(p_values) if method == "bonferroni" else benjamini_hochberg(p_values)
+    if method == "bonferroni":
+        adj = bonferroni(p_values)
+    elif method == "holm":
+        adj = holm(p_values)
+    else:
+        adj = benjamini_hochberg(p_values)
     warnings = []
     if len(p_values) == 1:
         warnings.append("a single p-value needs no adjustment")

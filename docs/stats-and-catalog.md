@@ -14,6 +14,8 @@ Pure functions returning typed pydantic results; every result has `interpretatio
 | `welch_t_test` | Welch-Satterthwaite df, CI of the mean difference, two-sided p |
 | `mann_whitney_u` | normal approximation, tie-corrected variance, 0.5 continuity correction, rank-biserial |
 | `cohens_d`, `compare_groups` | pooled-SD d; combined Welch + MWU + effect sizes |
+| `compare_means_summary` | exact tests from per-group (n, mean, sd) rows: Welch t + Hedges g (2 groups), Welch ANOVA + Holm-adjusted pairwise Welch (3+), eta/omega squared approximations |
+| `proportions_homogeneity` | chi-square of homogeneity over (group, successes, n) rows + Holm-adjusted pairwise z-tests |
 | `chi_square_independence` | r x c counts, Cramer's V, expected-count warnings, no Yates correction |
 | `bootstrap_ci` | percentile CI, `random.Random(seed)` (default 12345) so results reproduce |
 | `detect_outliers` | Tukey IQR (k=1.5) or z-score (3 sd); indices refer to input positions, capped at 50 |
@@ -32,7 +34,7 @@ property tests (symmetry, affine invariance, monotone CDF, `I_x(a,b)+I_{1-x}(b,a
 calibration of the p-values by simulation, BH <= Bonferroni).
 
 **Tools** (toolbox `stats`): `describe_data`, `correlation`, `linear_regression`, `compare_groups`,
-`chi_square`, `adjust_p_values`, `logistic_regression`, `proportion_test`, `mann_whitney`. Arguments name an `artifact_id` plus column names; the artifact
+`chi_square`, `adjust_p_values`, `logistic_regression`, `proportion_test`, `mann_whitney`, `compare_means_summary`. Arguments name an `artifact_id` plus column names; the artifact
 is resolved by `ArtifactStore` (strict id pattern, never a path) and read with polars in-process:
 no sandbox, no writes. Phases `explore/execute/verify`, agents `investigator` and `verifier`,
 cost `cheap`. At most 200,000 rows are read; a truncated source artifact adds a warning. Budget:
@@ -48,7 +50,9 @@ ranked by log-odds per 1 SD, the honest answer to "which factors matter most". I
 separation, fewer than 10 events per predictor, correlated predictors and dropped rows; above
 100,000 usable rows it fits a seeded random sample. `proportion_test` is the pooled two-sample
 z-test with a Newcombe hybrid-score CI for the difference (counts, or a 0/1 outcome by group).
-`mann_whitney` is the rank-sum test (normal approximation, tie-corrected variance) with
+`compare_means_summary` and the per-group mode of `proportion_test` (`group_column` +
+`successes_column` + `n_column`) test a whole population from a SQL `GROUP BY` (COUNT, AVG,
+STDDEV_SAMP), so the investigator never tests a capped row sample. `mann_whitney` is the rank-sum test (normal approximation, tie-corrected variance) with
 rank-biserial and common-language effect sizes and medians. Verified against the closed-form
 2x2 logistic fit (`b1 = ln(ad/bc)`, `SE = sqrt(1/a+1/b+1/c+1/d)`), score equations, simulation
 recovery and the Newcombe (1998) worked example.
