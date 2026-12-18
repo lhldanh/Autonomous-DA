@@ -10,6 +10,7 @@ from dataworker.sandbox.base import (
     SandboxStatus,
 )
 from dataworker.sandbox.docker import DockerSandbox
+from dataworker.sandbox.factory import make_sandbox
 from dataworker.sandbox.fake import FakeCall, FakeResponse, FakeSandbox
 from dataworker.sandbox.local import ENV_FLAG, LocalSubprocessSandbox, UnsafeBackendDisabledError
 
@@ -28,4 +29,5 @@ __all__ = [
     "SandboxResult",
     "SandboxStatus",
     "UnsafeBackendDisabledError",
+    "make_sandbox",
 ]

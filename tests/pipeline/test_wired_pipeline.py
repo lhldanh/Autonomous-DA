@@ -28,6 +28,7 @@ from dataworker.orchestrator import BudgetConfig
 from dataworker.pipeline import Pipeline, RunEvidenceChecker, build_pipeline
 from dataworker.pipeline.config import PipelineConfig
 from dataworker.planning import StepStatus
+from dataworker.sandbox import FakeSandbox
 from dataworker.tools import Agent, Phase
 from dataworker.tools.toolset import menu
 from dataworker.verification import LlmCritic
@@ -102,6 +103,7 @@ class World:
             memory_workspace_id=WS,
             critic=LlmCritic(self.critic_model),
             config=cfg,
+            sandbox=kw.pop("sandbox", FakeSandbox()),
             **kw,
         )
 

@@ -29,7 +29,7 @@ that calls tools is off.
   llm_max_concurrency         4       in-flight provider requests, shared queue (0: no queue)
   toolset                     on      investigators use the 27-tool registry (else 5 tools)
   tool_retrieval              off     investigators see allowlist ∩ top-K tools for the task
-  tool_retrieval_k            8       K of the above (core tools such as record_finding are extra)
+  tool_retrieval_k            8       K of the above (core tools such as execute_sql are extra)
   memory                      off     approved workspace memory in the prompts
   brief_memory                off     approved memories in each investigator brief
   reflect                     off     Reflect phase proposing candidate memories (1 LLM call)
@@ -142,7 +142,7 @@ class PipelineConfig(BaseSettings):
         default=8,
         ge=1,
         le=50,
-        description="Tools retrieved per investigator by tool_retrieval; core tools are extra.",
+        description="Optional tools retrieved per investigator; core tools are extra.",
     )
     # -- budgets and limits ----------------------------------------------------------------
     scan_budget_bytes: int = Field(

@@ -34,7 +34,7 @@ from dataworker.pipeline import Pipeline, RunEvidenceChecker, build_pipeline
 from dataworker.pipeline.config import PipelineConfig
 from dataworker.planning import PostgresPlanRepository
 from dataworker.runs import RunManager, postgres_checkpointer
-from dataworker.sandbox import DockerSandbox, Sandbox
+from dataworker.sandbox import Sandbox, make_sandbox
 from dataworker.sql import SchemaCatalog
 from dataworker.text2sql import CatalogDescriptions, FewShotStore, SchemaIndex, SchemaLinker
 from dataworker.text2sql.semantic import SemanticLayer, default_layer
@@ -132,9 +132,7 @@ def build_artifact_store(api: ApiSettings) -> ArtifactStore:
 
 def build_sandbox(api: ApiSettings, store: ArtifactStore) -> Sandbox | None:
     """No code execution by default; ``SANDBOX_BACKEND=docker`` runs each call in a container."""
-    if api.sandbox_backend == "docker":
-        return DockerSandbox(store, image=api.sandbox_image)
-    return None
+    return make_sandbox(api.sandbox_backend, api.sandbox_image, store)
 
 
 def build_default_deps(api: ApiSettings, core: Settings | None = None) -> ApiDeps:

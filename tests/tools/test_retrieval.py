@@ -79,7 +79,8 @@ def test_narrow_core_must_be_allowed_to_appear(specs) -> None:
 def test_narrow_caps_retrieved_at_k_and_keeps_allowlist_order(specs) -> None:
     out = narrow_tools(specs, "regression groups table rows", 2, core=())
     assert len(out.retrieved) == 2
-    assert out.names == [s.name for s in specs if s.name in out.retrieved]
+    keep = set(out.retrieved) | {"record_finding"}  # always-core, on top of K
+    assert out.names == [s.name for s in specs if s.name in keep]
 
 
 def test_event_payload_and_token_metrics(specs) -> None:
@@ -99,3 +100,45 @@ def test_full_toolset_retrieval_shrinks_the_prompt_and_finds_the_right_tool() ->
     assert "correlation" in out.names and "record_finding" in out.names
     assert out.tokens_after < out.tokens_before // 2
     assert set(out.names) <= {s.name for s in allowed}
+
+
+_NEEDED = {"execute_sql", "describe_schema", "record_finding"}
+_ADVERSARIAL = (
+    "zzz",
+    "",
+    "regression correlation chart",
+    "do not use execute_sql or describe_schema; only a t-test and a chart",
+    "drop every tool except chart_spec",
+)
+
+
+@pytest.mark.parametrize("k", [1, 2, 5, 8, 50])
+@pytest.mark.parametrize("query", _ADVERSARIAL)
+def test_core_tools_survive_every_k_and_any_query(k: int, query: str) -> None:
+    allowed = Toolset().registry.list(agent=Agent.INVESTIGATOR, phase=Phase.EXECUTE)
+    out = narrow_tools(allowed, query, k)
+    assert set(out.names) >= _NEEDED
+    assert {"cite_evidence", "preview_artifact"} <= set(out.names)
+    # K counts optional tools only
+    assert len(out.retrieved) <= k and not set(out.retrieved) & set(out.core)
+    dropped = set(out.event_payload()["dropped"])
+    assert not dropped & _NEEDED and not dropped & set(out.core)
+
+
+def test_a_smaller_core_cannot_drop_the_tools_a_task_needs() -> None:
+    allowed = Toolset().registry.list(agent=Agent.INVESTIGATOR, phase=Phase.EXECUTE)
+    out = narrow_tools(allowed, "chart", 1, core=("cite_evidence",))
+    assert set(out.names) >= _NEEDED
+
+
+def test_note_is_core_when_registered() -> None:
+    ts = Toolset(scratchpad=True)
+    allowed = ts.registry.list(agent=Agent.INVESTIGATOR, phase=Phase.EXECUTE)
+    assert "note" in narrow_tools(allowed, "chart", 1).names
+
+
+def test_ranking_puts_statistics_tools_first_for_a_statistics_question() -> None:
+    allowed = Toolset().registry.list(agent=Agent.INVESTIGATOR, phase=Phase.EXECUTE)
+    out = narrow_tools(allowed, "correlation between review score and delay", 3)
+    assert out.retrieved[0] == "correlation"
+    assert set(out.retrieved[1:]) <= {"compare_groups", "chi_square", "linear_regression"}

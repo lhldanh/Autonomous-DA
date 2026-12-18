@@ -73,7 +73,22 @@ _STOP = frozenset(
 _NAME_WEIGHT = 3  # name tokens count this many times in a tool's document
 _K1 = 1.5
 _B = 0.75
-DEFAULT_CORE: frozenset[str] = frozenset({"record_finding"})
+# Tools an investigator cannot work without. They are always offered (when the gateway allows
+# them) and never count against K: retrieval only ranks the optional tools (statistics, charts,
+# joins, rollups, ...). Dropping `execute_sql` or `describe_schema` left real runs with no way
+# to query data.
+DEFAULT_CORE: frozenset[str] = frozenset(
+    {
+        "execute_sql",
+        "describe_schema",
+        "record_finding",
+        "cite_evidence",
+        "note",
+        "preview_artifact",
+    }
+)
+# Kept even if a caller passes a smaller `core`: without these no finding can be produced.
+ALWAYS_CORE: frozenset[str] = frozenset({"execute_sql", "describe_schema", "record_finding"})
 
 
 def tokenize(text: str) -> list[str]:
@@ -214,7 +229,8 @@ def narrow_tools(
     core: Collection[str] = DEFAULT_CORE,
     retriever: ToolRetriever | None = None,
 ) -> ToolNarrowing:
-    """allowlist ∩ top-`k` for `query`, plus the allowed members of `core`.
+    """The allowed members of `core` (plus `ALWAYS_CORE`), plus the top-`k` OPTIONAL tools
+    (allowed, not in core) for `query`; `k` never counts core tools.
 
     `allowed` is the already policy-filtered list; nothing outside it can appear in the result.
     With no query tokens (or no match) only the core set remains, which keeps the model
@@ -222,9 +238,10 @@ def narrow_tools(
     """
     ranker = retriever or ToolRetriever(allowed)
     names = {s.name for s in allowed}
-    hits = ranker.search(query, k, only=names)
+    core_all = set(core) | ALWAYS_CORE
+    hits = ranker.search(query, k, only=names - core_all)
     retrieved = tuple(h.name for h in hits)
-    core_in = tuple(s.name for s in allowed if s.name in core)
+    core_in = tuple(s.name for s in allowed if s.name in core_all)
     keep = set(retrieved) | set(core_in)
     selected = tuple(s for s in allowed if s.name in keep)
     return ToolNarrowing(

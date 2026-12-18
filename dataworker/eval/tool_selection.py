@@ -46,6 +46,7 @@ from dataworker.context.tokens import DEFAULT_COUNTER
 from dataworker.eval.tasks import REPO_ROOT
 from dataworker.execution import SafeExecutor
 from dataworker.orchestrator.phases import Phase
+from dataworker.sandbox import FakeSandbox
 from dataworker.sql import SchemaCatalog
 from dataworker.text2sql.text import BM25, tokenize
 from dataworker.tools.memory_store import InMemoryArtifactStore
@@ -131,7 +132,7 @@ def build_menu_registry() -> ToolRegistry:
     """The full toolset with inert dependencies: right specs and allowlist, no data behind it."""
     conn = _OfflineConnector()
     executor = SafeExecutor(conn, SchemaCatalog({}), InMemoryArtifactStore())
-    return build_registry(ToolsetDeps(executor))
+    return build_registry(ToolsetDeps(executor, sandbox=FakeSandbox()))
 
 
 @dataclass(frozen=True)

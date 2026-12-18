@@ -41,7 +41,9 @@ their `code`, `retryable` and `repairable` flags; validator hints are copied int
 Takes `code`, `inputs` (name to artifact id, resolved by trusted code) and `purpose`. Its code and
 output are redacted in events through `ToolSpec.redact_event` (applied by the gateway, fail
 closed). A per-run call budget is added with the `python_call_budget` gateway hook. Contract,
-limits and threat model: `docs/sandbox.md`.
+limits and threat model: `docs/sandbox.md`. The tool is registered only when a sandbox backend
+is configured (`SANDBOX_BACKEND=docker` + `SANDBOX_IMAGE`, API and CLI alike); without one the
+model is never offered it. The tables below describe the registry with a sandbox.
 
 ## Statistics tools (`stats` toolbox, `dataworker/tools/stats_tools.py`)
 
@@ -161,7 +163,10 @@ rows) in each table's schema item; the shrunk variants keep a `~N rows` hint.
 
 Off by default. With `PIPELINE_TOOL_RETRIEVAL=1` (`PipelineConfig.tool_retrieval`, K from
 `PIPELINE_TOOL_RETRIEVAL_K`, default 8) each investigator is bound to **allowlist ∩ top-K tools
-for its task**, plus a core set (`record_finding`). With it off the model sees the whole
+for its task**, plus a core set that is always offered and never counts against K:
+`execute_sql`, `describe_schema`, `record_finding`, `cite_evidence`, `preview_artifact` and
+`note` (when registered). Retrieval therefore only ranks the optional tools (statistics, charts,
+joins, rollups, ...); `K` counts those alone. With it off the model sees the whole
 allowlist, as before.
 
 - `dataworker/tools/retrieval.py`: `ToolRetriever` is BM25 over each spec's name (weighted x3),
@@ -171,7 +176,7 @@ allowlist, as before.
 - Retrieval only hides tools. Candidates come from `PolicyGateway.visible_tools(agent, phase)`,
   so a tool the allowlist forbids is never selected, and the gateway still checks every call.
   A model that calls a tool it was not shown is judged by the allowlist alone.
-- No query match leaves only the core set. Add `examples=("...",)` to a `ToolSpec` to make a
+- No query match leaves only the core set; `dropped` in the event never lists a core tool. Add `examples=("...",)` to a `ToolSpec` to make a
   tool findable by phrasings its description lacks.
 - Each investigation logs one `tool_result` event with `kind: tool_narrowing`: `selected`,
   `retrieved`, `core`, `dropped`, `spec_tokens_before`, `spec_tokens_after`.

@@ -311,12 +311,9 @@ def test_cite_evidence(ts: Toolset) -> None:
     assert full.data["all_valid"] is True
 
 
-def test_execute_python_without_sandbox_is_a_clean_error(ts: Toolset) -> None:
-    aid = ts.sql()
-    e = err(
-        ts.call(
-            "execute_python",
-            {"code": "print(1)", "inputs": {"df": aid}, "purpose": "demo run of code"},
-        )
-    )
-    assert e.code != "internal"
+def test_execute_python_is_not_registered_without_a_sandbox() -> None:
+    bare = Toolset(sandbox=None)
+    names = {s.name for s in bare.registry.list()}
+    assert "execute_python" not in names
+    assert {"correlation", "compare_groups", "describe_data"} <= names  # in-process stats stay
+    assert "execute_python" in {s.name for s in Toolset().registry.list()}

@@ -160,8 +160,8 @@ is scrubbed so API keys are not inherited, but a hostile process running as you 
 ## Enabling it in the API
 
 `SANDBOX_BACKEND=docker` (default `none`) gives every run a `DockerSandbox` over the configured
-artifact store; `SANDBOX_IMAGE` overrides `dataworker-sandbox:latest`. With `none`, `execute_python`
-reports that code execution is unavailable. The Docker backend needs the host's Docker daemon, so run
+artifact store; `SANDBOX_IMAGE` overrides `dataworker-sandbox:latest`. The CLI reads the same two variables. With `none`,
+`execute_python` is not registered, so no agent is offered it. The Docker backend needs the host's Docker daemon, so run
 the API on the host (not inside the Compose `api` container, which has no Docker socket by design).
 
 ## Python repair loop (`PIPELINE_PYTHON_REPAIR`, default off)
