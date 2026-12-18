@@ -80,3 +80,39 @@ def test_failed_run_is_closed_until_it_is_resumed() -> None:
     crash.mode = None
     assert mgr.resume_run("r2", graph) is RunStatus.SUCCEEDED  # reopened by the resume
     assert len(sink.list_events("r2")) > n
+
+
+def test_cancelling_a_pending_run_ends_its_stream_with_cancelled() -> None:
+    sink = InMemoryEventSink()
+    mgr = InMemoryRunManager(sink)
+    mgr.start_run("o", run_id="p1")
+    assert mgr.request_cancel("p1") is RunStatus.CANCELLED
+    assert kinds(sink, "p1") == ["cancel_requested", "cancelled"]
+    assert mgr.request_cancel("p1") is RunStatus.CANCELLED  # idempotent
+    assert kinds(sink, "p1") == ["cancel_requested", "cancelled"]
+
+
+def test_a_cancel_between_the_status_read_and_the_start_is_not_overwritten() -> None:
+    sink = InMemoryEventSink()
+    mgr = InMemoryRunManager(sink)
+    mgr.start_run("o", run_id="p2")
+    inner = build_graph(sink, memory_checkpointer())
+
+    class Racing:
+        """Cancels the run right after `run_graph` read its (pending) status."""
+
+        def __init__(self) -> None:
+            self.raced = False
+
+        def get_state(self, config: Any) -> Any:
+            if not self.raced:
+                self.raced = True
+                mgr.request_cancel("p2")
+            return inner.get_state(config)
+
+        def invoke(self, *a: Any, **k: Any) -> Any:
+            raise AssertionError("a cancelled run must not start")
+
+    assert mgr.run_graph("p2", Racing(), {"log": []}) is RunStatus.CANCELLED
+    assert mgr.get_run("p2").status is RunStatus.CANCELLED
+    assert kinds(sink, "p2") == ["cancel_requested", "cancelled"]

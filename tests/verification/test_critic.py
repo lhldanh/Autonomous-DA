@@ -26,6 +26,7 @@ from dataworker.verification.critic import (
     apply_guard,
     build_artifact_stats,
     critic_messages,
+    reason_kind,
 )
 from dataworker.verification.models import EvidenceArtifact
 from tests.llm.conftest import ScriptedChatModel
@@ -271,3 +272,19 @@ def test_column_names_from_data_stay_on_one_line_in_the_critic_prompt() -> None:
     inp = build_critic_input("Q?", "3 rows", [wide])
     for text in (inp.artifact_preview, inp.artifact_stats):
         assert all(not ln.startswith("SYSTEM") for ln in text.splitlines())
+
+
+@pytest.mark.parametrize(
+    ("reason", "kind"),
+    [
+        ("The result does not show the claimed 15% (it is 12%).", "defect"),
+        (
+            "Claimed total does not account for refunds; artifact says 980 vs 1,200 claimed",
+            "defect",
+        ),
+        ("The data does not cover 2018, so it cannot show the trend.", "scope"),
+        ("It does not establish causation.", "scope"),
+    ],
+)
+def test_a_scope_verb_around_a_differing_number_is_a_defect(reason: str, kind: str) -> None:
+    assert reason_kind(reason) == kind

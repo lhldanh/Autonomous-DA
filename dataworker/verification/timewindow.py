@@ -21,6 +21,7 @@ from dataworker.verification.models import Severity
 
 NEG_INF = datetime.min
 POS_INF = datetime.max
+_DAY1 = timedelta(days=1)
 
 
 @dataclass(frozen=True)
@@ -106,6 +107,21 @@ _ISO_MONTH = re.compile(r"\b((?:19|20)\d{2})-(0[1-9]|1[0-2])\b(?!-)")
 _YEAR = re.compile(r"(?<![\w$.,-])((?:19|20)\d{2})(?![\w%]|[.,]\d)")
 
 
+def _plus(d: datetime, delta: timedelta) -> datetime:
+    """`d + delta`, saturating at the datetime range ('<= 9999-12-31' is open-ended)."""
+    try:
+        return d + delta
+    except OverflowError:
+        return POS_INF if delta > timedelta(0) else NEG_INF
+
+
+def _ordered(w: Window) -> Window:
+    """A claimed range written backwards ('Dec 2018 to Dec 2017') names no usable window."""
+    if w.end < w.start:
+        raise ValueError("inverted window")
+    return w
+
+
 def _month_or_day(m: re.Match[str]) -> Window:
     """'July 2017' is the month; 'Jul 1, 2017' (explicit day) is that day only."""
     y, mon = int(m.group(3)), _MONTHS[m.group(1).lower().rstrip(".")]
@@ -125,21 +141,21 @@ def _md_range(m: re.Match[str]) -> Window:
     y1 = int(m["y1"]) if m["y1"] else (y2 - 1 if (m1, int(m["d1"])) > (m2, int(m["d2"])) else y2)
     end = datetime(y2, m2, int(m["d2"]))
     start = datetime(y1, m1, int(m["d1"]))
-    return Window(start, end + timedelta(days=_inclusive(m["sep"])), loose=True)
+    return _ordered(Window(start, _plus(end, timedelta(days=_inclusive(m["sep"]))), loose=True))
 
 
 def _m_range(m: re.Match[str]) -> Window:
     y2 = int(m["y2"])
     m1, m2 = _MONTHS[m["m1"].lower()], _MONTHS[m["m2"].lower()]
     y1 = int(m["y1"]) if m["y1"] else (y2 - 1 if m1 > m2 else y2)
-    return Window(_month(y1, m1).start, _month(y2, m2).end)
+    return _ordered(Window(_month(y1, m1).start, _month(y2, m2).end))
 
 
 def _iso_range(m: re.Match[str]) -> Window:
     a, b = (datetime.fromisoformat(m[k]) for k in ("a", "b"))
     exclusive = bool(m["post"]) or m["sep"].strip().lower() in {"until", "till"}
-    end = b if exclusive or not _inclusive(m["sep"]) else b + timedelta(days=1)
-    return Window(a, end, loose=True)
+    end = b if exclusive or not _inclusive(m["sep"]) else _plus(b, _DAY1)
+    return _ordered(Window(a, end, loose=True))
 
 
 def claim_groups(text: str) -> list[Window]:
@@ -261,13 +277,13 @@ def _bound(node: exp.Expr, op: type[exp.Expr], col_left: bool):
     if op is exp.GTE:
         return col, d, POS_INF
     if op is exp.GT:
-        return col, d + one, POS_INF
+        return col, _plus(d, one), POS_INF
     if op is exp.LT:
         return col, NEG_INF, d
     if op is exp.LTE:
-        return col, NEG_INF, d + one
+        return col, NEG_INF, _plus(d, one)
     if op is exp.EQ:
-        return col, d, d + (timedelta(days=1) if date_only else one)
+        return col, d, _plus(d, one)
     return None
 
 
@@ -355,7 +371,7 @@ def sql_windows(sql: str, dialect: str | None = None) -> dict[str, Window]:
         lo_p = _parse_dt(lo_s) if lo_s else None
         hi_p = _parse_dt(hi_s) if hi_s else None
         if col and lo_p and hi_p:
-            hi = hi_p[0] + (timedelta(days=1) if hi_p[1] else timedelta(microseconds=1))
+            hi = _plus(hi_p[0], timedelta(days=1) if hi_p[1] else timedelta(microseconds=1))
             add(node, col, lo_p[0], hi)
     bounds: dict[str, tuple[datetime, datetime]] = {}
     for (_, col), (lo, hi) in scoped.items():
@@ -367,14 +383,11 @@ def sql_windows(sql: str, dialect: str | None = None) -> dict[str, Window]:
     return {c: Window(lo, hi) for c, (lo, hi) in bounds.items() if (lo, hi) != (NEG_INF, POS_INF)}
 
 
-_DAY1 = timedelta(days=1)
-
-
 def _slack(w: Window) -> Window:
     """One day of slack on each finite edge: 'Jan 1-Jul 1' may or may not include Jul 1."""
     return Window(
-        w.start if w.start == NEG_INF else w.start - _DAY1,
-        w.end if w.end == POS_INF else w.end + _DAY1,
+        w.start if w.start == NEG_INF else _plus(w.start, -_DAY1),
+        w.end if w.end == POS_INF else _plus(w.end, _DAY1),
     )
 
 

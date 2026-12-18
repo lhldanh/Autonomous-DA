@@ -43,7 +43,8 @@ class Known:
     def has(self, n: ParsedNumber) -> bool:
         target = abs(n.value)
         for v, tol in self.values:
-            t = max(n.abs_tol, tol, 1e-9)
+            # float noise only: an absolute floor would swallow tiny values (5.83e-10 vs 7e-10)
+            t = max(n.abs_tol, tol, 1e-9 * max(target, abs(v)))
             if abs(target - abs(v)) <= t:
                 return True
             # a share written as a percentage may be stored as a fraction (0.123 for 12.3%)

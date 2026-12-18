@@ -113,6 +113,9 @@ class RunManager:
             self._sink.emit(
                 run_id, EventType.CANCEL_REQUESTED, idempotency_key="run:cancel_requested"
             )
+            if status is RunStatus.CANCELLED:  # never started: nothing else will say it ended
+                self._close(run_id)
+                self._sink.emit(run_id, EventType.CANCELLED, idempotency_key="run:cancelled")
         return status
 
     def is_cancel_requested(self, run_id: str) -> bool:
@@ -136,8 +139,10 @@ class RunManager:
         has_checkpoint = snapshot.created_at is not None
         if status is RunStatus.CANCELLING:
             return self._finish_cancelled(run_id)
-        self._reopen(run_id)
         self._mark(run_id, RunStatus.RUNNING)
+        if self.get_run(run_id).status in (RunStatus.CANCELLING, RunStatus.CANCELLED):
+            return self._finish_cancelled(run_id)  # a cancel landed between the read and the mark
+        self._reopen(run_id)
         try:
             if has_checkpoint and not snapshot.next:
                 pass  # every node already ran; only the final status write was lost
@@ -194,7 +199,7 @@ class RunManager:
                     .values(started_at=now)
                 )
                 values: dict[str, Any] = {"status": status, "error": error}
-                guard = AnalysisRun.status != RunStatus.CANCELLING
+                guard = AnalysisRun.status.not_in((RunStatus.CANCELLING, RunStatus.CANCELLED))
             else:
                 values = {"status": status, "error": error, "finished_at": now}
                 guard = AnalysisRun.status != RunStatus.CANCELLED

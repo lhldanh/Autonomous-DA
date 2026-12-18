@@ -237,6 +237,16 @@ _CONCRETE_MISMATCH = re.compile(
 )
 
 
+# "does not show the claimed 15% (it is 12%)": a scope verb around a concrete number that differs
+# is a mismatch in the claim, not a limit of its scope.
+_NUMERIC_CONTRAST = re.compile(
+    r"\d[\d,.]*\s?%?[^.;]{0,40}?\b(?:but|vs\.?|versus|instead|whereas|actually)\b[^.;]{0,40}?\d|"
+    r"\b(?:it is|it was|is actually|was actually|actually)\s+[$\u20ac\u00a3]?\d|"
+    r"\(\s*(?:it|actual)[^)]*\d",
+    re.IGNORECASE,
+)
+
+
 def reason_kind(reason: str) -> Literal["defect", "scope", "positive", "other"]:
     """How a rejecting reason bears on the claim: `defect` (a concrete mismatch), `scope` (what
     the claim leaves out, or causality), `positive` (it confirms the claim) or `other`."""
@@ -245,7 +255,7 @@ def reason_kind(reason: str) -> Literal["defect", "scope", "positive", "other"]:
     if _CLAIM_DEFECT.search(reason):
         return "defect"
     if _SCOPE_REASON.search(reason):
-        return "scope"
+        return "defect" if _NUMERIC_CONTRAST.search(reason) else "scope"
     if _POSITIVE.search(reason) and not _NEGATION.search(reason):
         return "positive"
     return "other"
