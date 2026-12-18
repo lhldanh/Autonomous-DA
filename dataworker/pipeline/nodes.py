@@ -685,6 +685,16 @@ class PipelineNodes:
                 reasons.setdefault(
                     step.id, _clip("verifier: " + "; ".join(vf.verifier.reasons[:2]), 240)
                 )
+            elif (
+                step is not None
+                and vf.verifier is not None
+                and vf.verifier.verdict == "inconclusive"
+                and vf.severity is not Severity.FAIL
+            ):  # unverified, not wrong: a caveat, never a retry of a step that has a finding
+                why = "; ".join(vf.verifier.reasons[:1]) or vf.verifier.stop
+                self._note_warnings(
+                    step, [f"not independently re-derived ({vf.verifier.stop}): {why}"]
+                )
         if reasons and any(vf.contradicted for vf in self._verified):
             verdict = Verdict.REPLAN  # a contradicted claim means the approach needs revising
 

@@ -510,6 +510,19 @@ def test_confirmed_keeps_pass_and_inconclusive_is_never_reported_as_confirmed(
     assert ev.payload["verdict"] == "inconclusive" and ev.payload["severity"] == "warn"
 
 
+def test_verifier_budget_stop_is_unverified_not_a_retry(tmp_path: Path) -> None:
+    # b1_5: "the verifier's step or token budget was used up" must not retry a finished step
+    env = NodeEnv(tmp_path)
+    env.add("There were 5 orders", {"n": [5]})
+    stopped = VerifierVerdict(
+        verdict="inconclusive",
+        reasons=["the verifier's step or token budget was used up"],
+        stop="budget",
+    )
+    res = _node_with(env, StubVerifier(stopped))(env.state())
+    assert res.verdict is Verdict.PASS and not res.errors
+
+
 def test_l1_failure_is_not_upgraded_and_not_re_derived(tmp_path: Path) -> None:
     env = NodeEnv(tmp_path)
     env.add("There were 500 orders", {"n": [5]})  # claim number missing from the evidence

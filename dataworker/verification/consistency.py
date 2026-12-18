@@ -164,6 +164,24 @@ NEAR_MISS_REL = 0.15
 NEAR_MISS_MIN = 100.0
 
 
+def _is_entity_count(value: float, ctx: CheckContext) -> bool:
+    """The claimed figure equals an artifact's row count or a column's distinct count."""
+    target = abs(value)
+    if target != int(target):
+        return False
+    for art in ctx.artifacts:
+        df = art.table
+        if df.height == target:
+            return True
+        for col in df.columns:
+            try:
+                if df[col].n_unique() == target:
+                    return True
+            except Exception:  # an unhashable column type has no distinct count
+                continue
+    return False
+
+
 def check_near_miss(ctx: CheckContext) -> list[CheckResult]:
     """A figure that matches no cell but sits close to one that no other number accounts for:
     the signature of a nudged or misquoted value rather than a derived one."""
@@ -177,6 +195,8 @@ def check_near_miss(ctx: CheckContext) -> list[CheckResult]:
     for num in ctx.numbers:
         if id(num) in matched_numbers or num.is_percent or abs(num.value) < NEAR_MISS_MIN:
             continue
+        if _is_entity_count(num.value, ctx):
+            continue  # "429 sellers" is the row count (or distinct keys) of the artifact
         best: tuple[float, str, float, str] | None = None
         for art in ctx.artifacts:
             for col in numeric_columns(art.table):

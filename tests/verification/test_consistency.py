@@ -124,6 +124,16 @@ def test_cell_already_matched_by_another_number_is_not_reused() -> None:
     assert sev(rep, CHECK_NEAR_MISS) is P
 
 
+def test_claimed_entity_count_equal_to_row_count_is_not_a_near_miss() -> None:
+    # b1_5: "429 sellers" is the row count after a HAVING filter, 423 an unrelated cell
+    data = {"seller_id": [f"s{i}" for i in range(429)], "orders_count": [423] + [1] * 428}
+    rep = run("Among 429 sellers, cancellation rates ranged widely.", data)
+    assert sev(rep, CHECK_NEAR_MISS) is P
+    # distinct count of a key column, with more rows than keys
+    data2 = {"k": ["a", "a", "b"] * 150, "orders_count": [423] * 450}
+    assert sev(run("There were 2 or 450 keys, 2,000 sellers.", data2), CHECK_NEAR_MISS) is P
+
+
 def test_small_numbers_never_trigger_near_miss() -> None:
     assert sev(run("About 9 customers (8 active).", {"c": [9]}), CHECK_NEAR_MISS) is P
 
