@@ -271,7 +271,7 @@ def compare_values(
     A claimed number matches a re-derived value within the largest of its own rounding,
     `abs_tol` and `rel_tol * |claimed|`; sign-insensitive ("fell 12%" matches -12) and a claimed
     percentage also matches the value as a fraction (0.123 for "12.3%")."""
-    nums = extract_numbers(claim)
+    nums = extract_numbers(claim, skip_parameters=True)
     matched = 0
     diffs: list[ValueDifference] = []
     for n in nums:
@@ -315,8 +315,12 @@ def decide(
       baseless "contradicted" is worth nothing);
     * "confirmed" needs every number in the claim reproduced; none reproduced -> `contradicted`,
       some -> `inconclusive`; nothing re-derived to compare -> `inconclusive`;
-    * "contradicted" and "inconclusive" from the model stand (they can only make things worse)."""
-    nums = extract_numbers(inp.claim)
+    * "contradicted" from the model stands only with at least one real difference between the
+      claimed numbers (analysis parameters like '95% CI' excluded) and the re-derived values: the
+      deterministic differences are the authority, so a reply that says contradicted while every
+      claimed number was reproduced becomes `inconclusive` with a caveat;
+    * "inconclusive" from the model stands."""
+    nums = extract_numbers(inp.claim, skip_parameters=True)
     matched, diffs = compare_values(
         inp.claim,
         reply.rederived_values,
@@ -332,7 +336,13 @@ def decide(
             [f"the verifier produced no result of its own, so '{reply.verdict}' is not accepted"],
         )
     if reply.verdict == "contradicted":
-        return "contradicted", diffs, []
+        if diffs:
+            return "contradicted", diffs, []
+        return (
+            "inconclusive",
+            diffs,
+            ["reply said contradicted, but no claimed number differs from the re-derived values"],
+        )
     # model says confirmed
     if not nums:
         return "confirmed", [], []
@@ -722,9 +732,10 @@ def make_verifier_node(
     row) when `agents` is given, and its events are tagged with it.
 
     Memory veto (see `verification.memory_veto`): a finding with `memory_ids` whose fresh
-    re-derivation completes without confirming it becomes `contradicted` (reason `memory_veto`),
-    and each memory it rests on gets a deprecation proposal (an event; with `memory` and
-    `memory_workspace_id`, also negative feedback through the Memory Manager)."""
+    re-derivation completes with a clean quantitative contradiction is flagged `memory_veto`
+    (an inconclusive result never is), and each memory it rests on gets a deprecation proposal
+    (an event; with `memory` and `memory_workspace_id`, also negative feedback through the
+    Memory Manager)."""
     if verifier is None:
         return make_verify_node(
             run_id=run_id,

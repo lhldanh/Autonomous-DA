@@ -3,12 +3,14 @@ fresh check.
 
 A finding lists the memories it rests on (`Finding.memory_ids`, ids the brief showed). The
 isolated verifier never sees memory: it re-derives the claim from the data. If that fresh,
-completed check does not reproduce the claim (it contradicts it, or reproduces too little to
-confirm it), the claim is not accepted on the memory's word: `apply_memory_veto` turns the
-verdict into `contradicted` with a `memory_veto` reason, and `propose_deprecation` records a
-deprecation proposal for each memory (a run event, plus negative feedback through the Memory
-Manager, which alone decides when a memory goes stale). A check that did not complete (timeout,
-budget, error) is no evidence either way: no veto.
+completed check produced a clean quantitative contradiction (verdict `contradicted` with at least
+one claimed result that differs from a re-derived value; analysis parameters such as '95% CI' are
+not results, see `numbers.extract_numbers(skip_parameters=True)`), the claim is not accepted on
+the memory's word: `apply_memory_veto` marks the verdict with a `memory_veto` reason, and
+`propose_deprecation` records a deprecation proposal for each memory (a run event, plus negative
+feedback through the Memory Manager, which alone decides when a memory goes stale). An
+inconclusive result (not reproduced in part, timeout, budget, error) is no evidence against the
+memory: no veto, no feedback.
 
 The veto only ever makes a verdict worse, like the rest of the verifier.
 """
@@ -33,17 +35,23 @@ VETO_NODE = "verifier.memory"
 
 
 def should_veto(memory_ids: Sequence[str], verdict: VerifierVerdict) -> bool:
-    """True when the claim rests on memory and a completed fresh check did not confirm it."""
-    return bool(memory_ids) and verdict.stop == "completed" and verdict.verdict != "confirmed"
+    """True when the claim rests on memory and a completed fresh check cleanly contradicted it:
+    a `contradicted` verdict backed by a difference with a re-derived value to compare against."""
+    return (
+        bool(memory_ids)
+        and verdict.stop == "completed"
+        and verdict.verdict == "contradicted"
+        and any(d.rederived is not None for d in verdict.differences)
+    )
 
 
 def apply_memory_veto(memory_ids: Sequence[str], verdict: VerifierVerdict) -> VerifierVerdict:
-    """`verdict`, or its `contradicted` replacement carrying the `memory_veto` reason."""
+    """`verdict`, or a copy carrying the `memory_veto` flag and reason (it stays `contradicted`)."""
     if not should_veto(memory_ids, verdict):
         return verdict
     why = (
         f"{MEMORY_VETO}: the claim rests on memory ({', '.join(memory_ids[:5])}) and a fresh "
-        f"check could not reproduce it ({verdict.verdict})"
+        f"check contradicted it ({len(verdict.differences)} differing value(s))"
     )
     return verdict.model_copy(
         update={
