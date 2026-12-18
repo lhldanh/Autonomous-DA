@@ -3,11 +3,11 @@ from __future__ import annotations
 import json
 
 import pytest
-from langchain_core.messages import AIMessage, ToolMessage
+from langchain_core.messages import AIMessage, SystemMessage, ToolMessage
 
 from dataworker.db.models import EventType
 from dataworker.events import RunCancelled
-from dataworker.investigator import PROMPT_VERSION, StopReason
+from dataworker.investigator import PROMPT_VERSION, StopReason, estimate_tokens
 from dataworker.tools import Phase
 from tests.investigator.conftest import (
     RUN,
@@ -72,7 +72,8 @@ def test_model_is_only_bound_to_visible_tools(env: Env) -> None:
 def test_stops_when_model_makes_no_tool_call(env: Env) -> None:
     model = script_model(ai(text="I can answer without data."))
     result = env.investigator(model).run("t", run_id=RUN)
-    assert result.stop_reason is StopReason.FINAL_ANSWER
+    # a stop with nothing recorded is no success (it used to count as `final_answer`)
+    assert result.stop_reason is StopReason.NO_FINDING and not result.stop_reason.completed
     assert result.steps == 1 and result.findings == []
 
 
@@ -102,7 +103,7 @@ def test_a_success_resets_the_consecutive_error_count(env: Env) -> None:
         bad(1), bad(2), ai(call("list_tables", {}, "ok")), bad(3), bad(4), ai(text="end")
     )
     result = env.investigator(model, max_consecutive_tool_errors=3).run("t", run_id=RUN)
-    assert result.stop_reason is StopReason.FINAL_ANSWER and result.tool_errors == 4
+    assert result.stop_reason is StopReason.NO_FINDING and result.tool_errors == 4
 
 
 def test_illegal_tool_call_is_rejected_and_the_model_recovers(env: Env) -> None:
@@ -113,7 +114,7 @@ def test_illegal_tool_call_is_rejected_and_the_model_recovers(env: Env) -> None:
         ai(text="recovered"),
     )
     result = env.investigator(model).run("t", run_id=RUN)
-    assert result.stop_reason is StopReason.FINAL_ANSWER and result.tool_errors == 2
+    assert result.stop_reason is StopReason.NO_FINDING and result.tool_errors == 2
 
     third_call = model.seen[2]
     errs = [json.loads(str(m.content)) for m in third_call if isinstance(m, ToolMessage)]
@@ -138,7 +139,7 @@ def test_malformed_tool_call_gets_an_error_message_not_a_protocol_violation(env:
     )
     model = script_model(bad, ai(text="ok"))
     result = env.investigator(model).run("t", run_id=RUN)
-    assert result.tool_errors == 1 and result.stop_reason is StopReason.FINAL_ANSWER
+    assert result.tool_errors == 1 and result.stop_reason is StopReason.NO_FINDING
     [msg] = [m for m in model.seen[1] if isinstance(m, ToolMessage)]
     assert msg.tool_call_id == "bad1" and msg.status == "error"
     assert json.loads(str(msg.content))["code"] == "invalid_arguments"
@@ -237,7 +238,13 @@ def test_replayed_record_finding_call_is_stored_once(env: Env) -> None:
 
 def test_old_tool_results_are_compacted_in_the_loop(env: Env) -> None:
     model = script_model(*[ai(call("list_tables", {}, f"c{i}")) for i in range(4)], ai(text="end"))
-    inv = env.investigator(model, compaction_budget_tokens=60, keep_last_messages=2, max_steps=10)
+    inv = env.investigator(
+        model,
+        compaction_budget_tokens=60,
+        keep_last_messages=2,
+        max_steps=10,
+        compaction_enforce_budget=False,  # the verbatim tail may exceed the budget
+    )
     out = inv.graph.invoke(
         {"messages": ["task"]},
         {"configurable": {"thread_id": RUN}},
@@ -282,3 +289,24 @@ def test_context_built_event_is_emitted_when_history_is_compacted(env: Env) -> N
     assert built and all(p["source"] == "history" and p["agent"] for p in built)
     assert built[-1]["budget"] == 60 and built[-1]["original_tokens"] > 0
     assert "tool_messages" in built[-1]["compacted"] and built[-1]["digested_tool_calls"]
+
+
+def test_the_history_budget_holds_even_when_the_verbatim_tail_is_large(env: Env) -> None:
+    """Regression: an event read `8284/6000 tokens, 0 truncated`: the last messages were kept
+    verbatim whatever their size, so the history never fit the budget it was reported against."""
+    model = script_model(*[ai(call("list_tables", {}, f"c{i}")) for i in range(6)], ai(text="end"))
+    # a verbatim tail of 6 messages is far over this budget
+    inv = env.investigator(model, compaction_budget_tokens=100, keep_last_messages=6, max_steps=10)
+    inv.graph.invoke({"messages": ["task"]}, {"configurable": {"thread_id": RUN}})
+    built = [
+        e.payload
+        for e in env.sink.list_events(RUN)
+        if isinstance(e.payload, dict) and e.payload.get("kind") == "context_built"
+    ]
+    assert built
+    for p in built:
+        assert p["total_tokens"] <= p["budget"] == 100 and p["over_budget"] is False
+        assert p["truncated"]  # something was cut, and the event says so
+    assert any(p["forced_digests"] for p in built)
+    for sent in model.seen:  # what the model got was bounded too
+        assert estimate_tokens([m for m in sent if not isinstance(m, SystemMessage)]) <= 100

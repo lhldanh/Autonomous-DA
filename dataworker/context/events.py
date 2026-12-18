@@ -32,7 +32,13 @@ def context_built_payload(
 
 def history_context_payload(stats: Any, *, agent: str) -> dict[str, Any]:
     """``context_built`` payload of a message-history compaction (``CompactionStats`` of
-    ``investigator.compaction``, duck-typed): tokens before and after, what became a digest."""
+    ``investigator.compaction``, duck-typed): tokens before and after, what became a digest.
+    ``total_tokens`` is what is sent after compaction and ``budget`` the limit it is held to;
+    ``over_budget`` says it still exceeds it (only the task / brief and pinned messages are
+    never rewritten), ``forced_*`` which digests were needed only because of that limit."""
+    compacted = ["tool_messages"] * bool(stats.digested_tool) + ["ai_messages"] * bool(
+        stats.digested_ai
+    )
     return {
         "kind": EVENT_KIND_CONTEXT_BUILT,
         "agent": agent,
@@ -41,8 +47,11 @@ def history_context_payload(stats: Any, *, agent: str) -> dict[str, Any]:
         "total_tokens": stats.tokens_after,
         "original_tokens": stats.tokens_before,
         "kept_verbatim_messages": stats.kept_verbatim,
-        "compacted": ["tool_messages"] * bool(stats.digested_tool)
-        + ["ai_messages"] * bool(stats.digested_ai),
+        "compacted": compacted,
+        "truncated": compacted,
+        "over_budget": bool(stats.tokens_after > stats.budget_tokens),
+        "forced_digests": len(getattr(stats, "forced_tool", ()))
+        + len(getattr(stats, "forced_ai", ())),
         "dropped": [],
         "excluded": [],
         "digested_tool_calls": list(stats.digested_tool),

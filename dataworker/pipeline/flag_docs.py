@@ -339,6 +339,12 @@ EVENTS: tuple[EventDoc, ...] = (
         "detector, rung, evidence, tool, pattern, narrowed_tools",
     ),
     _e(
+        "dataworker.investigator.state:EVENT_FINALIZE_NUDGE",
+        TR,
+        "investigator/graph.py",
+        "agent, step",
+    ),
+    _e(
         "dataworker.investigator.scratchpad:EVENT_SCRATCHPAD_NOTE",
         TR,
         "investigator/scratchpad.py tools",

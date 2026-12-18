@@ -179,3 +179,69 @@ def test_stats_report_nothing_changed_when_under_budget() -> None:
     msgs = _chatty(2)
     out, stats = compact_messages_with_stats(msgs, budget_tokens=10**6, keep_last=2)
     assert out == msgs and not stats.changed and stats.tokens_before == stats.tokens_after
+
+
+# -- the budget bounds the whole history (enforce_budget) -----------------------------------------
+
+
+def _big_tool(i: int, chars: int = 4_000) -> ToolMessage:
+    body = {"ok": True, "data": {"summary": {"row_count": 9}, "head": "y" * chars}}
+    body["artifact_ids"] = [f"art-{i}"]
+    return ToolMessage(
+        content=json.dumps(body), tool_call_id=f"c{i}", name="materialize_rollup", id=f"t{i}"
+    )
+
+
+def _big_convo(n: int) -> list[BaseMessage]:
+    out: list[BaseMessage] = [HumanMessage("task", id="h")]
+    for i in range(n):
+        call = {"name": "materialize_rollup", "args": {}, "id": f"c{i}", "type": "tool_call"}
+        out += [AIMessage("", id=f"a{i}", tool_calls=[call]), _big_tool(i)]
+    return out
+
+
+def test_the_verbatim_tail_alone_can_exceed_the_budget_without_enforcement() -> None:
+    msgs = _big_convo(4)  # the last 6 messages (3 turns) hold ~3000 tokens of results
+    _, stats = compact_messages_with_stats(msgs, budget_tokens=1_500, keep_last=6)
+    assert stats.tokens_after > 1_500 and stats.over_budget and stats.forced_tool == ()
+
+
+def test_enforcement_digests_the_tail_oldest_first_and_keeps_the_latest_turn() -> None:
+    msgs = _big_convo(4)
+    out, stats = compact_messages_with_stats(
+        msgs, budget_tokens=1_500, keep_last=6, enforce_budget=True
+    )
+    assert stats.tokens_after <= 1_500 and not stats.over_budget
+    assert stats.forced_tool  # logged: which results were digested only to hold the budget
+    assert out[-1] is msgs[-1]  # the latest turn is still verbatim
+    assert str(out[-3].content).startswith("[digest]")  # an earlier turn of the tail is not
+    assert "art-" in str(out[-3].content)  # the artifact id survives the digest
+    assert [m.id for m in out] == [m.id for m in msgs]  # pairing untouched
+
+
+def test_enforcement_digests_the_latest_turn_only_as_a_last_resort_largest_first() -> None:
+    msgs = _big_convo(2)
+    out, stats = compact_messages_with_stats(
+        msgs, budget_tokens=100, keep_last=4, enforce_budget=True
+    )
+    assert all(str(m.content).startswith("[digest]") for m in out if isinstance(m, ToolMessage))
+    assert stats.tokens_after <= 100 and out[0] is msgs[0]  # the task message is never touched
+
+
+def test_over_budget_is_reported_when_only_the_task_is_left_to_cut() -> None:
+    msgs: list[BaseMessage] = [HumanMessage("t" * 4_000, id="h"), *_big_convo(1)[1:]]
+    _, stats = compact_messages_with_stats(
+        msgs, budget_tokens=500, keep_last=2, enforce_budget=True
+    )
+    assert stats.over_budget
+
+
+def test_event_payload_says_used_over_budget_and_what_was_cut() -> None:
+    from dataworker.context.events import history_context_payload
+
+    _, stats = compact_messages_with_stats(
+        _big_convo(4), budget_tokens=1_500, keep_last=6, enforce_budget=True
+    )
+    p = history_context_payload(stats, agent="investigator")
+    assert p["total_tokens"] == stats.tokens_after <= p["budget"] == 1_500
+    assert p["over_budget"] is False and p["truncated"] and p["forced_digests"] > 0

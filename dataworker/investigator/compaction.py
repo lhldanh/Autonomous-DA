@@ -127,10 +127,20 @@ class CompactionStats:
     kept_verbatim: int  # messages in the tail that were never touched
     digested_tool: tuple[str, ...] = ()  # tool_call_ids whose result became a digest
     digested_ai: tuple[str, ...] = ()  # message ids of collapsed assistant messages
+    # Digested only because the history was still over budget with the verbatim tail in it
+    # (`enforce_budget`): tool_call_ids and message ids, a subset of the two lists above.
+    forced_tool: tuple[str, ...] = ()
+    forced_ai: tuple[str, ...] = ()
 
     @property
     def changed(self) -> bool:
         return bool(self.digested_tool or self.digested_ai)
+
+    @property
+    def over_budget(self) -> bool:
+        """Still over budget after everything compaction may touch (the first message, the task
+        or brief, and pinned messages are never rewritten)."""
+        return self.tokens_after > self.budget_tokens
 
 
 def _tail_start(msgs: Sequence[BaseMessage], keep_last: int, keep_last_turns: int | None) -> int:
@@ -154,7 +164,13 @@ def compact_messages_with_stats(
     keep_last: int,
     keep_last_turns: int | None = None,
     count_tokens: TokenCounter = estimate_tokens,
+    enforce_budget: bool = False,
 ) -> tuple[list[BaseMessage], CompactionStats]:
+    """``enforce_budget`` makes the budget a bound on the whole history: when digesting
+    everything older than the verbatim tail is not enough, the tail's own tool results and
+    assistant messages are digested too (oldest first), except the latest turn (the last
+    assistant message and its tool results), which is digested only as a last resort, largest
+    result first. Without it the tail is always kept verbatim and may exceed the budget."""
     out = list(messages)
     before = count_tokens(out)
     cutoff = _tail_start(out, keep_last, keep_last_turns)
@@ -183,10 +199,74 @@ def compact_messages_with_stats(
                 ais.append(m.id or str(i))
                 if count_tokens(out) <= budget_tokens:
                     break
+    forced_tools: list[str] = []
+    forced_ais: list[str] = []
+    if enforce_budget and count_tokens(out) > budget_tokens:
+        _enforce(out, cutoff, budget_tokens, count_tokens, forced_tools, forced_ais)
+    tools += forced_tools
+    ais += forced_ais
+    untouched = sum(1 for a, b in zip(out[cutoff:], messages[cutoff:], strict=True) if a is b)
     stats = CompactionStats(
-        before, count_tokens(out), budget_tokens, len(out) - cutoff, tuple(tools), tuple(ais)
+        before,
+        count_tokens(out),
+        budget_tokens,
+        untouched,
+        tuple(tools),
+        tuple(ais),
+        tuple(forced_tools),
+        tuple(forced_ais),
     )
     return out, stats
+
+
+def _enforce(
+    out: list[BaseMessage],
+    cutoff: int,
+    budget_tokens: int,
+    count_tokens: TokenCounter,
+    forced_tools: list[str],
+    forced_ais: list[str],
+) -> None:
+    """Digest the verbatim tail until the history fits (see ``enforce_budget``). In place."""
+    last_ai = max((i for i, m in enumerate(out) if isinstance(m, AIMessage)), default=len(out))
+
+    def fits() -> bool:
+        return count_tokens(out) <= budget_tokens
+
+    def tool_digest(i: int) -> None:
+        m = out[i]
+        assert isinstance(m, ToolMessage)
+        out[i] = m.model_copy(update={"content": digest_tool_message(m)})
+        forced_tools.append(m.tool_call_id)
+
+    # 1. tool results of earlier turns of the tail, oldest first
+    for i in range(cutoff, last_ai):
+        m = out[i]
+        if isinstance(m, ToolMessage) and not _is_digest(m):
+            tool_digest(i)
+            if fits():
+                return
+    # 2. assistant messages of earlier turns of the tail
+    for i in range(cutoff, last_ai):
+        m = out[i]
+        if isinstance(m, AIMessage) and not _is_digest(m):
+            small = collapse_ai_message(m)
+            if count_tokens([small]) >= count_tokens([m]):
+                continue
+            out[i] = small
+            forced_ais.append(m.id or str(i))
+            if fits():
+                return
+    # 3. last resort: the results of the latest turn, the largest first
+    latest = [
+        i
+        for i in range(max(last_ai, cutoff), len(out))
+        if isinstance(out[i], ToolMessage) and not _is_digest(out[i])
+    ]
+    for i in sorted(latest, key=lambda j: count_tokens([out[j]]), reverse=True):
+        tool_digest(i)
+        if fits():
+            return
 
 
 def compact_messages(

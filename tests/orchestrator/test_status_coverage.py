@@ -21,7 +21,7 @@ def test_every_stop_reason_maps_to_an_agent_status() -> None:
             AgentStatus.SUCCEEDED
             if reason is StopReason.FINAL_ANSWER
             else AgentStatus.FAILED
-            if reason is StopReason.TOOL_ERRORS
+            if reason in (StopReason.TOOL_ERRORS, StopReason.NO_FINDING)
             else AgentStatus.BUDGET_EXHAUSTED
         )
         assert status_for(res) is expected, reason

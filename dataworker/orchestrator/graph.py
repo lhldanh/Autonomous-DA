@@ -19,6 +19,7 @@ from dataworker.orchestrator.budget import BudgetConfig, BudgetTracker
 from dataworker.orchestrator.nodes import Node, OrchestratorNodes
 from dataworker.orchestrator.phases import START_PHASE, TRANSITIONS, Phase
 from dataworker.orchestrator.routing import decide_next
+from dataworker.orchestrator.serde import checkpoint_serde
 from dataworker.orchestrator.state import (
     MAX_TEXT,
     GraphState,
@@ -169,7 +170,7 @@ def build_graph(
         {Phase.UNDERSTAND.value: Phase.UNDERSTAND.value, Phase.EXECUTE.value: Phase.EXECUTE.value},
     )
 
-    compiled = g.compile(checkpointer=checkpointer or InMemorySaver())
+    compiled = g.compile(checkpointer=checkpointer or InMemorySaver(serde=checkpoint_serde()))
     return compiled.with_config(recursion_limit=budgets.max_steps + _RECURSION_HEADROOM)
 
 

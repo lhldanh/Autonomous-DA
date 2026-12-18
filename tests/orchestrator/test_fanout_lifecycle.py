@@ -369,3 +369,50 @@ def test_each_investigator_gets_its_own_timeout_share() -> None:
         e.payload for e in h.sink.list_events(RUN) if e.payload.get("kind") == "fan_out_started"
     ]
     assert started and started[0]["timeout_s"] <= 40.0
+
+
+# -- an investigator that ends without recording a finding ---------------------------------------
+def no_finding_runner(brief: InvestigatorBrief, ctx: AgentContext) -> InvestigatorResult:
+    return InvestigatorResult(
+        stop_reason=StopReason.NO_FINDING,
+        steps=3,
+        tokens_used=80,
+        final_answer="I looked at the metric definitions.",
+        prompt_version="test",
+    )
+
+
+def test_a_stop_with_no_finding_is_a_failed_step_with_an_inconclusive_finding() -> None:
+    h = Harness(("s1",), no_finding_runner)
+    state = h.state()
+    h.fan.execute(state)
+    tree = h.plans.get_current(RUN)
+    assert tree is not None
+    step = next(s for s in tree.steps if s.id == "s1")
+    assert step.status is StepStatus.FAILED
+    assert step.caveat == "investigator ended without recording a finding"
+    [syn] = [f for f in h.ledger.list(RUN) if f.agent == SYNTHETIC_AGENT]
+    assert syn.status == "inconclusive" and syn.step_id == "s1"
+    assert syn.caveat == "investigator ended without recording a finding"
+    assert syn.claim == "step s1 inconclusive: investigator ended without recording a finding"
+    finished = [
+        e.payload
+        for e in h.sink.list_events(RUN)
+        if e.payload.get("kind") == "investigator_finished"
+    ]
+    assert [p["status"] for p in finished] == ["failed"] and finished[0]["findings"] == 0
+
+
+def test_the_replan_after_no_finding_says_what_happened_not_finding_rejected() -> None:
+    h = Harness(("s1",), no_finding_runner, policy=ReplanPolicy(max_step_attempts=1))
+    state = h.state()
+    h.fan.execute(state)
+    # the real verifier has nothing to check and nothing to re-run: it asks for a replan
+    out = verify_of(h, lambda _s: NodeResult(verdict=Verdict.REPLAN))(state)
+    assert out.verdict is Verdict.REPLAN
+    decision = h.fan.replan_decision(state)
+    assert decision is not None and decision.trigger.value == "step_failed"
+    assert "rejected" not in decision.reason
+    assert "s1: investigator ended without recording a finding" in decision.reason
+    assert decision.affected_step_ids == ["s1"] and decision.keep_findings
+    assert trigger_events(h) == ["step_failed"]
