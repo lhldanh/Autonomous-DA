@@ -31,7 +31,8 @@ they rest on, what is not established, and a confidence. Flag off, the report is
    (`supported`, `refuted`, `inconclusive`; an `open` one is derived from its steps' findings) and
    the plan steps that failed, were rejected or never ran.
 2. **Model** (`dataworker/synthesis/`). `Synthesizer` makes one call (caller `synthesizer`, the
-   orchestrator tier of `llm/tiers.py`, counted by the cost meter and `llm_call` events like any
+   orchestrator tier of `llm/tiers.py` (usage is counted there), with its own `LLM_MODEL_SYNTHESIZER`, else `LLM_MODEL_ORCHESTRATOR`,
+   else `LLM_MODEL`; counted by the cost meter and `llm_call` events like any
    other caller) and expects JSON: `answer`, `key_points` (`text`, `finding_ids`), `limits`,
    `confidence`. An invalid reply gets one repair turn. The prompt (`synthesis-v1`) allows only
    what the findings say: no new numbers or entities, say so when the question is only partly

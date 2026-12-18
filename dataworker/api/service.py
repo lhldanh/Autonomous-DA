@@ -163,24 +163,43 @@ class RunService:
             return "paused"
         return run.status.value  # type: ignore[return-value]
 
+    @staticmethod
+    def _budgets(events: list[EventRecord], state: Any | None) -> BudgetsUsed | None:
+        """Budgets used: the persisted events (survive a restart) merged with the graph state.
+
+        Each counter is the larger of the two, so it never drops after a restart or while a
+        resumed run's checkpoint catches up. `None` only for a run with no events at all.
+        """
+        if not events and state is None:
+            return None
+        tokens = sum(
+            (e.input_tokens or 0) + (e.output_tokens or 0)
+            for e in events
+            if e.event_type is EventType.LLM_CALL
+        )
+        steps = sum(1 for e in events if e.event_type is EventType.NODE_START)
+        elapsed = (events[-1].ts - events[0].ts).total_seconds() if events else 0.0
+        return BudgetsUsed(
+            steps=max(steps, getattr(state, "steps", 0)),
+            tokens=max(tokens, getattr(state, "tokens", 0)),
+            elapsed_s=max(elapsed, getattr(state, "elapsed_s", 0.0)),
+            retries_total=getattr(state, "retries_total", 0),
+        )
+
     def view(self, run: AnalysisRun) -> RunView:
         events = self.events_after(run.id)
         status = self.api_status(run, events)
         pipe = self._cached(run.id)
-        budgets = report = report_kind = None
+        report = report_kind = None
+        state_budget = None
         if pipe is not None:
             try:
                 state = pipe.state()
-                u = state.budget
-                budgets = BudgetsUsed(
-                    steps=u.steps,
-                    tokens=u.tokens,
-                    elapsed_s=u.elapsed_s,
-                    retries_total=u.retries_total,
-                )
+                state_budget = state.budget
                 report, report_kind = state.report, state.report_kind
             except Exception:
                 log.debug("no graph state for %s", run.id, exc_info=True)
+        budgets = self._budgets(events, state_budget)
         if report is None and run.status in FINISHED:
             for e in reversed(events):
                 if e.payload.get("kind") == "final_report":

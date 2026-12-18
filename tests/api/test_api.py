@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import json
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from fastapi.testclient import TestClient
@@ -46,6 +46,16 @@ def sse_frames(client: TestClient, url: str, headers: dict[str, str] | None = No
                     events.append(data)
                     ids.append(eid or "")
     return events, end, ids
+
+
+def test_budgets_used_survives_restart(env: Env):
+    client = env.client()
+    run_id = post_run(client).json()["run_id"]
+    before = client.get(f"/runs/{run_id}").json()["budgets_used"]
+    cast(Any, client.app).state.service._pipelines.clear()  # a restart: no cached pipeline
+    after = client.get(f"/runs/{run_id}").json()["budgets_used"]
+    assert after is not None and after["steps"] >= before["steps"] > 0
+    assert after["tokens"] >= before["tokens"]
 
 
 # --- happy path -----------------------------------------------------------------------------

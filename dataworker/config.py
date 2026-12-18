@@ -18,6 +18,7 @@ class Settings(BaseSettings):
     llm_model_verifier: str | None = None
     llm_model_investigator: str | None = None
     llm_model_planner: str | None = None
+    llm_model_synthesizer: str | None = None  # unset: the orchestrator tier, then LLM_MODEL
     # JSON `{"model": [usd_per_1m_input, usd_per_1m_output]}`; overrides the built-in price table.
     llm_prices: str | None = None
     llm_api_key: SecretStr | None = None

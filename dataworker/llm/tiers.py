@@ -1,7 +1,8 @@
 """Model tiers: which OpenAI model each caller runs on, and what a run's calls cost.
 
 ``LLM_MODEL_<TIER>`` (orchestrator, verifier, investigator, planner) each fall back to
-``LLM_MODEL``, so with no tier variable set every caller gets the one default model.
+``LLM_MODEL``; ``LLM_MODEL_SYNTHESIZER`` (caller ``synthesizer``) falls back to the orchestrator
+tier, then ``LLM_MODEL``. So with no tier variable set every caller gets the one default model.
 Prices come from a small built-in table (USD per 1M tokens) that ``LLM_PRICES`` extends; a
 model without a price has no cost (``None``), never a guess.
 """
@@ -60,6 +61,7 @@ class ModelTiers:
     verifier: str | None = None
     investigator: str | None = None
     planner: str | None = None
+    synthesizer: str | None = None
 
     @classmethod
     def from_settings(cls, settings: Settings) -> ModelTiers:
@@ -69,12 +71,16 @@ class ModelTiers:
             verifier=settings.llm_model_verifier or None,
             investigator=settings.llm_model_investigator or None,
             planner=settings.llm_model_planner or None,
+            synthesizer=settings.llm_model_synthesizer or None,
         )
 
     def model_for_tier(self, tier: str) -> str | None:
         return (getattr(self, tier, None) if tier in TIERS else None) or self.default
 
     def model_for(self, caller: str) -> str | None:
+        # Own model variable; still accounted (usage, cost) in the orchestrator tier.
+        if caller.lower().split(".", 1)[0] == "synthesizer" and self.synthesizer:
+            return self.synthesizer
         return self.model_for_tier(tier_for_caller(caller))
 
 
