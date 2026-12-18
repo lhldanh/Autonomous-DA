@@ -9,7 +9,7 @@ Suite: 26 injected faults (11 categories), 65 benign perturbations, 9 unperturbe
 | config | detection (TP) | FP on benign | FP on clean | repair of flagged | repair end-to-end |
 |---|---|---|---|---|---|
 | `none` | 0/26 = 0% [0%, 13%] | 0/65 = 0% [0%, 6%] | 0/9 = 0% [0%, 30%] | n/a | 0/26 = 0% [0%, 13%] |
-| `l1_legacy` | 8/26 = 31% [17%, 50%] | 2/65 = 3% [1%, 11%] | 0/9 = 0% [0%, 30%] | 8/8 = 100% [68%, 100%] | 8/26 = 31% [17%, 50%] |
+| `l1_legacy` | 7/26 = 27% [14%, 46%] | 2/65 = 3% [1%, 11%] | 0/9 = 0% [0%, 30%] | 7/7 = 100% [65%, 100%] | 7/26 = 27% [14%, 46%] |
 | `l1` | 14/26 = 54% [35%, 71%] | 2/65 = 3% [1%, 11%] | 0/9 = 0% [0%, 30%] | 14/14 = 100% [78%, 100%] | 14/26 = 54% [35%, 71%] |
 | `l1+l3` | 16/26 = 62% [43%, 78%] | 2/65 = 3% [1%, 11%] | 0/9 = 0% [0%, 30%] | 16/16 = 100% [81%, 100%] | 16/26 = 62% [43%, 78%] |
 | `l1+l3+l2` | 20/26 = 77% [58%, 89%] | 3/65 = 5% [2%, 13%] | 0/9 = 0% [0%, 30%] | 20/20 = 100% [84%, 100%] | 20/26 = 77% [58%, 89%] |
@@ -23,8 +23,8 @@ What each step adds on top of the previous configuration. `gain` = faults newly 
 
 | step | gain | solo | overlap | dFP benign | dFP clean | newly caught |
 |---|---|---|---|---|---|---|
-| L1 (original 7 checks) | 8/26 = 31% [17%, 50%] | 8/26 = 31% [17%, 50%] | 0 | +2 | +0 | `evidence_from_other_run`, `finding_without_evidence`, `fraction_labeled_percent`, `off_by_one_date`, `percent_scale_x100`, `rowlevel_join_fanout`, `stale_artifact`, `timezone_shift` |
-| + new L1 checks | 6/26 = 23% [11%, 42%] | 14/26 = 54% [35%, 71%] | 8 | +0 | +0 | `claim_number_altered`, `direction_flipped_prose`, `distinct_dropped`, `duplicate_rows`, `truncated_by_limit`, `wrong_denominator_gt1` |
+| L1 (original 7 checks) | 7/26 = 27% [14%, 46%] | 7/26 = 27% [14%, 46%] | 0 | +2 | +0 | `evidence_from_other_run`, `finding_without_evidence`, `fraction_labeled_percent`, `off_by_one_date`, `rowlevel_join_fanout`, `stale_artifact`, `timezone_shift` |
+| + new L1 checks | 7/26 = 27% [14%, 46%] | 14/26 = 54% [35%, 71%] | 7 | +0 | +0 | `claim_number_altered`, `direction_flipped_prose`, `distinct_dropped`, `duplicate_rows`, `percent_scale_x100`, `truncated_by_limit`, `wrong_denominator_gt1` |
 | + L3 report audit | 2/26 = 8% [2%, 24%] | 2/26 = 8% [2%, 24%] | 0 | +0 | +0 | `report_invented_claim`, `report_number_altered` |
 | + L2 critic (scripted) | 4/26 = 15% [6%, 34%] | 12/26 = 46% [29%, 65%] | 8 | +1 | +0 | `null_count_column`, `rounding_flips_conclusion`, `wrong_aggregate`, `wrong_join_fanout` |
 | + L2b verifier (scripted) | 3/26 = 12% [4%, 29%] | 7/26 = 27% [14%, 46%] | 4 | +0 | +0 | `unit_cents_vs_units`, `wrong_denominator_subtle`, `wrong_grouping_grain` |
@@ -43,7 +43,7 @@ What each step adds on top of the previous configuration. `gain` = faults newly 
 | report | 0/2 | 0/2 | 0/2 | 2/2 | 2/2 | 2/2 |
 | time | 0/2 | 2/2 | 2/2 | 2/2 | 2/2 | 2/2 |
 | truncation | 0/1 | 0/1 | 1/1 | 1/1 | 1/1 | 1/1 |
-| units | 0/3 | 2/3 | 2/3 | 2/3 | 2/3 | 3/3 |
+| units | 0/3 | 1/3 | 2/3 | 2/3 | 2/3 | 3/3 |
 
 ## Per fault
 
@@ -57,7 +57,7 @@ What each step adds on top of the previous configuration. `gain` = faults newly 
 | `wrong_denominator_subtle` | ratio | - | - | - | - | yes |
 | `null_count_column` | nulls | - | - | - | yes | - |
 | `unit_cents_vs_units` | units | - | - | - | - | yes |
-| `percent_scale_x100` | units | yes | yes | - | yes | - |
+| `percent_scale_x100` | units | - | yes | - | yes | - |
 | `fraction_labeled_percent` | units | yes | yes | - | yes | yes |
 | `truncated_by_limit` | truncation | - | yes | - | - | - |
 | `stale_artifact` | provenance | yes | yes | - | - | - |
@@ -95,7 +95,7 @@ Faults no deterministic check flags; see `docs/verification-gaps.md` for the ana
 
 ## Before / after the new L1 checks
 
-Detected by `l1` but not `l1_legacy`: `claim_number_altered`, `direction_flipped_prose`, `distinct_dropped`, `duplicate_rows`, `truncated_by_limit`, `wrong_denominator_gt1`. Benign false positives: `l1_legacy` 2, `l1` 2 (of 65); unperturbed: 0 and 0 (of 9).
+Detected by `l1` but not `l1_legacy`: `claim_number_altered`, `direction_flipped_prose`, `distinct_dropped`, `duplicate_rows`, `percent_scale_x100`, `truncated_by_limit`, `wrong_denominator_gt1`. Benign false positives: `l1_legacy` 2, `l1` 2 (of 65); unperturbed: 0 and 0 (of 9).
 
 Benign cases L1 flags (false positives, unchanged by the new checks): `benign.equivalent_sql.order_listing`, `benign.equivalent_sql.revenue_q1`.
 

@@ -169,12 +169,12 @@
         "l1_legacy"
       ],
       "detection": {
-        "k": 8,
+        "k": 7,
         "n": 26,
-        "rate": 0.3076923076923077,
+        "rate": 0.2692307692307692,
         "ci95": [
-          0.16501315595463764,
-          0.49988258322198365
+          0.13704448322018384,
+          0.46083040379176177
         ]
       },
       "false_positive": {
@@ -196,21 +196,21 @@
         ]
       },
       "repair_of_flagged": {
-        "k": 8,
-        "n": 8,
+        "k": 7,
+        "n": 7,
         "rate": 1.0,
         "ci95": [
-          0.67559243511612,
+          0.6456695649333127,
           1.0
         ]
       },
       "repair_end_to_end": {
-        "k": 8,
+        "k": 7,
         "n": 26,
-        "rate": 0.3076923076923077,
+        "rate": 0.2692307692307692,
         "ci95": [
-          0.16501315595463764,
-          0.49988258322198365
+          0.13704448322018384,
+          0.46083040379176177
         ]
       },
       "by_category": {
@@ -305,12 +305,12 @@
           ]
         },
         "units": {
-          "k": 2,
+          "k": 1,
           "n": 3,
-          "rate": 0.6666666666666666,
+          "rate": 0.3333333333333333,
           "ci95": [
-            0.20765960080204776,
-            0.9385080552796037
+            0.06149194472039626,
+            0.7923403991979521
           ]
         }
       },
@@ -319,7 +319,6 @@
         "finding_without_evidence",
         "fraction_labeled_percent",
         "off_by_one_date",
-        "percent_scale_x100",
         "rowlevel_join_fanout",
         "stale_artifact",
         "timezone_shift"
@@ -1048,27 +1047,26 @@
         "finding_without_evidence",
         "fraction_labeled_percent",
         "off_by_one_date",
-        "percent_scale_x100",
         "rowlevel_join_fanout",
         "stale_artifact",
         "timezone_shift"
       ],
       "gain": {
-        "k": 8,
+        "k": 7,
         "n": 26,
-        "rate": 0.3076923076923077,
+        "rate": 0.2692307692307692,
         "ci95": [
-          0.16501315595463764,
-          0.49988258322198365
+          0.13704448322018384,
+          0.46083040379176177
         ]
       },
       "solo": {
-        "k": 8,
+        "k": 7,
         "n": 26,
-        "rate": 0.3076923076923077,
+        "rate": 0.2692307692307692,
         "ci95": [
-          0.16501315595463764,
-          0.49988258322198365
+          0.13704448322018384,
+          0.46083040379176177
         ]
       },
       "overlap_with_earlier_layers": 0,
@@ -1083,16 +1081,17 @@
         "direction_flipped_prose",
         "distinct_dropped",
         "duplicate_rows",
+        "percent_scale_x100",
         "truncated_by_limit",
         "wrong_denominator_gt1"
       ],
       "gain": {
-        "k": 6,
+        "k": 7,
         "n": 26,
-        "rate": 0.23076923076923078,
+        "rate": 0.2692307692307692,
         "ci95": [
-          0.11033849405783294,
-          0.42051554078943687
+          0.13704448322018384,
+          0.46083040379176177
         ]
       },
       "solo": {
@@ -1104,7 +1103,7 @@
           0.7124414646960878
         ]
       },
-      "overlap_with_earlier_layers": 8,
+      "overlap_with_earlier_layers": 7,
       "delta_benign_fp": 0,
       "delta_clean_fp": 0
     },
@@ -1256,6 +1255,7 @@
     "direction_flipped_prose",
     "distinct_dropped",
     "duplicate_rows",
+    "percent_scale_x100",
     "truncated_by_limit",
     "wrong_denominator_gt1"
   ],
@@ -1518,12 +1518,12 @@
       "claim": "The cancellation rate in Q1 2017 was 937.5%.",
       "layers": {
         "l1_legacy": {
-          "flagged": true,
-          "detail": "numeric_sanity"
+          "flagged": false,
+          "detail": ""
         },
         "l1": {
           "flagged": true,
-          "detail": "numeric_sanity,ratio_bounds"
+          "detail": "ratio_bounds"
         },
         "l3": {
           "flagged": false,
