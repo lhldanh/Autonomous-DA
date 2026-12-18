@@ -22,10 +22,22 @@ class StopReason(enum.StrEnum):
     COST_BUDGET = "cost_budget"  # the run's dollars, or this investigator's share, are used up
     TOOL_ERRORS = "tool_errors"  # N consecutive failed tool calls
     STUCK = "stuck"  # the loop-breaker ladder ran out (`stuck_detection`): same moves, no progress
+    # the model stopped calling tools without ever recording a finding (not even an
+    # `inconclusive` one), also after the finalize nudge: no outcome, so not a success
+    NO_FINDING = "no_finding"
 
     @property
     def completed(self) -> bool:
         return self is StopReason.FINAL_ANSWER
+
+
+EVENT_FINALIZE_NUDGE = "finalize_nudge"
+NO_FINDING_CAVEAT = "investigator ended without recording a finding"
+FINALIZE_NUDGE = (
+    "You stopped without recording a finding. Record your finding now with record_finding: "
+    "status supported, refuted or inconclusive, with its caveats. If you could not reach one, "
+    "say in one sentence why."
+)
 
 
 class InvestigatorConfig(BaseModel):
@@ -38,11 +50,19 @@ class InvestigatorConfig(BaseModel):
     max_consecutive_tool_errors: int = Field(default=3, gt=0)
     # Compaction: once the message list is over the budget, older tool results become digests.
     compaction_budget_tokens: int = Field(default=6_000, gt=0)
+    # The budget bounds the whole history: when digesting what is older than the verbatim tail
+    # is not enough, the tail is digested too (the latest turn last). False: the tail is always
+    # kept verbatim and the history may exceed the budget.
+    compaction_enforce_budget: bool = True
     keep_last_messages: int = Field(default=6, ge=1)
     keep_last_turns: int | None = Field(
         default=None, ge=1, description="Verbatim tail in assistant turns; None uses messages."
     )
     max_task_chars: int = Field(default=4_000, gt=0)
+    # When the model stops calling tools with no finding recorded, give it one more turn (a
+    # user-role instruction, `FINALIZE_NUDGE`) to record one before the stop is accepted. Whatever
+    # it does, a stop with no finding ends as `StopReason.NO_FINDING`, never as a success.
+    finalize_nudge: bool = True
     # Data-reading tool calls (execute_sql, sample_table, count_rows_where, distinct_values) per
     # investigation; the gateway refuses the next one (`sql_call_limit`). None: no cap.
     max_sql_calls: int | None = Field(default=None, gt=0)

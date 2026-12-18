@@ -49,7 +49,7 @@ def _investigator(
         lambda config: env.runs.get(run_id_from_config(config)),  # like the pipeline: the run's
         sink=env.sink,
         phase=Phase.EXECUTE,
-        config=InvestigatorConfig(**cfg),
+        config=InvestigatorConfig(**{"finalize_nudge": False, **cfg}),
         checkpointer=saver,
         scratch_ledger=ledger if ledger is not None else env.ledger,
     )
@@ -197,13 +197,21 @@ def test_a_checkpoint_whose_findings_are_gone_starts_over(env: Env) -> None:
 def test_without_a_checkpointer_nothing_is_stored_and_a_rerun_starts_over(env: Env) -> None:
     first = script_model(ai(call("list_tables", {}, "c0")), Killed("killed"))
     inv = build_investigator(
-        first, env.gateway, env.ctx_for, sink=env.sink, config=InvestigatorConfig()
+        first,
+        env.gateway,
+        env.ctx_for,
+        sink=env.sink,
+        config=InvestigatorConfig(finalize_nudge=False),
     )
     with pytest.raises(Killed):
         inv.run("t", run_id=RUN, agent_run_id=AGENT)
     second = script_model(ai(text="from scratch"))
     again = build_investigator(
-        second, env.gateway, env.ctx_for, sink=env.sink, config=InvestigatorConfig()
+        second,
+        env.gateway,
+        env.ctx_for,
+        sink=env.sink,
+        config=InvestigatorConfig(finalize_nudge=False),
     )
     result = again.run("t", run_id=RUN, agent_run_id=AGENT)
     assert result.steps == 1 and [m.type for m in second.seen[0]] == ["system", "human"]

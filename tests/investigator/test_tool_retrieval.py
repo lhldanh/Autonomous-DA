@@ -17,7 +17,7 @@ def _build(env: Env, model, k: int | None):
         env.ctx_for,
         sink=env.sink,
         phase=Phase.EXECUTE,
-        config=InvestigatorConfig(),
+        config=InvestigatorConfig(finalize_nudge=False),
         tool_retrieval_k=k,
     )
 

@@ -130,6 +130,9 @@ class Env:
         cancel_check: Callable[[str], bool] | None = None,
         **cfg: Any,
     ) -> Investigator:
+        # Scripted models stop whenever their script ends: the finalize nudge (one more model
+        # turn, covered in test_finalize_nudge.py) is off here unless a test asks for it.
+        cfg.setdefault("finalize_nudge", False)
         return build_investigator(
             model,
             self.gateway,

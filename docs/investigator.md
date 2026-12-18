@@ -36,7 +36,8 @@ artifacts and the event log.
 
 | Reason | When | Default |
 |--------|------|---------|
-| `final_answer` | the model replied without a tool call | - |
+| `final_answer` | the model replied without a tool call, after recording at least one finding | - |
+| `no_finding` | the model replied without a tool call and never recorded a finding (not even `inconclusive`), also after one `finalize_nudge` turn; the step is `failed` with the caveat "investigator ended without recording a finding" and gets a synthetic `inconclusive` finding | - |
 | `tool_errors` | N consecutive failed tool calls (a success resets the count) | 3 |
 | `token_budget` | tokens used (in + out, from the provider's usage) reach the cap | 60 000 |
 | `cost_budget` | the run's dollars, or this investigator's share of them, are used up (only with `max_cost_usd`) | off |
@@ -98,6 +99,19 @@ tool messages older than the last `keep_last_messages` messages are replaced, ol
 only until it fits, by a one-line digest: `[digest] execute_sql ok: artifact=art-... rows=7`.
 The artifact id stays, so older evidence can still be cited. Message order and tool-call pairing
 are unchanged, the stored state is shrunk as well, and digesting is idempotent.
+
+With `compaction_enforce_budget` (default on) the budget bounds the whole history: if that is not
+enough, tool results and assistant messages of the verbatim tail are digested too (oldest first,
+the latest turn last, largest result first). The `context_built` event (`source: history`) reports
+`total_tokens` (sent, after compaction) against `budget`, `over_budget` (only the task / brief and
+pinned messages are never rewritten) and `forced_digests`.
+
+## Finalize nudge (`InvestigatorConfig.finalize_nudge`, default on)
+
+When the model stops calling tools while no finding is recorded, it gets one more turn with a
+user-role instruction (record the finding now: supported / refuted / inconclusive with caveats, or
+say why not) before the stop is accepted; a `finalize_nudge` event is logged. A stop with still no
+finding ends as `no_finding`.
 
 ## Scratchpad (`PIPELINE_SCRATCHPAD`, default off)
 

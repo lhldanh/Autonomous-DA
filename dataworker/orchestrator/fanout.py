@@ -86,6 +86,7 @@ from dataworker.planning.replan import (
     ReplanChoice,
     ReplanDecision,
     ReplanPolicy,
+    ReplanTrigger,
     SchemaNote,
     StepFailure,
     count_replans,
@@ -1149,7 +1150,8 @@ class FanOut:
         crashed, timed out or ran out of budget. It is not added to the graph state (nothing for
         the verifier to check); it keeps the step's outcome in the ledger, reflect and the
         hypothesis bookkeeping. Idempotent per agent run."""
-        text = _clip(f"step {t.step.id} inconclusive: investigator {reason}", MAX_CLAIM)
+        who = "" if reason.startswith("investigator ") else "investigator "
+        text = _clip(f"step {t.step.id} inconclusive: {who}{reason}", MAX_CLAIM)
         usage = (
             FindingUsage(tokens=result.tokens_used, steps=result.steps, sql_calls=result.sql_calls)
             if result is not None
@@ -1365,8 +1367,14 @@ class FanOut:
         return notes
 
     def _log_inner_replan(self, state: GraphState, tree: PlanTree) -> None:
-        """The verifier chose REPLAN: evaluate and log the trigger so the planner has its reason."""
+        """The verifier chose REPLAN: evaluate and log the trigger so the planner has its reason.
+
+        A REPLAN with no rejected step is not a rejected finding: it is the verifier finding
+        nothing to re-run (steps that failed or ended without a finding). The reason then names
+        those steps and their caveats, and the trigger is `step_failed`."""
         rejected = [s for s in tree.steps if s.status is StepStatus.REJECTED]
+        failed = [s for s in tree.steps if s.status is StepStatus.FAILED]
+        stalled = not rejected and bool(failed)
         why = "; ".join(f"{s.id}: {s.caveat or 'rejected'}" for s in rejected[:3])
         verdict = evaluate_replan(
             tree,
@@ -1376,9 +1384,21 @@ class FanOut:
             replans_done=count_replans(self.plans.list_revisions(self.run_id)),
             verdict=Verdict.REPLAN,
             rejected_step_ids=[s.id for s in rejected],
-            verdict_reason=why or "the verifier rejected a finding",
+            verdict_reason=why or "the verifier asked for a replan",
             schema_notes=self._schema_notes(),
         )
+        if (
+            stalled
+            and verdict.decision is not None
+            and verdict.decision.trigger is ReplanTrigger.FINDING_REJECTED
+        ):
+            detail = "; ".join(f"{s.id}: {s.caveat or 'failed'}" for s in failed[:3])
+            decision = ReplanDecision(
+                trigger=ReplanTrigger.STEP_FAILED,
+                reason=_clip(f"no usable finding from the executed steps ({detail})", 300),
+                affected_step_ids=[s.id for s in failed][:30],
+            )
+            verdict = verdict.model_copy(update={"decision": decision})
         if verdict.choice is ReplanChoice.REPLAN:  # the verdict itself stays the verifier's
             emit_replan_verdict(self.sink, self.run_id, verdict, rev=tree.rev)
             self._decision = verdict.decision

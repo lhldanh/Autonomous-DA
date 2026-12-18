@@ -271,6 +271,7 @@ CLI trace (`python -m dataworker.cli trace <run_id>`) and as a "Tool result" row
 | `orchestrator_stopped` | `tool_result` | `orchestrator/agent.py` | reason, turns, spawned, refusals, tokens, fallback, error |
 | `orchestrator_clarification` | `tool_result` | `orchestrator/session.py` | question, status, phase |
 | `investigator_stuck` | `tool_result` | `investigator/graph.py`, `investigator/stuck.py` | detector, rung, evidence, tool, pattern, narrowed_tools |
+| `finalize_nudge` | `tool_result` | `investigator/graph.py` | agent, step |
 | `scratchpad_note` | `tool_result` | `investigator/scratchpad.py`, `tools` | agent, note_kind, size, evicted, unverified, preview |
 | `tool_narrowing` | `tool_result` | `investigator/graph.py`, `tools/retrieval.py` | k, allowed, selected, retrieved, core, dropped, spec_tokens_before, spec_tokens_after |
 | `sql_cache_hit` | `tool_result` | `execution/executor.py` | coalesced, artifact_id, normalized_sql |

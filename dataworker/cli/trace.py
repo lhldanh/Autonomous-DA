@@ -119,6 +119,8 @@ def _context_built(p: dict[str, Any]) -> tuple[str, str]:
         f"context {p.get('agent', '?')}: {_num(p.get('total_tokens'))}/{_num(p.get('budget'))} "
         f"tokens, {n} truncated"
     )
+    if p.get("over_budget"):
+        detail += " (OVER BUDGET)"
     return detail, ""
 
 

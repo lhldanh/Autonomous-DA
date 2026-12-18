@@ -70,6 +70,8 @@ from dataworker.investigator.scratchpad import (
     event_payload,
 )
 from dataworker.investigator.state import (
+    EVENT_FINALIZE_NUDGE,
+    FINALIZE_NUDGE,
     InvestigatorConfig,
     InvestigatorResult,
     StopReason,
@@ -139,6 +141,8 @@ class InvestigatorState(TypedDict, total=False):
     # notes this agent run wrote in all.
     scratchpad: list[dict[str, Any]]
     scratchpad_total: int
+    # the finalize nudge was given (once per investigation)
+    finalize_nudged: bool
 
 
 def _invocation(config: RunnableConfig) -> int:
@@ -328,6 +332,7 @@ def build_investigator(
     )
     all_tools = to_structured_tools(gateway, agent, phase, ctx_for)
     bound = model.bind_tools(all_tools)
+    can_record = any(t.name == RECORD_FINDING for t in all_tools)  # else "no finding" is no defect
     retriever = ToolRetriever(gateway.visible_tools(agent, phase)) if tool_retrieval_k else None
     narrowed: dict[tuple[str, int, str], tuple[Any, set[str]]] = {}
 
@@ -434,8 +439,9 @@ def build_investigator(
             keep_last=cfg.keep_last_messages,
             keep_last_turns=cfg.keep_last_turns,
             count_tokens=count_tokens,
+            enforce_budget=cfg.compaction_enforce_budget,
         )
-        if stats.changed:
+        if stats.changed or stats.over_budget:
             with suppress(Exception):  # telemetry never breaks a run
                 sink.emit(
                     run_id_from_config(config),
@@ -470,7 +476,39 @@ def build_investigator(
         if state.get("stuck_narrow"):
             update["stuck_narrow"] = []  # the tools come back after this one turn
         if not (reply.tool_calls or reply.invalid_tool_calls):
-            update["stop_reason"] = StopReason.FINAL_ANSWER.value
+            if can_record and not state.get("findings"):
+                if (
+                    cfg.finalize_nudge
+                    and not state.get("finalize_nudged")
+                    and decide_stop(
+                        steps=update["steps"],
+                        tokens_used=update["tokens_used"],
+                        consecutive_errors=0,
+                        config=cfg,
+                    )
+                    is None
+                ):
+                    # no finding yet: one more turn to record one before the stop is accepted
+                    update["messages"] = [*replaced, reply, HumanMessage(FINALIZE_NUDGE)]
+                    update["finalize_nudged"] = True
+                    with suppress(Exception):  # telemetry never breaks a run
+                        run_id = run_id_from_config(config)
+                        sink.emit(
+                            run_id,
+                            EventType.TOOL_RESULT,
+                            node=MODEL_NODE,
+                            payload={
+                                "kind": EVENT_FINALIZE_NUDGE,
+                                "agent": agent,
+                                "step": update["steps"],
+                            },
+                            idempotency_key=f"{run_id}:{current_agent_run_id() or ''}:"
+                            f"inv{_invocation(config)}:{EVENT_FINALIZE_NUDGE}",
+                        )
+                    return update
+                update["stop_reason"] = StopReason.NO_FINDING.value
+            else:
+                update["stop_reason"] = StopReason.FINAL_ANSWER.value
             update["final_answer"] = _text(reply)
         return update
 
@@ -589,7 +627,14 @@ def build_investigator(
         return update
 
     def after_model(state: InvestigatorState) -> str:
-        return END if state.get("stop_reason") else TOOLS_NODE
+        if state.get("stop_reason"):
+            return END
+        # a reply with no tool calls that was not accepted as the end: the nudge is next
+        return (
+            MODEL_NODE
+            if isinstance(state.get("messages", [None])[-1], HumanMessage)
+            else TOOLS_NODE
+        )
 
     def after_tools(state: InvestigatorState) -> str:
         return END if state.get("stop_reason") else MODEL_NODE
@@ -607,7 +652,7 @@ def build_investigator(
     g.add_node(MODEL_NODE, wrap(MODEL_NODE, model_node))
     g.add_node(TOOLS_NODE, wrap(TOOLS_NODE, tools_node))
     g.add_edge(START, MODEL_NODE)
-    g.add_conditional_edges(MODEL_NODE, after_model, [TOOLS_NODE, END])
+    g.add_conditional_edges(MODEL_NODE, after_model, [TOOLS_NODE, MODEL_NODE, END])
     g.add_conditional_edges(TOOLS_NODE, after_tools, [MODEL_NODE, END])
     # checkpointer=False: never inherit the orchestrator's checkpointer when invoked from a node.
     # By default an investigation is short and is re-run from its start after a crash; its

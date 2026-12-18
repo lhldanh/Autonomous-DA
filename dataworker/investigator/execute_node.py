@@ -10,7 +10,7 @@ from __future__ import annotations
 from collections.abc import Callable
 
 from dataworker.investigator.graph import Investigator
-from dataworker.investigator.state import InvestigatorResult
+from dataworker.investigator.state import NO_FINDING_CAVEAT, InvestigatorResult, StopReason
 from dataworker.orchestrator.nodes import Node
 from dataworker.orchestrator.state import GraphState, NodeResult
 
@@ -35,10 +35,12 @@ def to_node_result(state: GraphState, result: InvestigatorResult) -> NodeResult:
     """Findings flow into ``GraphState.findings``; planned steps count as done only when the
     investigator finished cleanly with something recorded (the verifier decides what is good)."""
     errors: list[str] = []
-    if not result.stop_reason.completed:
+    if result.stop_reason is StopReason.NO_FINDING:
+        errors.append(NO_FINDING_CAVEAT)  # one clear reason: not "stopped early" plus "no findings"
+    elif not result.stop_reason.completed:
         detail = f" - {result.stuck_caveat}" if result.stuck_caveat else ""
         errors.append(f"investigator stopped early: {result.stop_reason.value}{detail}")
-    if not result.findings:
+    if not result.findings and result.stop_reason is not StopReason.NO_FINDING:
         errors.append("investigator recorded no findings")
     done = (
         [s for s in state.plan_step_ids if s not in state.done_step_ids]

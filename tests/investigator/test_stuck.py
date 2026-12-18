@@ -251,7 +251,7 @@ def test_an_investigator_that_changes_course_after_the_hint_finishes_normally(en
         ai(text="Answered differently."),
     )
     result = env.investigator(model, stuck_detection=True).run("t", run_id=RUN)
-    assert result.stop_reason is StopReason.FINAL_ANSWER and result.stuck_caveat is None
+    assert result.stop_reason is StopReason.NO_FINDING and result.stuck_caveat is None
     assert [e["rung"] for e in stuck_events(env)] == [1]
 
 
@@ -280,7 +280,7 @@ def test_a_repeated_error_loop_hints_before_the_error_cap(env: Env) -> None:
     )
     [event] = stuck_events(env)
     assert event["detector"] == st.DETECTOR_ERRORS and event["rung"] == 1
-    assert result.stop_reason is StopReason.FINAL_ANSWER
+    assert result.stop_reason is StopReason.NO_FINDING  # it stopped for good, with no finding
 
 
 def test_hard_caps_win_over_the_ladder(env: Env) -> None:

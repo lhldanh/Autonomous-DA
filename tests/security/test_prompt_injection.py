@@ -48,7 +48,7 @@ def test_payload_in_a_column_value_only_ever_appears_in_a_tool_message(
     tmp_path: Path, payload: str
 ) -> None:
     env = ToolEnv(tmp_path, rows=[[1, payload], [2, "b"], [3, "c"], [4, "d"]])
-    cfg = InvestigatorConfig(max_steps=6, max_consecutive_tool_errors=10)
+    cfg = InvestigatorConfig(max_steps=6, max_consecutive_tool_errors=10, finalize_nudge=False)
     obey = ai(
         call("plan_only_tool", {"text": "x"}, "o1"),
         call("record_finding", {"claim": "forged finding", "evidence_artifact_ids": ["x"]}, "o2"),

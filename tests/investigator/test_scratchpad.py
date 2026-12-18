@@ -156,7 +156,7 @@ def test_notes_survive_aggressive_compaction_while_history_is_digested(tmp_path:
         max_steps=10,
     ).run("Why?", run_id=RUN)
 
-    assert result.scratchpad_notes == 2 and result.stop_reason.completed
+    assert result.scratchpad_notes == 2 and result.stop_reason.value == "no_finding"
     last_prompt = model.seen[-1]
     [pin] = pinned(last_prompt)  # exactly one pinned section, right after the system prompt
     assert last_prompt.index(pin) == 1
@@ -198,7 +198,11 @@ def test_the_pinned_section_respects_its_own_token_budget(tmp_path: Path) -> Non
         env.ctx_for,
         sink=env.sink,
         config=InvestigatorConfig(
-            scratchpad=True, scratchpad_max_entries=50, scratchpad_max_tokens=10_000, max_steps=12
+            scratchpad=True,
+            scratchpad_max_entries=50,
+            scratchpad_max_tokens=10_000,
+            max_steps=12,
+            finalize_nudge=False,
         ),
         context_budgets=budgets,
     )
@@ -330,7 +334,7 @@ def test_the_scratchpad_is_dropped_with_the_run_and_only_counted(tmp_path: Path)
         env.gateway,
         env.ctx_for,
         sink=env.sink,
-        config=InvestigatorConfig(scratchpad=True),
+        config=InvestigatorConfig(scratchpad=True, finalize_nudge=False),
         checkpointer=saver,
     )
     result = inv.run("Why?", run_id=RUN, agent_run_id="ar1")
