@@ -76,6 +76,7 @@ from dataworker.pipeline.report import (
     safe_evidence,
     summarize_result,
 )
+from dataworker.pipeline.retry_feedback import RetryFeedback
 from dataworker.pipeline.schema import render_connector_schema, render_table_list
 from dataworker.pipeline.synthesis import AnswerSection, build_answer
 from dataworker.planning import (
@@ -91,7 +92,7 @@ from dataworker.planning import (
 from dataworker.planning.critique import PlanCritiquer, is_cancellation
 from dataworker.planning.models import MAX_CAVEAT, PlanStep, render_for_prompt
 from dataworker.planning.prompts import MAX_PREVIOUS_PLAN_CHARS
-from dataworker.planning.replan import check_finding_rejected
+from dataworker.planning.replan import check_finding_rejected, dependents_of
 from dataworker.repair import RepairLoop, TaskContext, extract_sql
 from dataworker.synthesis import Synthesizer
 from dataworker.text2sql import (
@@ -190,6 +191,8 @@ class PipelineParts:
     synthesizer: Synthesizer | None = None  # PIPELINE_SYNTHESIS: the `## Answer` section
     cancel_check: Callable[[str], bool] | None = None  # a cancelled run is not synthesized
     context_budgets: ContextBudgets = DEFAULT_BUDGETS
+    # why verification rejected earlier results: read by the brief builder, written by verify
+    retry_feedback: RetryFeedback = field(default_factory=RetryFeedback)
     _full_schema: str | None = field(default=None, repr=False)
     _table_list: str | None = field(default=None, repr=False)
 
@@ -293,6 +296,8 @@ class PipelineNodes:
         self._verifier_outcomes: dict[str, str] = {}  # finding id -> confirmed | inconclusive | ...
         self._rejected_ids: set[str] = set()  # findings verification rejected, over all rounds
         self._rejected_now: dict[str, str] = {}  # step id -> reason, for this verify round
+        # finding id -> why the critic alone rejected it (L1 passed): unverified, not wrong
+        self._critic_only: dict[str, str] = {}
         finding_level = parts.verify_finding
         self._verify_node = make_verifier_node(
             run_id=parts.run_id,
@@ -421,8 +426,12 @@ class PipelineNodes:
                 return decision
         if self._rejected_now:
             why = "; ".join(f"{sid}: {r}" for sid, r in list(self._rejected_now.items())[:3])
+            tree = self.p.repo.get_current(self.p.run_id)
+            affected = list(self._rejected_now)
+            if tree is not None:  # steps waiting for a rejected parent go back with it
+                affected = dependents_of(tree, affected)
             return check_finding_rejected(
-                Verdict.REPLAN, list(self._rejected_now), f"verification rejected ({why})"
+                Verdict.REPLAN, affected, f"verification rejected ({why})"
             )
         tree = self.p.repo.get_current(self.p.run_id)
         failed = [s for s in tree.steps if s.status is StepStatus.FAILED] if tree else []
@@ -673,6 +682,7 @@ class PipelineNodes:
         by_artifact = {a: s for s in (tree.steps if tree else []) for a in s.artifact_ids}
 
         reasons: dict[str, str] = {}
+        rejected_by: dict[str, list[str]] = {}  # step id -> the findings rejected for it
         self._rejected_ids.update(
             v.finding_id for v in self._verifications if v.severity is Severity.FAIL
         )
@@ -689,6 +699,11 @@ class PipelineNodes:
                 msgs.append("critic: " + "; ".join(v.critic.verdict.reasons))
             if v.severity is Severity.FAIL:
                 reasons[step.id] = _clip("; ".join(msgs) or "rejected", 240)
+                rejected_by.setdefault(step.id, []).append(v.finding_id)
+                if v.critic is not None and v.refuted and not v.l1.failures:
+                    self._critic_only[v.finding_id] = _clip(
+                        "; ".join(v.critic.verdict.reasons), 240
+                    )
             else:
                 notes = [f"{r.name}: {r.message}" for r in v.l1.warnings]
                 if v.critic is not None:  # the critic's caveats travel with the step (report)
@@ -703,6 +718,8 @@ class PipelineNodes:
                 reasons.setdefault(
                     step.id, _clip("verifier: " + "; ".join(vf.verifier.reasons[:2]), 240)
                 )
+                rejected_by.setdefault(step.id, []).append(vf.finding_id)
+                self._critic_only.pop(vf.finding_id, None)  # a contradicted claim is no evidence
             elif (
                 step is not None
                 and vf.verifier is not None
@@ -717,6 +734,13 @@ class PipelineNodes:
                 self._note_warnings(step, [vf.verifier.reasons[0]])  # confirmed, with its caveat
         if reasons and any(vf.contradicted for vf in self._verified):
             verdict = Verdict.REPLAN  # a contradicted claim means the approach needs revising
+        repeated = self._record_rejections(reasons, rejected_by, tree) if tree else set()
+        if repeated and verdict is Verdict.RETRY_EXECUTE:
+            verdict = Verdict.REPLAN  # re-running would only repeat the same failing query
+            for sid in repeated:
+                reasons[sid] = _clip(
+                    f"the retry ran the identical rejected query ({reasons[sid]})", 240
+                )
 
         if verdict is Verdict.RETRY_EXECUTE:
             for sid, why in reasons.items():
@@ -750,11 +774,34 @@ class PipelineNodes:
                 "critic": p.critic is not None and p.verify_finding,
                 "verifier": p.verifier is not None and p.verify_finding,
                 "skipped_levels": self._skipped_levels(),
+                **({"repeated_sql": sorted(repeated)} if repeated else {}),
             },
         )
         if verdict is not result.verdict:
             return result.model_copy(update={"verdict": verdict})
         return result
+
+    def _record_rejections(
+        self, reasons: Mapping[str, str], findings: Mapping[str, Sequence[str]], tree: PlanTree
+    ) -> set[str]:
+        """Remember why each step was rejected and which queries produced the rejected results, for
+        the next brief. Returns the steps whose rejected result came from a query that was already
+        rejected for them: the retry changed nothing."""
+        p = self.p
+        repeated: set[str] = set()
+        for sid, why in reasons.items():
+            sql: list[str] = []
+            for fid in findings.get(sid, ()):
+                found = p.ledger.get(p.run_id, fid)
+                for aid in found.evidence_artifact_ids if found is not None else ():
+                    with contextlib.suppress(Exception):
+                        sql.append(p.store.read_provenance(aid).normalized_sql)
+            desc = ""
+            with contextlib.suppress(Exception):
+                desc = tree.step(sid).description
+            if p.retry_feedback.record(sid, desc, why, sql):
+                repeated.add(sid)
+        return repeated
 
     def _skipped_levels(self) -> list[str]:
         p = self.p
@@ -886,6 +933,7 @@ class PipelineNodes:
             run_id=p.run_id,
             rejected=self._rejected_ids,
             verifier_outcomes=self._verifier_outcomes,
+            unverified=self._critic_only,
             **kw,
         )
 

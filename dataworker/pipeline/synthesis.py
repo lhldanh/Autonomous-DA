@@ -58,6 +58,29 @@ def verified_findings(
     return [f for f in found if f.id not in dupes and f.id not in rejected]
 
 
+MAX_UNVERIFIED = 3
+
+
+def unverified_findings(
+    state: GraphState, ledger: FindingsLedger, run_id: str, unverified: Mapping[str, str]
+) -> list[Finding]:
+    """The newest critic-only rejected finding of each plan step (best effort, at most
+    `MAX_UNVERIFIED`): its figures passed every deterministic check, only the critic refused the
+    claim."""
+    found = [
+        f
+        for ref in state.findings
+        if ref.id in unverified and (f := ledger.get(run_id, ref.id)) is not None
+    ]
+    newest: dict[str, tuple[int, Finding]] = {}
+    for i, f in enumerate(found):
+        key = f.step_id or f.id
+        if key not in newest or (f.created_at, i) >= (newest[key][1].created_at, newest[key][0]):
+            newest[key] = (i, f)
+    ordered = sorted(newest.values(), key=lambda p: p[0])
+    return [f for _i, f in ordered][-MAX_UNVERIFIED:]
+
+
 def _figures(finding: Finding, store: ArtifactStore) -> tuple[str, tuple[float, ...], bool]:
     texts: list[str] = []
     numbers: list[float] = []
@@ -108,11 +131,38 @@ def collect_input(
     partial: bool,
     stop_reason: str | None,
     verifier_outcomes: Mapping[str, str] | None = None,
+    unverified: Mapping[str, str] | None = None,
 ) -> SynthesisInput:
     findings = verified_findings(state, ledger, run_id, rejected)
+    kept_unverified: dict[str, str] = {}
+    if partial and not findings and unverified:
+        # nothing was verified: keep the best evidence the critic alone refused, labelled as such
+        kept = unverified_findings(state, ledger, run_id, unverified)
+        kept_unverified = {f.id: unverified[f.id] for f in kept}
+        findings = kept
     facts = []
     for f in findings:
         figures, numbers, truncated = _figures(f, store)
+        if f.id in kept_unverified:
+            why = _one_line(kept_unverified[f.id], 160)
+            note = (
+                f"UNVERIFIED: the critic rejected this claim ({why}); its figures match the "
+                "evidence but it was not independently confirmed"
+            )
+            facts.append(
+                FindingFacts(
+                    f.id,
+                    f"Unverified: {f.claim}",
+                    f"{note}. {f.caveat}" if f.caveat else note,
+                    "low",
+                    "inconclusive",
+                    figures,
+                    numbers,
+                    truncated,
+                    "inconclusive",
+                )
+            )
+            continue
         facts.append(
             FindingFacts(
                 f.id,
@@ -134,8 +184,13 @@ def collect_input(
         gaps=tuple(gaps[:MAX_GAPS]),
         partial=partial,
         stop_reason=stop_reason,
-        rejected_ids=tuple(sorted(rejected)),
+        rejected_ids=tuple(sorted(set(rejected) - set(kept_unverified))),
     )
+
+
+def _one_line(text: str, limit: int) -> str:
+    text = " ".join(text.split())
+    return text if len(text) <= limit else text[: limit - 3] + "..."
 
 
 def _record(sink: EventSink, run_id: str, s: Synthesis) -> None:
@@ -190,6 +245,7 @@ def build_answer(
     partial: bool,
     stop_reason: str | None = None,
     verifier_outcomes: Mapping[str, str] | None = None,
+    unverified: Mapping[str, str] | None = None,
 ) -> AnswerSection:
     """The `## Answer` lines for the report (never raises)."""
     try:
@@ -203,6 +259,7 @@ def build_answer(
             partial=partial,
             stop_reason=stop_reason,
             verifier_outcomes=verifier_outcomes,
+            unverified=unverified,
         )
         result = synthesizer.synthesize(inp)
     except Exception as exc:  # assembling the input failed: summarize the findings in the state
@@ -220,4 +277,10 @@ def _from_state(
     return fallback_synthesis(inp, f"internal_error: {type(exc).__name__}: {str(exc)[:120]}")
 
 
-__all__ = ["AnswerSection", "build_answer", "collect_input", "verified_findings"]
+__all__ = [
+    "AnswerSection",
+    "build_answer",
+    "collect_input",
+    "unverified_findings",
+    "verified_findings",
+]

@@ -92,6 +92,7 @@ from dataworker.planning.replan import (
     SchemaNote,
     StepFailure,
     count_replans,
+    dependents_of,
     emit_replan_verdict,
     evaluate_replan,
     has_schema_tag,
@@ -1425,7 +1426,7 @@ class FanOut:
             usage=state.budget,
             replans_done=count_replans(self.plans.list_revisions(self.run_id)),
             verdict=Verdict.REPLAN,
-            rejected_step_ids=[s.id for s in rejected],
+            rejected_step_ids=dependents_of(tree, [s.id for s in rejected]),
             verdict_reason=why or "the verifier asked for a replan",
             schema_notes=self._schema_notes(),
         )

@@ -158,6 +158,23 @@ def check_finding_rejected(
     )
 
 
+def dependents_of(tree: PlanTree, step_ids: Sequence[str]) -> list[str]:
+    """`step_ids` plus every unfinished step that depends on one of them, directly or not, in plan
+    order. A step waiting for a rejected parent can never run (its dependency is not done), so a
+    replan must hand it back to the planner together with the parent."""
+    wanted = set(step_ids)
+    grew = True
+    while grew:
+        grew = False
+        for s in tree.steps:
+            if s.id in wanted or s.status is StepStatus.DONE:
+                continue
+            if any(d in wanted for d in s.depends_on):
+                wanted.add(s.id)
+                grew = True
+    return [s.id for s in tree.steps if s.id in wanted]
+
+
 def check_hypothesis_refuted(tree: PlanTree) -> ReplanDecision | None:
     """Refuted hypotheses and nothing left to test: the plan has run out of road.
 

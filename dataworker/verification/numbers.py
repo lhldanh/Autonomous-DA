@@ -70,6 +70,10 @@ _PARAMETER_PATTERNS: tuple[re.Pattern[str], ...] = tuple(
         r"\b(?:at\s+least|at\s+most|minimum\s+of|a\s+minimum\s+of|no\s+fewer\s+than|no\s+more\s+than)\s+\d[\d,]*(?!\d|,\d|\.\d|[\d,.]*\s?(?:%|percent\b|thousand\b|million\b|billion\b|k\b|mn?\b|bn?\b))",
         # "n >= 30", "n ≥ 100"
         r"\bn\s*(?:>=|\u2265|>)\s*\d[\d,]*",
+        # "F=137.42", "F(3, 3838.8) = 137.42", "t = -12.3", "chi-square = 12.5": a test statistic
+        # is the output of a stats tool run on the artifact's group summaries, not one of its cells
+        r"\b(?-i:[FtzHUWQ])(?:\s*\(\s*[\d.,\s]+\))?\s*(?:=|:)\s*[-\u2212]?\d[\d,]*(?:\.\d+)?(?:e[-+\u2212]?\d+)?",
+        r"(?:\bchi[-\s]?squared?|\bchi2|\u03c7\u00b2|\u03c72)\s*(?:\([^)]*\))?\s*(?:=|:)\s*\d[\d,]*(?:\.\d+)?",
     )
 )
 
@@ -102,8 +106,9 @@ def extract_numbers(
 ) -> list[ParsedNumber]:
     """Numbers in `text`, in order. Dates, ids (`f-12ab`, `art-..`), `Q2`, `1st` and (by default)
     bare four-digit years are not numbers for this purpose. With `skip_parameters`, neither are
-    the analysis parameters of `_PARAMETER_PATTERNS` ('95% CI', 'at the 5% level', 'alpha=0.05',
-    'p<0.05', 'top 10', 'last 6 months', 'at least 100 orders'): they are not claimed results."""
+    the analysis parameters and test statistics of `_PARAMETER_PATTERNS` ('95% CI', 'at the 5%
+    level', 'alpha=0.05', 'p<0.05', 'F=137.4', 'top 10', 'last 6 months', 'at least 100 orders'):
+    they are not claimed results."""
     masked = _mask(text, _ISO_DATE, _ID_TOKEN)
     if skip_parameters:
         masked = _mask(masked, *_PARAMETER_PATTERNS)

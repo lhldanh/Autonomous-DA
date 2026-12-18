@@ -252,7 +252,7 @@ CLI trace (`python -m dataworker.cli trace <run_id>`) and as a "Tool result" row
 | `pipeline_configured` | `tool_result` | `pipeline/build.py` | every PipelineConfig field |
 | `schema_explored` | `tool_result` | `pipeline/nodes.py` | tables |
 | `ambiguity_assumed` | `tool_result` | `pipeline/nodes.py` | notes |
-| `verified` | `tool_result` | `pipeline/nodes.py` | verdict, steps, rejected, empty_results, unreadable, critic, verifier, skipped_levels |
+| `verified` | `tool_result` | `pipeline/nodes.py` | verdict, steps, rejected, empty_results, unreadable, critic, verifier, skipped_levels, repeated_sql (only when a retry re-ran a rejected query) |
 | `verification_skipped` | `tool_result` | `pipeline/nodes.py` | level, reason |
 | `finding_deduplicated` | `tool_result` | `pipeline/nodes.py` | dropped, kept, reason |
 | `final_report` | `tool_result` | `pipeline/nodes.py` | report_kind, markdown, markdown_truncated |
