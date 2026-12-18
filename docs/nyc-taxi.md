@@ -65,9 +65,8 @@ Best of three warm runs, seconds, on three group-by tasks:
 | off | 200 | 0.27 | 0.35 | 0.48 |
 
 At 38M rows and low-cardinality group-bys the settings barely matter; AQE off with 200 partitions
-is the only clearly slower cell. The default of 64 with AQE on stays. Not measured here: spill
-under memory pressure (ADA-372), skew on a join-heavy query (ADA-373), and 100M+ rows (needs the
-2-3 year data set).
+is the only clearly slower cell. The default of 64 with AQE on stays. Spill under memory pressure (ADA-372) and skew on a join-heavy query (ADA-373) are in
+`spark-cluster.md`. Not measured here: 100M+ rows (needs the 2-3 year data set).
 
 ## Running the agent on it
 
