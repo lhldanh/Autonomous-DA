@@ -42,6 +42,37 @@ _NUMBER = re.compile(
 )
 
 
+_PCT = r"\d+(?:\.\d+)?\s?(?:%|percent\b)"
+_LEVEL_WORD = r"(?:confidence|credible|prediction|significance)"
+# Numbers that parameterise an analysis (a confidence level, a threshold, a window, a cut-off) and
+# are not results the claim reports. Deliberately narrow: each pattern needs the number right next
+# to its own cue word, so a real "late share 5%" or "p = 0.003" is still compared.
+_PARAMETER_PATTERNS: tuple[re.Pattern[str], ...] = tuple(
+    re.compile(p, re.IGNORECASE)
+    for p in (
+        # "95% CI", "95% confidence interval", "95 % interval", "99% confidence level"
+        rf"\b(?:{_PCT}|0?\.\d+)[\s-]*(?:{_LEVEL_WORD}[\s-]+)?(?:intervals?|levels?|bands?|CIs?)\b",
+        # "confidence level of 95%", "CI = 95%", "confidence interval at 0.95"
+        rf"\b(?:{_LEVEL_WORD}[\s-]+(?:intervals?|levels?)|CIs?)\s*(?:of|at|=|:)\s*(?:{_PCT}|0?\.\d+)",
+        # "at the 5% level", "at the 5% significance level", "at 1% significance"
+        rf"\bat\s+(?:the\s+)?{_PCT}\s+(?:{_LEVEL_WORD}\s+)?level\b",
+        rf"\bat\s+(?:the\s+)?{_PCT}\s+significance\b",
+        # "alpha = 0.05", "alpha < 0.01", "significance level of 0.05"
+        r"(?:\balpha|\u03b1|\bsignificance\s+level|\bsignificance\s+threshold)\s*(?:of|=|:|<|\u2264|<=)?\s*0?\.\d+",
+        # "p < 0.05" as a threshold (an exact "p = 0.003" is a result and is kept)
+        r"\bp(?:-value)?\s*(?:<|\u2264|<=)\s*0?\.\d+",
+        # "top 10", "bottom 5"
+        r"\b(?:top|bottom)[\s-]+\d+\b",
+        # "last 6 months", "past 30 days", "first 3 quarters"
+        r"\b(?:last|past|previous|trailing|first|next)\s+\d+\s+(?:calendar\s+)?(?:hours?|days?|weeks?|months?|quarters?|years?)\b",
+        # "at least 100 orders", "at most 5 groups" (not "at least 5%": that is a result)
+        r"\b(?:at\s+least|at\s+most|minimum\s+of|a\s+minimum\s+of|no\s+fewer\s+than|no\s+more\s+than)\s+\d[\d,]*(?![\d,.]*\s?(?:%|percent\b|k\b|m\b|bn?\b))",
+        # "n >= 30", "n ≥ 100"
+        r"\bn\s*(?:>=|\u2265|>)\s*\d[\d,]*",
+    )
+)
+
+
 @dataclass(frozen=True, slots=True)
 class ParsedNumber:
     raw: str
@@ -65,10 +96,16 @@ def _mask(text: str, *patterns: re.Pattern[str]) -> str:
     return text
 
 
-def extract_numbers(text: str, *, skip_years: bool = True) -> list[ParsedNumber]:
+def extract_numbers(
+    text: str, *, skip_years: bool = True, skip_parameters: bool = False
+) -> list[ParsedNumber]:
     """Numbers in `text`, in order. Dates, ids (`f-12ab`, `art-..`), `Q2`, `1st` and (by default)
-    bare four-digit years are not numbers for this purpose."""
+    bare four-digit years are not numbers for this purpose. With `skip_parameters`, neither are
+    the analysis parameters of `_PARAMETER_PATTERNS` ('95% CI', 'at the 5% level', 'alpha=0.05',
+    'p<0.05', 'top 10', 'last 6 months', 'at least 100 orders'): they are not claimed results."""
     masked = _mask(text, _ISO_DATE, _ID_TOKEN)
+    if skip_parameters:
+        masked = _mask(masked, *_PARAMETER_PATTERNS)
     out: list[ParsedNumber] = []
     for m in _NUMBER.finditer(masked):
         int_part = m.group("int")

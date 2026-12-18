@@ -122,6 +122,40 @@ def test_tolerance_accepts_rounding_but_not_a_real_gap(venv: VEnv) -> None:
     assert compare_values("Share fell 12.3%", {"s": -0.123}, rel_tol=0.01)[1] == []
 
 
+def test_confidence_level_is_not_a_claimed_result(venv: VEnv) -> None:
+    claim = "The interaction is -0.129 points; its 95% confidence interval is (-0.401, 0.144)."
+    values = {"interaction": -0.129, "ci_lower": -0.401, "ci_upper": 0.144}
+    _, diffs = compare_values(claim, values, rel_tol=0.01)
+    assert diffs == []
+    # a real mismatch next to the parameter is still reported, the 95 is not
+    _, diffs = compare_values(claim, {**values, "ci_upper": 0.5}, rel_tol=0.01)
+    assert [d.claimed for d in diffs] == [0.144]
+
+
+def test_model_contradicted_without_a_real_difference_is_inconclusive(venv: VEnv) -> None:
+    claim = "The interaction is -0.129 points (95% confidence interval -0.401 to 0.144)."
+    model = script_model(
+        ai(call("execute_sql", SQL, "c1")),
+        reply(
+            verdict="contradicted",
+            rederived_values={"i": -0.129, "lo": -0.401, "hi": 0.144},
+            reasons=["reproduces the claimed interaction and interval within tolerance"],
+        ),
+    )
+    v = venv.verify(model, vinput(claim))
+    assert v.verdict == "inconclusive" and v.differences == []
+    assert any("no claimed number differs" in r for r in v.reasons)
+
+
+def test_model_confirmed_with_only_a_parameter_mismatch_stays_confirmed(venv: VEnv) -> None:
+    claim = "The interaction is -0.129 points (95% confidence interval -0.401 to 0.144)."
+    model = script_model(
+        ai(call("execute_sql", SQL, "c1")),
+        reply(verdict="confirmed", rederived_values={"i": -0.129, "lo": -0.401, "hi": 0.144}),
+    )
+    assert venv.verify(model, vinput(claim)).verdict == "confirmed"
+
+
 def test_numeric_contradiction_is_detected_even_if_the_model_says_confirmed(venv: VEnv) -> None:
     model = script_model(
         ai(call("execute_sql", SQL, "c1")),

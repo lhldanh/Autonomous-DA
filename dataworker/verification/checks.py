@@ -64,7 +64,7 @@ class CheckContext:
 
     @cached_property
     def numbers(self) -> list[ParsedNumber]:
-        return extract_numbers(self.claim)
+        return extract_numbers(self.claim, skip_parameters=True)
 
     @cached_property
     def matches(self) -> list[CellMatch]:

@@ -70,3 +70,33 @@ def test_numbers_match_is_percent_aware() -> None:
     (b,) = extract_numbers("12.3 percent")
     (c,) = extract_numbers("12.3")
     assert numbers_match(a, b) and not numbers_match(a, c)
+
+
+@pytest.mark.parametrize(
+    ("text", "values"),
+    [
+        ("The interaction is -0.129 (95% CI -0.401 to 0.144)", [-0.129, -0.401, 0.144]),
+        ("interval 95% confidence interval [-40.17, 12.5]", [-40.17, 12.5]),
+        ("with a 99 % confidence level the gap is 3.2", [3.2]),
+        ("confidence level of 95%, gap 3.2", [3.2]),
+        ("significant at the 5% level, effect 0.8", [0.8]),
+        ("alpha = 0.05 and effect 0.8", [0.8]),
+        ("p < 0.05, effect 0.8", [0.8]),
+        ("top 10 categories hold 62% of revenue", [62.0]),
+        ("over the last 6 months revenue was 1,200", [1200.0]),
+        ("groups with at least 100 orders: 7 groups", [7.0]),
+        ("n >= 30 per cell, mean 4.2", [4.2]),
+        # real results are kept
+        ("late share 5%", [5.0]),
+        ("p = 0.003 and effect 0.8", [0.003, 0.8]),
+        ("at least 5% of orders were late", [5.0]),
+        ("95 orders were late", [95.0]),
+    ],
+)
+def test_extract_numbers_skips_analysis_parameters(text: str, values: list[float]) -> None:
+    got = [n.value for n in extract_numbers(text, skip_parameters=True)]
+    assert got == values
+
+
+def test_parameters_are_kept_by_default() -> None:
+    assert [n.value for n in extract_numbers("95% CI -0.4 to 0.1")] == [95.0, -0.4, 0.1]

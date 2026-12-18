@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 from typing import Any
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -18,7 +19,7 @@ from dataworker.memory import (
     StaticEvidenceChecker,
 )
 from dataworker.orchestrator import FindingRef, Verdict
-from dataworker.verification.agent import VerifierVerdict
+from dataworker.verification.agent import ValueDifference, VerifierVerdict
 from dataworker.verification.memory_veto import (
     EVENT_KIND_DEPRECATION,
     MEMORY_VETO,
@@ -44,21 +45,38 @@ def _add_memory_finding(env: NodeEnv, memory_ids: list[str]) -> str:
     return fid
 
 
+def _contradiction(stop: str = "completed") -> VerifierVerdict:
+    diff = ValueDifference(claimed_text="12", claimed=12.0, nearest_label="n", rederived=5.0)
+    return VerifierVerdict(
+        verdict="contradicted",
+        reasons=["r"],
+        stop=stop,  # type: ignore[arg-type]
+        differences=[diff],
+    )
+
+
 @pytest.mark.parametrize(
     ("kind", "stop", "veto"),
     [
         ("confirmed", "completed", False),
         ("contradicted", "completed", True),
-        ("inconclusive", "completed", True),
-        ("inconclusive", "timeout", False),  # no fresh check happened: no evidence either way
+        ("inconclusive", "completed", False),  # not reproduced in part is no evidence against it
+        ("inconclusive", "timeout", False),
         ("inconclusive", "budget", False),
         ("inconclusive", "error", False),
+        ("contradicted", "timeout", False),
     ],
 )
-def test_veto_needs_a_completed_fresh_check_that_did_not_confirm(
-    kind: str, stop: str, veto: bool
-) -> None:
-    v = VerifierVerdict(verdict=kind, reasons=["r"], stop=stop)  # type: ignore[arg-type]
+def test_veto_needs_a_completed_clean_contradiction(kind: str, stop: str, veto: bool) -> None:
+    v = (
+        _contradiction(stop)
+        if kind == "contradicted"
+        else VerifierVerdict(
+            verdict=kind,  # type: ignore[arg-type]
+            reasons=["r"],
+            stop=stop,  # type: ignore[arg-type]
+        )
+    )
     assert should_veto(["m1"], v) is veto
     assert should_veto([], v) is False  # no memory behind the claim: not this rule's business
     out = apply_memory_veto(["m1"], v)
@@ -70,8 +88,15 @@ def test_veto_needs_a_completed_fresh_check_that_did_not_confirm(
         assert out is v
 
 
+def test_a_contradiction_without_any_difference_is_not_clean() -> None:
+    assert should_veto(["m1"], _verdict("contradicted")) is False
+    no_value = ValueDifference(claimed_text="12", claimed=12.0)
+    v = VerifierVerdict(verdict="contradicted", reasons=["r"], differences=[no_value])
+    assert should_veto(["m1"], v) is False
+
+
 def test_veto_never_upgrades() -> None:
-    v = _verdict("contradicted")
+    v = _contradiction()
     assert apply_memory_veto(["m1"], v).verdict == "contradicted"
     c = _verdict("confirmed")
     assert apply_memory_veto(["m1"], c) is c
@@ -85,16 +110,16 @@ def test_finding_without_memory_is_untouched(tmp_path: Path) -> None:
     assert not [e for e in env.sink.list_events(RUN) if e.node == "verifier.memory"]
 
 
-def test_memory_derived_claim_not_reproduced_is_contradicted_with_a_veto_event(
+def test_memory_derived_claim_cleanly_contradicted_gets_a_veto_event(
     tmp_path: Path,
 ) -> None:
     env = NodeEnv(tmp_path)
     fid = _add_memory_finding(env, ["mem_1", "mem_2"])
     seen: list[Any] = []
     repo = InMemoryAgentRunRepository()
-    res = _node_with(
-        env, StubVerifier(_verdict("inconclusive")), agents=repo, on_verified=seen.append
-    )(env.state())
+    res = _node_with(env, StubVerifier(_contradiction()), agents=repo, on_verified=seen.append)(
+        env.state()
+    )
     mem = next(s for s in seen if s.finding_id == fid)
     assert mem.contradicted and mem.verifier is not None and mem.verifier.memory_veto
     assert res.verdict is Verdict.REPLAN
@@ -119,6 +144,25 @@ def test_memory_derived_claim_not_reproduced_is_contradicted_with_a_veto_event(
         if r.role is AgentRole.VERIFIER and "memory_veto" in (r.result_summary or "")
     ]
     assert len(vetoed) == 1 and vetoed[0].status is AgentStatus.SUCCEEDED  # the row says why
+
+
+def test_an_inconclusive_verifier_never_records_feedback_or_a_deprecation(
+    tmp_path: Path,
+) -> None:
+    env = NodeEnv(tmp_path)
+    _add_memory_finding(env, ["mem_1"])
+    mgr = MagicMock()
+    seen: list[Any] = []
+    v = VerifierVerdict(
+        verdict="inconclusive", reasons=["some claimed numbers were not reproduced"]
+    )
+    res = _node_with(
+        env, StubVerifier(v), on_verified=seen.append, memory=mgr, memory_workspace_id=WS
+    )(env.state())
+    assert res.verdict is Verdict.PASS
+    assert not any(s.contradicted for s in seen)
+    assert not [e for e in env.sink.list_events(RUN) if e.node == "verifier.memory"]
+    mgr.record_negative_feedback.assert_not_called()
 
 
 def test_a_confirmed_memory_claim_passes_without_a_deprecation(tmp_path: Path) -> None:
