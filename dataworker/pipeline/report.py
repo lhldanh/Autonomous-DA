@@ -14,7 +14,7 @@ from decimal import Decimal
 from typing import Any
 
 from dataworker.execution import ArtifactStore
-from dataworker.planning import PlanStep, PlanTree, StepStatus
+from dataworker.planning import Hypothesis, HypothesisStatus, PlanStep, PlanTree, StepStatus
 from dataworker.verification import FindingEvidence, audit_report
 
 HEAD_ROWS = 5
@@ -251,6 +251,20 @@ def build_sql_section(evidence: Sequence[StepEvidence], calls: Sequence[SqlCall]
     return lines
 
 
+def refuted_line(tree: PlanTree, h: Hypothesis) -> str:
+    """`Refuted: <hypothesis> (evidence f-...)`: the finding ids of the hypothesis' steps."""
+    ids = [s.result_summary_id for s in tree.steps_for(h.id) if s.result_summary_id]
+    evidence = f" (evidence {', '.join(ids[:3])})" if ids else ""
+    return f"Refuted: {h.statement}{evidence}"
+
+
+def refuted_lines(tree: PlanTree | None) -> list[str]:
+    """One `Refuted: ...` line per refuted hypothesis (for the partial report)."""
+    if tree is None:
+        return []
+    return [refuted_line(tree, h) for h in tree.hypotheses if h.status is HypothesisStatus.REFUTED]
+
+
 def build_markdown_report(
     objective: str,
     tree: PlanTree | None,
@@ -283,7 +297,10 @@ def build_markdown_report(
     lines += ["## Hypotheses investigated", ""]
     for h in tree.hypotheses:
         steps = ", ".join(f"{s.id} ({s.status.value})" for s in tree.steps_for(h.id))
-        lines.append(f"- {h.statement} [{steps}]")
+        if h.status is HypothesisStatus.REFUTED:  # an answer the data gave, not a failure
+            lines.append(f"- {refuted_line(tree, h)} [{steps}]")
+        else:
+            lines.append(f"- {h.statement} [{steps}]")
     lines.append("")
 
     lines += build_sql_section(evidence)

@@ -64,7 +64,7 @@ from dataworker.orchestrator.fanout import (
 )
 from dataworker.pipeline.config import GIB, PipelineConfig
 from dataworker.pipeline.nodes import PipelineParts
-from dataworker.planning.models import PlanStep, PlanTree, StepStatus
+from dataworker.planning.models import HypothesisStatus, PlanStep, PlanTree, StepStatus
 from dataworker.repair.python_repair import (
     PYTHON_REPAIR_CALLER,
     PythonRepairer,
@@ -348,6 +348,10 @@ class BriefAssembler:
         out = []
         if others:
             out.append(f"Do not work on other plan steps ({', '.join(others[:6])}).")
+        settled = [h for h in tree.hypotheses if h.status is HypothesisStatus.REFUTED]
+        if settled:  # answered by verified findings: a result to build on, not to test again
+            named = "; ".join(f"{h.id} ({_clip(h.statement, 60)})" for h in settled[:3])
+            out.append(f"Do not test the refuted hypotheses again: {named}.")
         if has_memory:
             out.append("Do not look memory up or write it: it is in this brief; suggest only.")
         return [_clip(x, 200) for x in out]

@@ -264,10 +264,40 @@ _STAT_GAP = re.compile(
 )
 
 
+# "the reported counts and means match the result, but they imply an ANOVA F of ~85, not 137.4":
+# the critic re-derives a test statistic from the summaries with its own variant of the test
+# (classical vs Welch, pooled vs not), so a gap there is a caveat on the test output while every
+# descriptive number is confirmed. A gap in a descriptive number stays a defect.
+_DESCRIPTIVE_MATCH = re.compile(
+    r"\b(?:counts?|means?|averages?|totals?|SDs?|std|values?|figures?|numbers?)\b"
+    r"[^.;]{0,60}?\b(?:match(?:es)?|reproduc\w*|agree\w*|consistent)\b",
+    re.IGNORECASE,
+)
+_GAP_WORD = re.compile(
+    r"\bnot\b|n't|mismatch|differs?\b|inconsisten|\bimply\b|\bimplies\b|\bgives?\b", re.IGNORECASE
+)
+
+
+def _test_variant_gap_only(reason: str) -> bool:
+    """The reason confirms the descriptive numbers and every gap it names is about a test
+    statistic (ANOVA, F, p-value)."""
+    m = _DESCRIPTIVE_MATCH.search(reason)
+    if m is None or _NEGATION_BEFORE.search(reason[: m.end()]):
+        return False
+    rest = reason[m.end() :]
+    gaps = [f for f in re.split(r"[;.]", rest) if _GAP_WORD.search(f)]
+    return bool(gaps) and all(_STAT_TERM.search(f) or re.search(r"\bF\b", f) for f in gaps)
+
+
+_NEGATION_BEFORE = re.compile(r"(?:\bnot\b|\bno\b|n't)\s+(?:\w+\s+){0,3}\w*$", re.IGNORECASE)
+
+
 def reason_kind(reason: str) -> Literal["defect", "scope", "stat", "positive", "other"]:
     """How a rejecting reason bears on the claim: `defect` (a concrete mismatch), `scope` (what
     the claim leaves out, or causality), `stat` (the SQL result runs no statistical test, so the
     claimed test output is not in it), `positive` (it confirms the claim) or `other`."""
+    if _STAT_TERM.search(reason) and _test_variant_gap_only(reason):
+        return "stat"
     if (
         _STAT_TERM.search(reason)
         and _STAT_GAP.search(reason)

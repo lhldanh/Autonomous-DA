@@ -4,7 +4,8 @@ Four triggers, checked in this order, then two guards:
 
 1. `step_failed`: the repair loop escalated a step AND the step is out of attempts.
 2. `finding_rejected`: the verifier returned REPLAN (the orchestrator's verdict).
-3. `hypothesis_refuted`: evidence refuted hypotheses and no open hypothesis has work left.
+3. `hypothesis_refuted`: a hypothesis was refuted AND another is left unanswered with no step to
+   run. A refutation alone is a result, not a reason to replan.
 4. `schema_assumption_invalid`: a finding says the schema is not what the plan assumed (its
    caveat or a follow-up carries the tag `schema_assumption_invalid`).
 
@@ -176,10 +177,12 @@ def dependents_of(tree: PlanTree, step_ids: Sequence[str]) -> list[str]:
 
 
 def check_hypothesis_refuted(tree: PlanTree) -> ReplanDecision | None:
-    """Refuted hypotheses and nothing left to test: the plan has run out of road.
+    """A refuted hypothesis is a result, never a reason to replan by itself.
 
-    While another open hypothesis still has pending/running steps the plan simply continues
-    (`next_ready_steps` already ignores the refuted hypothesis' steps).
+    The plan has run out of road only when a hypothesis is refuted AND another one is left
+    unanswered: open, nothing running or pending for it, and no step of it done (its steps were
+    skipped or cancelled). Hypotheses that have a finished step are answered; failed and
+    rejected steps have their own triggers (`step_failed`, `finding_rejected`).
     """
     refuted = [h for h in tree.hypotheses if h.status is HypothesisStatus.REFUTED]
     if not refuted:
@@ -187,9 +190,16 @@ def check_hypothesis_refuted(tree: PlanTree) -> ReplanDecision | None:
     live = {
         s.hypothesis_id for s in tree.steps if s.status in (StepStatus.PENDING, StepStatus.RUNNING)
     }
-    for h in tree.hypotheses:
-        if h.status is HypothesisStatus.OPEN and h.id in live:
-            return None
+    answered = {s.hypothesis_id for s in tree.steps if s.status is StepStatus.DONE}
+    unanswered = [
+        h
+        for h in tree.hypotheses
+        if h.status is HypothesisStatus.OPEN and h.id not in live and h.id not in answered
+    ]
+    if not unanswered or any(
+        h.status is HypothesisStatus.OPEN and h.id in live for h in tree.hypotheses
+    ):
+        return None
     refuted_ids = {h.id for h in refuted}
     affected = [
         s.id
@@ -197,9 +207,10 @@ def check_hypothesis_refuted(tree: PlanTree) -> ReplanDecision | None:
         if s.hypothesis_id in refuted_ids and s.status in (StepStatus.PENDING, StepStatus.RUNNING)
     ]
     names = "; ".join(f"{h.id}: {h.statement}" for h in refuted)
+    left = "; ".join(f"{h.id}: {h.statement}" for h in unanswered)
     return ReplanDecision(
         trigger=ReplanTrigger.HYPOTHESIS_REFUTED,
-        reason=_clip(f"refuted and no open hypothesis left to test: {names}"),
+        reason=_clip(f"refuted: {names}; still unanswered with no step to run: {left}"),
         affected_step_ids=affected[:MAX_AFFECTED],
     )
 
@@ -306,6 +317,23 @@ def affected_hypotheses(decision: ReplanDecision, previous: PlanTree | None) -> 
     return [h for h in previous.hypotheses if h.id in ids]
 
 
+def settled_results(previous: PlanTree | None) -> str:
+    """The refuted hypotheses of the previous plan as answers, with the evidence of each: the
+    planner must not test them again. Empty when none was refuted."""
+    if previous is None:
+        return ""
+    parts: list[str] = []
+    for h in previous.hypotheses:
+        if h.status is not HypothesisStatus.REFUTED:
+            continue
+        ids = [s.result_summary_id for s in previous.steps_for(h.id) if s.result_summary_id]
+        evidence = f" (evidence {', '.join(ids[:3])})" if ids else ""
+        parts.append(f"refuted {h.id}: {_clip(h.statement, _STATEMENT_SHORT)}{evidence}")
+    if not parts:
+        return ""
+    return "; ".join(parts[:5]) + ". Do not plan steps to test them again."
+
+
 def describe_reason(decision: ReplanDecision, previous: PlanTree | None = None) -> str:
     """The text the planner sees: trigger, reason, the steps and hypotheses whose approach failed
     (hypotheses need the previous plan) and what the new plan must do about it."""
@@ -316,6 +344,9 @@ def describe_reason(decision: ReplanDecision, previous: PlanTree | None = None) 
     if hyps:
         shown = "; ".join(f"{h.id} ({_clip(h.statement, _STATEMENT_SHORT)})" for h in hyps[:5])
         text += f" Affected hypotheses: {shown}."
+    settled = settled_results(previous)
+    if settled:
+        text += f" Settled results (verified answers, not failures): {settled}"
     if decision.trigger in _ADVICE:
         text += f" {_ADVICE[decision.trigger]}"
     if not decision.keep_findings:

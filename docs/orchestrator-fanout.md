@@ -327,13 +327,18 @@ trigger (`finding_rejected`, affected steps = rejected ones) is evaluated and lo
 `replan_decision` returns it.
 
 After the inner verify, and before the checks above, hypotheses are updated: an `open` hypothesis
-whose steps have all settled (none pending/running) and whose findings are all `refuted`, or whose
-steps the verifier rejected, becomes `refuted` (`update_hypothesis`; a `hypothesis_refuted`
-event). A failed or inconclusive step keeps it open: no evidence is not evidence against. Then
-`evaluate_replan` also receives the hypotheses (trigger `hypothesis_refuted`) and the findings of
-the latest Execute pass tagged `schema_assumption_invalid` (trigger of the same name); both are
+whose steps have all settled (none pending/running) and whose findings are all `refuted` becomes
+`refuted` (`update_hypothesis`; a `hypothesis_refuted` event). A refutation is a result: a step the
+verifier rejected, a failed step or an inconclusive one keeps the hypothesis open (no verified
+evidence is not evidence against), and a refutation alone never triggers a replan. The trigger
+`hypothesis_refuted` fires only when a hypothesis is refuted AND another is left unanswered (open,
+nothing pending or running for it, no finished step). `evaluate_replan` also receives the findings
+of the latest Execute pass tagged `schema_assumption_invalid` (trigger of the same name); both are
 logged with `replan_triggered` like the others. Crash and timeout: retry up to
-`max_step_attempts`, then the `step_failed` trigger.
+`max_step_attempts`, then the `step_failed` trigger. Whatever the trigger, the reason the planner
+sees lists the refuted hypotheses of the previous plan as settled results (with their finding
+ids), and the investigator brief's `do_not` names them; the report lists them as
+`Refuted: <hypothesis> (evidence f-...)`.
 
 Known gap: the pipeline's own plan node supplies the replan reason through
 `PipelineNodes.replan_decision`, which does not read `FanOut.replan_decision`, so in the wired

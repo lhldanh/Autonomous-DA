@@ -37,6 +37,7 @@ _NUMBER = re.compile(
     (?P<int>\d{1,3}(?:,\d{3})+|\d+)
     (?:\.(?P<frac>\d+))?
     (?P<exp>[eE][-+\u2212]?\d+)?
+    (?P<pow>\s?[x\u00d7*\u22c5\u00b7]\s?10\s?(?:\^\s?[-+\u2212]?\d+|[\u207a\u207b]?[\u2070\u00b9\u00b2\u00b3\u2074-\u2079]+))?
     (?P<suf>%|\s?percent\b|\s?(?:thousand|million|billion)\b|(?:k|mn|bn|m|b)\b)?
     (?![\w])""",
     re.VERBOSE | re.IGNORECASE,
@@ -95,6 +96,19 @@ class ParsedNumber:
         return 0.5 * 10.0**-self.decimals * self.scale
 
 
+_SUPERSCRIPTS = str.maketrans(
+    "\u2070\u00b9\u00b2\u00b3\u2074\u2075\u2076\u2077\u2078\u2079", "0123456789"
+)
+
+
+def _power(written: str) -> int:
+    """The exponent of a written power of ten ("\u00d710^-83", "x10\u207b\u2078")."""
+    tail = re.sub(r"^\s?[x\u00d7*\u22c5\u00b7]\s?10\s?\^?\s?", "", written)
+    sign = -1 if tail[:1] in ("-", "\u2212", "\u207b") else 1
+    digits = tail.lstrip("-+\u2212\u207a\u207b").translate(_SUPERSCRIPTS)
+    return sign * int(digits)
+
+
 def _mask(text: str, *patterns: re.Pattern[str]) -> str:
     for p in patterns:
         text = p.sub(lambda m: " " * len(m.group(0)), text)
@@ -121,6 +135,8 @@ def extract_numbers(
         scale = 1.0 if is_percent else _SCALES.get(suf, 1.0)
         if m.group("exp"):  # scientific notation: 5.83e-10 is one number, not "5" and "10"
             scale *= 10.0 ** int(m.group("exp")[1:].replace("\u2212", "-"))
+        elif m.group("pow"):  # "9.50\u00d710^-83", "3.2x10\u207b\u2078": the same, written out
+            scale *= 10.0 ** _power(m.group("pow"))
         if (
             skip_years
             and frac is None

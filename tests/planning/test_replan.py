@@ -27,6 +27,7 @@ from dataworker.planning.replan import (
     check_schema_assumption_invalid,
     check_step_failed,
     count_replans,
+    describe_reason,
     emit_replan_verdict,
     has_schema_tag,
 )
@@ -111,11 +112,19 @@ def test_hypothesis_refuted_only_when_nothing_open_is_left():
     assert check_hypothesis_refuted(small_tree()) is None
 
 
-def test_open_hypothesis_without_live_steps_does_not_block_the_trigger_wrongly():
+def test_a_refutation_beside_an_answered_hypothesis_is_a_result_not_a_trigger():
     t = mark_hypothesis(small_tree(), "h1", HypothesisStatus.REFUTED)
     t = mark_step(t, "s3", StepStatus.RUNNING)
     t = mark_step(t, "s3", StepStatus.DONE)
-    assert check_hypothesis_refuted(t) is not None  # h2 is open but has nothing left to run
+    assert check_hypothesis_refuted(t) is None  # h2 is open but answered by its finished step
+    assert evaluate(t).choice is ReplanChoice.CONTINUE
+
+
+def test_every_hypothesis_refuted_and_nothing_unanswered_does_not_replan():
+    t = mark_hypothesis(small_tree(), "h1", HypothesisStatus.REFUTED)
+    t = mark_hypothesis(t, "h2", HypothesisStatus.REFUTED)
+    assert check_hypothesis_refuted(t) is None
+    assert evaluate(t).choice is ReplanChoice.CONTINUE
 
 
 # -- evaluate: ordering and guards ----------------------------------------------------------
@@ -284,3 +293,17 @@ def test_schema_trigger_is_evaluated_after_the_other_three():
         small_tree(), budget_config=CFG, usage=FRESH, replans_done=2, schema_notes=notes
     )
     assert blocked.choice is ReplanChoice.PARTIAL and blocked.blocked_by is BlockReason.REPLAN_LIMIT
+
+
+def test_the_planner_is_told_the_refuted_hypotheses_are_settled_whatever_the_trigger():
+    t = mark_hypothesis(small_tree(), "h1", HypothesisStatus.REFUTED)
+    t = mark_step(t, "s1", StepStatus.RUNNING)
+    t = mark_step(t, "s1", StepStatus.DONE, result_summary_id="f-111")
+    d = ReplanDecision(
+        trigger=ReplanTrigger.FINDING_REJECTED, reason="r1.s3: not reproduced", keep_findings=False
+    )
+    text = describe_reason(d, t)
+    assert "Settled results" in text and "refuted h1" in text and "evidence f-111" in text
+    assert "Do not plan steps to test them again" in text
+    plain = describe_reason(d, small_tree())
+    assert "Settled results" not in plain

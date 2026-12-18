@@ -114,3 +114,12 @@ def test_headline_names_at_most_three_failed_steps_with_short_descriptions() -> 
     assert all(len(x) <= len("r2.s1 ()") + FAILED_STEP_DESC for x in steps)
     assert len(text) < 260
     assert " more" not in stop_headline(BudgetReason.COST, [], steps[:3])
+
+
+def test_refuted_hypotheses_are_results_listed_apart_from_what_went_wrong() -> None:
+    state = GraphState(objective="o")
+    lines = ["Refuted: late delivery lowers the score (evidence f-9)"]
+    text = build_partial_report(state, BudgetReason.TOKENS, refuted=lines)
+    assert "## Refuted hypotheses\n- Refuted: late delivery lowers the score (evidence f-9)" in text
+    assert "rejected" not in text and "failed" not in text  # the stop cause is the budget
+    assert "## Refuted hypotheses" not in build_partial_report(state, BudgetReason.TOKENS)

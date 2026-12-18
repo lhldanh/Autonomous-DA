@@ -1316,8 +1316,8 @@ class FanOut:
         """Run the real verify, update the hypotheses, then feed the outcome to `evaluate_replan`.
 
         After the inner verify, an open hypothesis whose steps have all settled and whose
-        findings are all refuted (or whose steps the verifier rejected) becomes REFUTED
-        (`update_hypothesis`). Then:
+        findings are all refuted (and verified: a step the verifier rejected is no result)
+        becomes REFUTED (`update_hypothesis`): a result, not a failure. Then:
 
         - the verifier's own REPLAN (or RETRY_EXECUTE) verdict is kept. For REPLAN the trigger
           (`finding_rejected`) is evaluated and logged so the planner gets the reason;
@@ -1361,8 +1361,8 @@ class FanOut:
 
     def _refute_hypotheses(self, tree: PlanTree) -> PlanTree:
         """Mark REFUTED each open hypothesis that has work behind it, nothing left pending, and
-        only refuted findings or verifier-rejected steps. A failed or inconclusive step keeps it
-        open: no evidence is not evidence against."""
+        only verified refuting findings. A failed, rejected or inconclusive step keeps it open:
+        no (verified) evidence is not evidence against."""
         findings = [f for f in self.ledger.list(self.run_id) if f.agent != SYNTHETIC_AGENT]
         changed = False
         for h in tree.hypotheses:
@@ -1378,11 +1378,11 @@ class FanOut:
                 s.status in (StepStatus.PENDING, StepStatus.RUNNING) for s in steps
             ):
                 continue
-            against: list[bool] = []  # per finding / rejected step: does it count against h?
+            against: list[bool] = []  # per finding / step: does it count against h?
             for s in steps:
-                if s.status is StepStatus.REJECTED:
-                    against.append(True)
-                elif s.status is StepStatus.FAILED:
+                if s.status in (StepStatus.REJECTED, StepStatus.FAILED):
+                    # no verified result: a rejected finding says the claim was wrong or its
+                    # numbers did not reproduce, not that the hypothesis is false
                     against.append(False)
                 else:
                     own = [f for f in findings if self._belongs(f, s)]

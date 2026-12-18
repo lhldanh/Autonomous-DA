@@ -3,11 +3,15 @@ from __future__ import annotations
 from decimal import Decimal
 
 from dataworker.pipeline.report import (
+    build_markdown_report,
     claims_text,
     format_value,
     llm_latency_lines,
+    refuted_lines,
     summarize_result,
 )
+from dataworker.planning import HypothesisStatus, StepStatus, mark_hypothesis, mark_step
+from tests.planning.helpers import small_tree
 
 
 def test_format_value():
@@ -97,3 +101,17 @@ def test_a_larger_table_is_capped_and_says_how_many_rows_are_shown():
     md = _report_for(40)
     assert "| 2023-05 | 4 |" in md and "| 2023-06 |" not in md
     assert "(showing 5 of 40 rows)" in md
+
+
+def refuted_tree():
+    t = mark_hypothesis(small_tree(), "h1", HypothesisStatus.REFUTED)
+    t = mark_step(t, "s1", StepStatus.RUNNING)
+    return mark_step(t, "s1", StepStatus.DONE, result_summary_id="f-abc123")
+
+
+def test_a_refuted_hypothesis_is_reported_as_a_result_with_its_evidence():
+    text = build_markdown_report("o", refuted_tree(), [])
+    assert "- Refuted: statement of h1 (evidence f-abc123) [" in text
+    assert "- statement of h2 [" in text  # open ones are listed as before
+    assert refuted_lines(refuted_tree()) == ["Refuted: statement of h1 (evidence f-abc123)"]
+    assert refuted_lines(small_tree()) == [] and refuted_lines(None) == []
