@@ -44,7 +44,7 @@ def spill(local_dir: str) -> dict:
             },
         )
     )
-    from pyspark.sql import functions as F
+    from pyspark.sql import functions as F  # pyright: ignore[reportMissingImports]
 
     df = spark.range(SPILL_ROWS).select(
         (F.rand(7) * 20_000).cast("long").alias("k"),
@@ -92,7 +92,7 @@ def skew(local_dir: str) -> dict:
             },
         )
     )
-    from pyspark.sql import functions as F
+    from pyspark.sql import functions as F  # pyright: ignore[reportMissingImports]
 
     left = spark.range(SKEW_ROWS).select(
         F.sha2(F.col("id").cast("string"), 256).alias("pad"),
