@@ -188,15 +188,15 @@
       "payload": {
         "type": "context.built",
         "budget": 40000,
-        "total_tokens": 781,
+        "total_tokens": 921,
         "framing_tokens": 8,
         "dropped": [],
         "compacted": [],
         "sections": [
           {
             "name": "system_rules",
-            "tokens": 648,
-            "original_tokens": 648,
+            "tokens": 788,
+            "original_tokens": 788,
             "max_tokens": 4000,
             "status": "kept",
             "actions": [],

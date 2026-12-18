@@ -35,19 +35,15 @@ STATS_TOOLS: tuple[str, ...] = (
 CAPABILITIES = (
     "a step may also use the statistics tools "
     + ", ".join(STATS_TOOLS)
-    + " (and a python sandbox when enabled). Use the simplest query that answers the question; "
-    "a plain SQL aggregate (average, share, count, difference of two averages) is enough for "
-    "'does X lower/raise Y', 'how much' and 'quantify the effect'. Reserve a fitted model "
-    "(logistic_regression, linear_regression) for an objective that asks to fit, predict, "
-    "control or adjust for other factors, or which factors matter, e.g. 'fit logistic_regression "
-    "of low_review on delay, freight, price'; linear_regression has ONE predictor and no "
-    "controls. 'Differs by <group>' means one SQL aggregate per group (count, average, standard "
-    "deviation, for the compared sub-groups) followed by a test on that aggregate: "
-    "compare_means_summary for averages or proportion_test for shares (adjust_p_values over "
-    "several groups). A step's statistics tool reads a capped sample of rows, so never ask the "
-    "investigator to build sufficient statistics (sums, cross-products) by hand or to fit a "
-    "regression on a large table: aggregate in SQL and test the aggregate. No SQL correlations "
-    "instead of a requested model."
+    + " (and a python sandbox when enabled). Use the simplest query that answers: a SQL "
+    "aggregate or difference of averages answers 'does X lower Y' and 'quantify the effect'. "
+    "Plan a model (logistic_regression, or linear_regression with ONE predictor and no controls) "
+    "only when the objective asks to fit, predict, control or adjust, or which factors matter, "
+    "e.g. 'fit logistic_regression of low_review on delay, freight, price'. 'Differs by group' = "
+    "one SQL aggregate per group (count, average, standard deviation), then "
+    "compare_means_summary or proportion_test on it (adjust_p_values for several). Statistics "
+    "tools read a capped row sample: never ask the investigator to build sufficient statistics "
+    "by hand. No SQL correlations instead of a requested model."
 )
 
 _SYSTEM = Template(

@@ -527,8 +527,7 @@ def test_row_regressions_describe_the_row_cap_and_point_to_sql_aggregation(tool:
     from tests.tools.toolset_env import Toolset
 
     specs = {
-        s.name: s
-        for s in Toolset().registry.list(agent=Agent.INVESTIGATOR, phase=Phase.EXECUTE)
+        s.name: s for s in Toolset().registry.list(agent=Agent.INVESTIGATOR, phase=Phase.EXECUTE)
     }
     text = specs[tool].description
     assert "capped" in text and "aggregate in SQL" in text
