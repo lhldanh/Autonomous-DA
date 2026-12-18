@@ -27,6 +27,7 @@ def build_verification_prompt(
     system: str,
     claim_text: str,
     evidence_text: str,
+    schema_text: str = "",
     separator: str = "\n\n",
     budgets: ContextBudgets = DEFAULT_BUDGETS,
     counter: TokenCounter = DEFAULT_COUNTER,
@@ -37,6 +38,7 @@ def build_verification_prompt(
     built = build_verifier_context(
         system_rules=system,
         claim=claim_text,
+        schema_text=schema_text,
         evidence_text=evidence_text,
         claim_title=None,
         evidence_title=None,

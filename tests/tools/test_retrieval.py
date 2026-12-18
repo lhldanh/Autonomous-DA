@@ -172,3 +172,19 @@ def test_ranking_puts_statistics_tools_first_for_a_statistics_question() -> None
 def test_new_statistics_tools_rank_first_for_their_questions(query: str, tool: str) -> None:
     allowed = Toolset().registry.list(agent=Agent.INVESTIGATOR, phase=Phase.EXECUTE)
     assert narrow_tools(allowed, query, 3).retrieved[0] == tool
+
+
+def test_step_text_pulls_logistic_regression_into_the_real_narrowed_set() -> None:
+    from dataworker.agents.brief import InvestigatorBrief, tool_query_for
+
+    allowed = Toolset().registry.list(agent=Agent.INVESTIGATOR, phase=Phase.EXECUTE)
+    brief = InvestigatorBrief(
+        question="Predict whether an order gets review score 1 or 2 from delay, freight, price",
+        hypothesis="Delay is the strongest factor in a logistic model of low review score",
+    )
+    query = tool_query_for(brief)
+    assert query.startswith("Predict whether") and "Delay is the strongest" in query
+    assert "logistic_regression" in narrow_tools(allowed, query, 8).names
+    # a plain aggregation step does not need it
+    plain = narrow_tools(allowed, "Count delivered orders per month", 3)
+    assert "logistic_regression" not in plain.names

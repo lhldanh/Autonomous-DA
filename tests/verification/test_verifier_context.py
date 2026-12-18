@@ -143,3 +143,32 @@ def test_a_lowered_evidence_budget_elides_the_preview() -> None:
     )
     assert "chars elided" in str(msgs[1].content)
     assert "evidence" in seen[0].report.compacted
+
+
+def test_verifier_prompt_lists_tables_and_states_the_select_only_rule() -> None:
+    from dataworker.verification.agent import VerifierInput
+
+    base = VERIFIER_CASES["full"]
+    inp = VerifierInput(
+        question=base.question,
+        claim=base.claim,
+        evidence_artifact_ids=base.evidence_artifact_ids,
+        brief=base.brief,
+        schema_text="orders(order_id, status)\nproduct_category_name_translation(a, b)",
+    )
+    sys_msg, human = build_verifier_messages(inp)
+    assert "only a single SELECT" in sys_msg.content and "information_schema" in sys_msg.content
+    assert "Tables you may query" in human.content
+    assert "product_category_name_translation(a, b)" in human.content
+    # without a table list the section is simply absent
+    _, bare = build_verifier_messages(base)
+    assert "Tables you may query" not in bare.content
+
+
+def test_schema_text_is_bounded_and_cut_on_a_line() -> None:
+    from dataworker.verification.agent import MAX_SCHEMA, _bounded_schema
+
+    long = "\n".join(f"t{i}(a, b, c)" for i in range(2_000))
+    out = _bounded_schema(lambda: long)
+    assert len(out) <= MAX_SCHEMA and out.endswith(")")
+    assert _bounded_schema(lambda: (_ for _ in ()).throw(RuntimeError("x"))) == ""

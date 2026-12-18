@@ -10,7 +10,7 @@ every table reference must be an unqualified registered view or a CTE defined in
 from __future__ import annotations
 
 import re
-from collections.abc import Collection
+from collections.abc import Collection, Iterable
 from enum import StrEnum
 
 import sqlglot
@@ -177,6 +177,25 @@ _STATEMENT_NODES: tuple[type[exp.Expr], ...] = tuple(
 )
 
 
+_MAX_LISTED_TABLES = 30
+
+
+def _known_tables(tables: Iterable[str] | None) -> str:
+    """ "; known tables: a, b, c" (capped), or nothing when no table list is configured."""
+    if tables is None:
+        return ""
+    names = sorted(tables)
+    if not names:
+        return ""
+    shown = ", ".join(names[:_MAX_LISTED_TABLES])
+    more = (
+        f", ... (+{len(names) - _MAX_LISTED_TABLES} more)"
+        if len(names) > _MAX_LISTED_TABLES
+        else ""
+    )
+    return f"; known tables: {shown}{more}"
+
+
 def _violation(message: str, code: IssueCode = IssueCode.FORBIDDEN_CONSTRUCT) -> GuardError:
     return GuardError(ErrorKind.READ_ONLY_VIOLATION, message, code)
 
@@ -272,9 +291,14 @@ def parse_select_only(
 
     root = statements[0]
     if not isinstance(root, _ROOTS):
-        raise _violation(
-            f"only SELECT is allowed, got {type(root).__name__.upper()}", IssueCode.NOT_SELECT
-        )
+        kind = type(root).__name__.upper()
+        extra = ""
+        if isinstance(root, (exp.Command, exp.Describe, exp.Show)):
+            extra = (
+                " (SHOW, DESCRIBE and EXPLAIN do not run here: use the describe_schema tool to "
+                f"list tables and columns{_known_tables(allowed_tables)})"
+            )
+        raise _violation(f"only SELECT is allowed, got {kind}{extra}", IssueCode.NOT_SELECT)
     if isinstance(root, exp.Subquery) and not isinstance(
         root.unnest(), (exp.Select, exp.SetOperation)
     ):
@@ -346,10 +370,15 @@ def _check_table(table: exp.Table, allowed: set[str] | None, ctes: set[str]) -> 
         return
     if table.db or table.catalog:
         raise _violation(
-            f"qualified table {table.sql(dialect='spark')} is not allowed",
+            f"qualified table {table.sql(dialect='spark')} is not allowed (no information_schema "
+            f"or schema-qualified names: use a bare table name{_known_tables(allowed)} or the "
+            "describe_schema tool)",
             IssueCode.QUALIFIED_TABLE,
         )
     # TABLESAMPLE and similar suffixes can leak into the parsed name; use the first token.
     base = name.split()[0].strip("`").lower() if name.strip() else ""
     if base not in allowed and base not in ctes:
-        raise _violation(f"unknown table {base!r}", IssueCode.UNKNOWN_TABLE)
+        raise _violation(
+            f"unknown table {base!r}{_known_tables(allowed)}; use the describe_schema tool",
+            IssueCode.UNKNOWN_TABLE,
+        )

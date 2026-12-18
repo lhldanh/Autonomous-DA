@@ -79,3 +79,14 @@ def test_empty_is_invalid_query() -> None:
 
 def test_without_allowlist_tables_are_not_checked() -> None:
     assert validate_select_only("SELECT * FROM anything")
+
+
+def test_guard_errors_list_known_tables_and_point_to_describe_schema() -> None:
+    allowed = {"orders", "customers"}
+    for sql, needle in [
+        ("SHOW TABLES", "describe_schema"),
+        ("SELECT * FROM information_schema.tables", "describe_schema"),
+        ("SELECT * FROM product_category_name_translation", "known tables: customers, orders"),
+    ]:
+        with pytest.raises(Exception, match=needle):
+            validate_select_only(sql, allowed_tables=allowed)

@@ -22,6 +22,7 @@ from dataworker.context.layout import (
     OBJECTIVE,
     PLAN_NODE,
     PLAN_OUTLINE,
+    SCHEMA,
     SCRATCHPAD,
     SYSTEM_RULES,
     TOOL_RESULTS,
@@ -167,6 +168,7 @@ def build_verifier_context(
     *,
     system_rules: str,
     claim: str,
+    schema_text: str = "",
     evidence: Sequence[Observation] = (),
     evidence_text: str = "",
     claim_title: str | None = "Claim to verify",
@@ -175,7 +177,8 @@ def build_verifier_context(
     budgets: ContextBudgets = DEFAULT_BUDGETS,
     counter: TokenCounter = DEFAULT_COUNTER,
 ) -> BuiltContext:
-    """The claim and its evidence only: no objective, plan, ledger or other agents' output.
+    """The claim, the table list and its evidence only: no objective, plan, ledger or other agents'
+    output (the schema is the data's shape, not the investigator's work).
 
     Evidence is either compacted ``evidence`` observations or pre-rendered ``evidence_text`` (a
     prompt that already lays the evidence out, such as the critic's SQL and result preview);
@@ -208,6 +211,17 @@ def build_verifier_context(
         _text(CLAIM, claim_title, claim, 90, budgets.findings, mandatory=True),
         evidence_section,
     ]
+    if schema_text.strip():
+        sections.insert(
+            2,
+            _text(
+                SCHEMA,
+                "Tables you may query (only these, SELECT only)",
+                schema_text,
+                85,
+                budgets.schema,
+            ),
+        )
     return build_isolated(
         ContextBuilder(budgets.total, counter=counter), AgentType.VERIFIER, sections
     )

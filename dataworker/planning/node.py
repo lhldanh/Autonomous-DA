@@ -16,7 +16,8 @@ from dataworker.context.events import emit_context_built
 from dataworker.db.models import EventType
 from dataworker.events.sink import EventSink
 from dataworker.orchestrator.state import GraphState, NodeResult, Verdict
-from dataworker.planning.planner import Planner, PlannerInput
+from dataworker.planning.critique import format_issue_lines, replan_duplicates
+from dataworker.planning.planner import Planner, PlannerInput, PlanResult
 from dataworker.planning.replan import (
     EVENT_KIND_PLAN_SAVED,
     PLAN_NODE,
@@ -93,11 +94,34 @@ def make_plan_node(
                 ),
             )
         result = planner.plan(inp)
+        tokens = result.tokens_used
+        if previous is not None:
+            result, extra = _drop_known(planner, inp, result, state)
+            tokens += extra
         repo.save_revision(run_id, result.tree, reason=reason, prompt_version=result.prompt_version)
         _emit_saved(sink, run_id, result.tree.rev, len(result.tree.steps), decision, previous)
-        return NodeResult(plan_step_ids=result.tree.step_ids, tokens_used=result.tokens_used)
+        return NodeResult(plan_step_ids=result.tree.step_ids, tokens_used=tokens)
 
     return plan_node
+
+
+def _drop_known(
+    planner: Planner, inp: PlannerInput, result: PlanResult, state: GraphState
+) -> tuple[PlanResult, int]:
+    """A replan whose hypotheses a recorded finding already answers gets ONE revision with the
+    repeated ones named (never blocks: a failed revision keeps the first plan). Returns the
+    result to save and the extra tokens spent."""
+    issues = replan_duplicates(result.tree, state.findings)
+    if not issues:
+        return result, 0
+    hint = f"{inp.replan_reason or ''}\nIssues to fix (keep what is sound):\n" + format_issue_lines(
+        issues
+    )
+    try:
+        again = planner.plan(replace(inp, replan_reason=hint.strip()))
+    except Exception:  # keep the plan we have
+        return result, 0
+    return again, again.tokens_used
 
 
 def _emit_saved(sink, run_id, rev, n_steps, decision, previous) -> None:

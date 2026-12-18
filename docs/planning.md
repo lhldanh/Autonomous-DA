@@ -115,7 +115,7 @@ against both (the Postgres variant is marked `integration`).
 
 `Planner(model, max_steps=12, structured_output=False).plan(PlannerInput)` returns a `PlanResult`
 (tree, tokens, attempts). The model answers with a `PlanDraft` (hypotheses and steps only; it
-cannot set statuses or results). `PROMPT_VERSION` (`plan-v2`) is stored with every revision. The
+cannot set statuses or results). `PROMPT_VERSION` (`plan-v3`) is stored with every revision. The
 prompt tells the model to start from hypotheses, make each step one read-only SQL/aggregation,
 prefer few steps, state expected evidence, and use only tables in the schema slice.
 
@@ -213,3 +213,7 @@ the generic "replan requested by the orchestrator". `emit_replan_verdict` writes
 from node `plan` with `kind` `replan_triggered` or `replan_blocked` (idempotent per revision);
 `make_plan_node` writes `plan_saved` (with the replan details on a replan). Event failures never
 break planning.
+
+## Model steps and repeated hypotheses
+
+The planner prompt (`plan-v3`) lists the statistics tools, so steps for "fit / predict / which factors matter / significant" objectives are phrased to use them. The deterministic critique has `model_requested_but_no_model_step` (high): the objective asks for a model but no step names one. On a replan, hypotheses that repeat each other or a recorded finding (normalised topic overlap) get one revision with the repeated ones named (`duplicate_hypothesis`, ref `hN~finding-id`). Tool narrowing for an investigator ranks tools against the step question and hypothesis only, not the whole brief.

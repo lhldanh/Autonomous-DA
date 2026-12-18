@@ -86,9 +86,14 @@ def validate_sql(
             policy = replace(policy, max_limit=sys.maxsize)
         root = parse_select_only(sql, check_functions=False, cost_policy=policy)
     except GuardError as exc:
-        return _failed(
-            [ValidationIssue(code=exc.code, message=exc.info.message, hint=_hint(exc.code))]
-        )
+        hint = _hint(exc.code)
+        if exc.code in (IssueCode.NOT_SELECT, IssueCode.QUALIFIED_TABLE):
+            hint = (
+                f"{hint + ' ' if hint else ''}SHOW, DESCRIBE and information_schema are not "
+                f"available; use the describe_schema tool. Available tables: "
+                f"{_listing(catalog.table_names)}"
+            )
+        return _failed([ValidationIssue(code=exc.code, message=exc.info.message, hint=hint)])
 
     errors: list[ValidationIssue] = []
     denied = find_denied_functions(root)
@@ -199,8 +204,9 @@ def _check_tables(
                     ValidationIssue(
                         code=IssueCode.QUALIFIED_TABLE,
                         message=f"qualified table {table.sql(dialect='spark')} is not supported",
-                        hint="Use the bare table name. "
-                        f"Available tables: {_listing(catalog.table_names)}",
+                        hint="Use the bare table name (information_schema is not available: "
+                        f"use the describe_schema tool). Available tables: "
+                        f"{_listing(catalog.table_names)}",
                     )
                 )
             continue

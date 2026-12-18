@@ -76,7 +76,7 @@ from dataworker.pipeline.report import (
     safe_evidence,
     summarize_result,
 )
-from dataworker.pipeline.schema import render_connector_schema
+from dataworker.pipeline.schema import render_connector_schema, render_table_list
 from dataworker.planning import (
     Planner,
     PlanRepository,
@@ -184,6 +184,7 @@ class PipelineParts:
     plan_critiquer: PlanCritiquer | None = None  # PIPELINE_PLAN_CRITIQUE; None = off
     context_budgets: ContextBudgets = DEFAULT_BUDGETS
     _full_schema: str | None = field(default=None, repr=False)
+    _table_list: str | None = field(default=None, repr=False)
 
     @property
     def store(self):
@@ -193,6 +194,11 @@ class PipelineParts:
         if self._full_schema is None:
             self._full_schema = render_connector_schema(self.connector)
         return self._full_schema
+
+    def table_list(self) -> str:
+        if self._table_list is None:
+            self._table_list = render_table_list(self.connector)
+        return self._table_list
 
     def schema_for(self, text: str, objective: str | None = None) -> str:
         """Schema text for a step (`text`) answering `objective`: linked on both, so a step
@@ -297,6 +303,7 @@ class PipelineNodes:
             memory=parts.memory,
             memory_workspace_id=parts.memory_workspace_id,
             scope=self._scope_of,
+            schema_text=lambda: parts.table_list(),
         )
 
     def _scope_of(self, finding: Finding) -> str | None:

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import re
 from typing import Any
 
@@ -339,3 +340,39 @@ def test_replan_context_names_the_done_steps_with_their_claims_so_they_are_not_r
         max_hypotheses=3,
     )
     assert msgs[-1].content == m.prompts[0][-1].content  # legacy and Context Builder agree
+
+
+def test_replan_that_repeats_a_recorded_finding_gets_one_revision() -> None:
+    from dataworker.orchestrator.state import FindingRef
+
+    repo = InMemoryPlanRepository()
+    first = json.loads(draft_json(1).removeprefix("```json\n").removesuffix("\n```"))
+    first["hypotheses"][0]["statement"] = "Cancellation rates differ by product category"
+    again = json.loads(json.dumps(first))
+    again["hypotheses"][0]["statement"] = "Seller state explains late deliveries"
+    m = model(draft_json(2), json.dumps(first), json.dumps(again))
+    node = make_plan_node(Planner(m), repo, run_id="r1")
+    node(GraphState(objective="why?"))
+    found = [FindingRef(id="f-1", claim="Supported: cancellation rates vary across categories")]
+    node(GraphState(objective="why?", verdict=Verdict.REPLAN, findings=found))
+    cur = repo.get_current("r1")
+    assert cur is not None and "Seller state" in cur.hypotheses[0].statement
+    assert len(m.prompts) == 3 and "repeats what finding f-1" in str(m.prompts[2][1].content)
+
+
+def test_planner_prompt_lists_statistics_tools_and_allows_models() -> None:
+    from dataworker.planning.prompts import STATS_TOOLS, system_prompt
+
+    text = system_prompt(6, 3)
+    assert "no modelling" not in text.lower() and "logistic_regression" in text
+    assert all(t in text for t in STATS_TOOLS)
+
+
+def test_prompt_stats_tools_exist_in_the_registry() -> None:
+    from dataworker.orchestrator.phases import Phase
+    from dataworker.planning.prompts import STATS_TOOLS
+    from dataworker.tools import Agent
+    from tests.tools.toolset_env import Toolset
+
+    names = {s.name for s in Toolset().registry.list(agent=Agent.INVESTIGATOR, phase=Phase.EXECUTE)}
+    assert set(STATS_TOOLS) <= names

@@ -505,3 +505,92 @@ def test_critique_revision_is_a_valid_plan_step_chain() -> None:
 def test_draft_json_helper_plans_are_not_flagged_as_cycles() -> None:
     tree = Planner(model(draft_json(3))).plan(_inp()).tree
     assert check_dependencies(tree) == []
+
+
+# -- model step and known findings --------------------------------------------------------------
+MODEL_OBJ = (
+    "Fit a simple model that predicts whether an order gets review score 1 or 2 from delay, "
+    "freight, price, items; report which factors matter most"
+)
+
+
+def test_model_requested_without_a_model_step_is_flagged_high() -> None:
+    from dataworker.planning.critique import check_model_step
+
+    tree = sound_tree()  # SQL counts only
+    [issue] = check_model_step(tree, MODEL_OBJ)
+    assert issue.kind is IssueKind.MODEL_REQUESTED_BUT_NO_MODEL_STEP
+    assert issue.severity is Severity.HIGH and "logistic_regression" in issue.suggestion
+    assert critique_plan(tree, MODEL_OBJ).verdict is CritiqueVerdict.REVISE
+
+
+@pytest.mark.parametrize(
+    "objective",
+    [
+        "Why did revenue fall after March?",
+        "What drives order cancellations?",
+        "Average review score by state",
+    ],
+)
+def test_model_check_ignores_objectives_that_ask_for_no_model(objective: str) -> None:
+    from dataworker.planning.critique import check_model_step
+
+    assert check_model_step(sound_tree(), objective) == []
+
+
+def test_model_check_passes_when_a_step_names_a_model() -> None:
+    from dataworker.planning.critique import check_model_step
+
+    tree = sound_tree().model_copy(
+        update={
+            "steps": [
+                *sound_tree().steps,
+                step("s3", "h2", description="Fit logistic_regression of low review on delay"),
+            ]
+        }
+    )
+    assert check_model_step(tree, MODEL_OBJ) == []
+
+
+def _hyp_tree(statement: str) -> PlanTree:
+    return PlanTree(
+        rev=2,
+        hypotheses=[hyp("r2.h1").model_copy(update={"statement": statement})],
+        steps=[step("r2.s1", "r2.h1")],
+    )
+
+
+def test_hypothesis_repeating_a_recorded_finding_is_flagged() -> None:
+    from dataworker.orchestrator.state import FindingRef
+    from dataworker.planning.critique import check_known_findings
+
+    found = [FindingRef(id="f-1", claim="Supported: cancellation rates vary across categories")]
+    [issue] = check_known_findings(
+        _hyp_tree("Cancellation rates differ by product category"), found
+    )
+    assert issue.kind is IssueKind.DUPLICATE_HYPOTHESIS and issue.ref == "r2.h1~f-1"
+    assert "f-1" in issue.suggestion
+
+
+def test_new_topic_and_inconclusive_findings_are_not_flagged() -> None:
+    from dataworker.orchestrator.state import FindingRef
+    from dataworker.planning.critique import check_known_findings
+
+    found = [FindingRef(id="f-1", claim="Supported: cancellation rates vary across categories")]
+    assert check_known_findings(_hyp_tree("Seller state explains late deliveries"), found) == []
+    weak = [FindingRef(id="f-2", claim="Inconclusive: cancellation rates vary across categories")]
+    assert check_known_findings(_hyp_tree("Cancellation rates differ by category"), weak) == []
+
+
+def test_replan_duplicates_include_hypotheses_of_the_same_round() -> None:
+    from dataworker.planning.critique import replan_duplicates
+
+    tree = PlanTree(
+        rev=2,
+        hypotheses=[
+            hyp("r2.h1").model_copy(update={"statement": "Freight price drives low review score"}),
+            hyp("r2.h2").model_copy(update={"statement": "Freight price drives low review score"}),
+        ],
+        steps=[step("r2.s1", "r2.h1"), step("r2.s2", "r2.h2")],
+    )
+    assert [i.ref for i in replan_duplicates(tree, [])] == ["r2.h1~r2.h2"]
