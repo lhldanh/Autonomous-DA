@@ -35,7 +35,12 @@ from dataworker.context.events import emit_context_built
 from dataworker.db.models import EventType
 from dataworker.events.sink import EventSink
 from dataworker.execution import ExecutionError, ExecutionResult, SafeExecutor
-from dataworker.investigator.ledger import Finding, FindingsLedger, InMemoryFindingsLedger
+from dataworker.investigator.ledger import (
+    Finding,
+    FindingsLedger,
+    InMemoryFindingsLedger,
+    duplicate_findings,
+)
 from dataworker.memory import MemoryManager
 from dataworker.orchestrator import (
     FindingRef,
@@ -50,6 +55,7 @@ from dataworker.orchestrator.state import MAX_CLAIM
 from dataworker.pipeline.events import (
     EVENT_ASSUMPTION,
     EVENT_FINAL_REPORT,
+    EVENT_FINDING_DEDUPLICATED,
     EVENT_RUN_STARTED,
     EVENT_SCHEMA_EXPLORED,
     EVENT_VERIFICATION_SKIPPED,
@@ -287,7 +293,29 @@ class PipelineNodes:
             l1=parts.verify_step,
             memory=parts.memory,
             memory_workspace_id=parts.memory_workspace_id,
+            scope=self._scope_of,
         )
+
+    def _scope_of(self, finding: Finding) -> str | None:
+        """What the step behind a finding was meant to answer: its hypothesis and description.
+        The critic judges the claim against this, not against the whole objective."""
+        p = self.p
+        tree = p.repo.get_current(p.run_id)
+        if tree is None:
+            return None
+        step = next((s for s in tree.steps if s.id == finding.step_id), None)
+        if step is None:
+            by_artifact = {a: s for s in tree.steps for a in s.artifact_ids}
+            step = self._step_of_finding(finding.id, by_artifact) or by_artifact.get(finding.id)
+        if step is None:
+            return None
+        hyp = next((h for h in tree.hypotheses if h.id == step.hypothesis_id), None)
+        parts = [f"step {step.id}: {step.description}"]
+        if step.expected_evidence:
+            parts.append(f"expected evidence: {step.expected_evidence}")
+        if hyp is not None:
+            parts.append(f"hypothesis under test: {hyp.statement}")
+        return _clip("; ".join(parts), 600)
 
     # -- clarification result ------------------------------------------------------------
     def clarified(self) -> ClarifiedObjective | None:
@@ -636,8 +664,12 @@ class PipelineNodes:
                 msgs.append("critic: " + "; ".join(v.critic.verdict.reasons))
             if v.severity is Severity.FAIL:
                 reasons[step.id] = _clip("; ".join(msgs) or "rejected", 240)
-            elif v.l1.warnings:
-                self._note_warnings(step, [f"{r.name}: {r.message}" for r in v.l1.warnings])
+            else:
+                notes = [f"{r.name}: {r.message}" for r in v.l1.warnings]
+                if v.critic is not None:  # the critic's caveats travel with the step (report)
+                    notes += [f"critic: {c}" for c in v.critic.verdict.caveats]
+                if notes:
+                    self._note_warnings(step, notes)
         for vf in self._verified:  # the verifier agent contradicted the claim: reject the step
             step = by_artifact.get(vf.finding_id) or self._step_of_finding(
                 vf.finding_id, by_artifact
@@ -827,12 +859,37 @@ class PipelineNodes:
         self._publish("full", text)
         return NodeResult(report=text)
 
+    def _deduplicate(self, state: GraphState) -> set[str]:
+        """Ids of findings that restate a newer one (same claim, same evidence artifacts: a
+        replan round that recorded the answer again). They are left out of the report; each one
+        is logged as `finding_deduplicated`."""
+        p = self.p
+        with contextlib.suppress(Exception):
+            ledger = [f for ref in state.findings if (f := p.ledger.get(p.run_id, ref.id))]
+            dupes = duplicate_findings(ledger)
+            for old, kept in dupes.items():
+                emit(
+                    p.sink,
+                    p.run_id,
+                    EventType.TOOL_RESULT,
+                    PIPELINE_NODE,
+                    {"kind": EVENT_FINDING_DEDUPLICATED, "dropped": old, "kept": kept},
+                    key=f"{PIPELINE_NODE}:{EVENT_FINDING_DEDUPLICATED}:{old}",
+                )
+            return set(dupes)
+        return set()
+
     def partial(self, state: GraphState, /) -> NodeResult:
         p = self.p
         tree = p.repo.get_current(p.run_id)
         evidence, _ = safe_evidence(tree, p.store)
+        hide = self._deduplicate(state)
         text = "\n".join(
-            [build_partial_report(state, state.budget_exhausted), "", *build_sql_section(evidence)]
+            [
+                build_partial_report(state, state.budget_exhausted, hide),
+                "",
+                *build_sql_section(evidence),
+            ]
         )
         self._publish("partial", text)
         return NodeResult(report=text)

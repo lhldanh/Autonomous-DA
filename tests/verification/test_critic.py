@@ -49,8 +49,14 @@ INP = CriticInput(
 )
 
 
-def test_input_type_is_exactly_four_fields_and_forbids_extras() -> None:
-    assert set(CriticInput.model_fields) == {"question", "claim", "sql", "artifact_preview"}
+def test_input_type_is_exactly_five_fields_and_forbids_extras() -> None:
+    assert set(CriticInput.model_fields) == {
+        "question",
+        "scope",
+        "claim",
+        "sql",
+        "artifact_preview",
+    }
     with pytest.raises(ValidationError):
         CriticInput(**INP.model_dump(), chain_of_thought="because I planned it")  # type: ignore[arg-type]
 
@@ -96,7 +102,7 @@ def test_preview_is_compact_and_flags_truncation() -> None:
 def test_valid_verdicts(kind: str) -> None:
     res = LlmCritic(model(reply(kind, ["r1", "r2"], alternative_explanations=["dup"]))).review(INP)
     assert res.verdict.verdict == kind and res.valid and res.attempts == 1
-    assert res.prompt_version == CRITIC_PROMPT_VERSION == "critic-v1"
+    assert res.prompt_version == CRITIC_PROMPT_VERSION == "critic-v2"
     assert res.verdict.alternative_explanations == ["dup"] and res.tokens_used == 15
 
 

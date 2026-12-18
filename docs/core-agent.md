@@ -251,6 +251,7 @@ CLI trace (`python -m dataworker.cli trace <run_id>`) and as a "Tool result" row
 | `ambiguity_assumed` | `tool_result` | `pipeline/nodes.py` | notes |
 | `verified` | `tool_result` | `pipeline/nodes.py` | verdict, steps, rejected, empty_results, unreadable, critic, verifier, skipped_levels |
 | `verification_skipped` | `tool_result` | `pipeline/nodes.py` | level, reason |
+| `finding_deduplicated` | `tool_result` | `pipeline/nodes.py` | dropped, kept |
 | `final_report` | `tool_result` | `pipeline/nodes.py` | report_kind, markdown, markdown_truncated |
 | `cost_budget` | `tool_result` | `pipeline/cost_wiring.py` | phase, spent_usd, max_usd, remaining_usd, status, by_tier, unpriced_models |
 | `cost_unpriced` | `tool_result` | `pipeline/cost_wiring.py`, `llm/cost.py` | model, caller, enforcement, max_usd |
@@ -272,12 +273,13 @@ CLI trace (`python -m dataworker.cli trace <run_id>`) and as a "Tool result" row
 | `orchestrator_clarification` | `tool_result` | `orchestrator/session.py` | question, status, phase |
 | `investigator_stuck` | `tool_result` | `investigator/graph.py`, `investigator/stuck.py` | detector, rung, evidence, tool, pattern, narrowed_tools |
 | `finalize_nudge` | `tool_result` | `investigator/graph.py` | agent, step |
+| `wrap_up_hint` | `tool_result` | `investigator/graph.py` | agent, step, tokens_used, tokens_left |
 | `scratchpad_note` | `tool_result` | `investigator/scratchpad.py`, `tools` | agent, note_kind, size, evicted, unverified, preview |
 | `tool_narrowing` | `tool_result` | `investigator/graph.py`, `tools/retrieval.py` | k, allowed, selected, retrieved, core, dropped, spec_tokens_before, spec_tokens_after |
 | `sql_cache_hit` | `tool_result` | `execution/executor.py` | coalesced, artifact_id, normalized_sql |
 | `repair_attempt` | `tool_result` | `repair/loop.py`, `repair/python_repair.py` | index, class, error_code, outcome; sql_hash (SQL); tool, tokens, gate_class (Python) |
 | `repair_escalated` | `tool_result` | `repair/loop.py` | reason, class, attempts |
-| `verification` | `tool_result` | `verification/node.py` | finding_id, severity, l1, critic |
+| `verification` | `tool_result` | `verification/node.py` | finding_id, severity, l1, critic (verdict, reasons, caveats, guard, valid, prompt_version) |
 | `verifier` | `tool_result` | `verification/agent.py` | finding_id, severity, verdict, stop, reasons, differences, evidence_artifact_ids, agent_run_id, prompt_version, memory_veto |
 | `memory_deprecation_proposed` | `tool_result` | `verification/memory_veto.py` | memory_id, finding_id, reason, workspace_id |
 | `memory_used` | `tool_result` | `memory/manager.py` | workspace_id, memories (id, kind, key, version) |

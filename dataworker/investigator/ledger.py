@@ -8,7 +8,9 @@ one behind the same protocol.
 from __future__ import annotations
 
 import hashlib
+import re
 import threading
+from collections.abc import Iterable
 from datetime import UTC, datetime
 from typing import Annotated, Literal, Protocol, runtime_checkable
 
@@ -82,6 +84,34 @@ class Finding(BaseModel):
 def finding_id(run_id: str, call_id: str) -> str:
     """Deterministic, so a tool call replayed after a crash writes the same finding once."""
     return "f-" + hashlib.sha256(f"{run_id}:{call_id}".encode()).hexdigest()[:16]
+
+
+_NON_WORD = re.compile(r"[^\w.%-]+")
+
+
+def normalize_claim(claim: str) -> str:
+    """The claim with case, punctuation and spacing folded away: two findings that say the same
+    thing in the same words compare equal."""
+    return _NON_WORD.sub(" ", claim.lower()).strip()
+
+
+def duplicate_findings(findings: Iterable[Finding]) -> dict[str, str]:
+    """Findings that restate an earlier one: same normalized claim, same evidence artifacts.
+    Maps the id of each superseded finding to the id of the newest one (kept). Findings with no
+    evidence (the orchestrator's `inconclusive` notes) are never merged."""
+    groups: dict[tuple[str, tuple[str, ...]], list[Finding]] = {}
+    for f in findings:
+        if not f.evidence_artifact_ids:
+            continue
+        key = (normalize_claim(f.claim), tuple(sorted(set(f.evidence_artifact_ids))))
+        groups.setdefault(key, []).append(f)
+    out: dict[str, str] = {}
+    for group in groups.values():
+        if len(group) < 2:
+            continue
+        newest = max(enumerate(group), key=lambda p: (p[1].created_at, p[0]))[1]
+        out.update({f.id: newest.id for f in group if f.id != newest.id})
+    return out
 
 
 @runtime_checkable

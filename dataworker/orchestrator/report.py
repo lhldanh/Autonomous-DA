@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Collection
+
 from dataworker.orchestrator.budget import BudgetReason, BudgetUsage
 from dataworker.orchestrator.phases import Phase
 from dataworker.orchestrator.state import GraphState
@@ -25,17 +27,22 @@ def cost_line(usage: BudgetUsage) -> str | None:
     return f"cost: ${usage.cost_usd:.4f}"
 
 
-def _findings_lines(state: GraphState) -> list[str]:
-    if not state.findings:
+def _findings_lines(state: GraphState, hide: Collection[str] = ()) -> list[str]:
+    shown = [f for f in state.findings if f.id not in hide]
+    if not shown:
         return ["- (none yet)"]
-    return [f"- [{f.id}] {f.claim}" for f in state.findings]
+    return [f"- [{f.id}] {f.claim}" for f in shown]
 
 
-def build_final_report(state: GraphState) -> str:
-    return "\n".join([f"# Report: {state.objective}", "", "## Findings", *_findings_lines(state)])
+def build_final_report(state: GraphState, hide: Collection[str] = ()) -> str:
+    return "\n".join(
+        [f"# Report: {state.objective}", "", "## Findings", *_findings_lines(state, hide)]
+    )
 
 
-def build_partial_report(state: GraphState, reason: BudgetReason | None) -> str:
+def build_partial_report(
+    state: GraphState, reason: BudgetReason | None, hide: Collection[str] = ()
+) -> str:
     """Findings so far, what was not done, and why: the user keeps the work that was finished."""
     why = _WHY.get(reason, "the run was stopped early") if reason else "the run was stopped early"
     done_phases = {p for p in state.completed_phases}
@@ -51,7 +58,7 @@ def build_partial_report(state: GraphState, reason: BudgetReason | None) -> str:
         f"This analysis is incomplete because {why}.",
         "",
         "## Findings so far",
-        *_findings_lines(state),
+        *_findings_lines(state, hide),
         "",
         "## Not done",
         f"- Phases never completed: {', '.join(not_done) or 'none'}",

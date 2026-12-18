@@ -113,6 +113,16 @@ user-role instruction (record the finding now: supported / refuted / inconclusiv
 say why not) before the stop is accepted; a `finalize_nudge` event is logged. A stop with still no
 finding ends as `no_finding`.
 
+## Wrap-up hint (`InvestigatorConfig.wrap_up_hint`, default on)
+
+When no finding is recorded yet and the tokens left fall below a reserve (the larger of
+`wrap_up_min_tokens`, 4000, and `wrap_up_reserve_fraction`, 25%, of `max_tokens`; at most half of
+it) or at most two model calls are left, the next model call gets one user-role hint to record its
+best finding now (`inconclusive` with the partial results if needed) before the hard stop; a
+`wrap_up_hint` event is logged. If the investigator still ends on a budget stop with successful
+queries and no finding, the fan-out records an `inconclusive` finding that cites those artifacts
+(`InvestigatorResult.artifact_ids`).
+
 ## Scratchpad (`PIPELINE_SCRATCHPAD`, default off)
 
 Compaction (above) keeps the artifact ids of old results but loses what the investigator itself had

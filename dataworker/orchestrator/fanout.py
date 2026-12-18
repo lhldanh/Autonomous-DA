@@ -40,6 +40,7 @@ from dataworker.agents import (
     finish_from_result,
     run_with_brief,
 )
+from dataworker.agents.lifecycle import status_for
 from dataworker.agents.models import TERMINAL
 from dataworker.clarify import (
     load_execute_clarified,
@@ -55,6 +56,7 @@ from dataworker.investigator.execute_node import to_node_result
 from dataworker.investigator.graph import Investigator
 from dataworker.investigator.ledger import (
     MAX_CAVEAT,
+    MAX_EVIDENCE,
     Finding,
     FindingsLedger,
     FindingUsage,
@@ -1151,6 +1153,17 @@ class FanOut:
         the verifier to check); it keeps the step's outcome in the ledger, reflect and the
         hypothesis bookkeeping. Idempotent per agent run."""
         who = "" if reason.startswith("investigator ") else "investigator "
+        # An investigator that ran out of budget after successful queries but recorded nothing:
+        # the finding cites those results instead of citing nothing.
+        evidence: list[str] = []
+        if (
+            result is not None
+            and not result.findings
+            and result.artifact_ids
+            and status_for(result) is AgentStatus.BUDGET_EXHAUSTED
+        ):
+            evidence = result.artifact_ids[-MAX_EVIDENCE:]
+            reason = f"{reason}; {len(evidence)} query result(s) were produced but no finding"
         text = _clip(f"step {t.step.id} inconclusive: {who}{reason}", MAX_CLAIM)
         usage = (
             FindingUsage(tokens=result.tokens_used, steps=result.steps, sql_calls=result.sql_calls)
@@ -1163,7 +1176,7 @@ class FanOut:
                     id=finding_id(self.run_id, f"inconclusive:{t.agent_id}"),
                     run_id=self.run_id,
                     claim=text,
-                    evidence_artifact_ids=[],
+                    evidence_artifact_ids=evidence,
                     caveat=_clip(reason, MAX_CAVEAT),
                     confidence="low",
                     agent=SYNTHETIC_AGENT,

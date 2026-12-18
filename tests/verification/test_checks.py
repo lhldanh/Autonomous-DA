@@ -154,7 +154,7 @@ CASES: list[tuple[str, str, str, dict[str, Any], Severity]] = [
     (
         "number-partly-absent",
         CHECK_CLAIM_NUMBER,
-        "Orders grew from 100 to 125, up 25%",
+        "Orders grew from 100 to 125, up 40%",
         {"data": {"n": [100, 125]}},
         W,
     ),

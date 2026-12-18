@@ -219,6 +219,12 @@ EVENTS: tuple[EventDoc, ...] = (
         "level, reason",
     ),
     _e(
+        "dataworker.pipeline.events:EVENT_FINDING_DEDUPLICATED",
+        TR,
+        "pipeline/nodes.py",
+        "dropped, kept",
+    ),
+    _e(
         "dataworker.pipeline.events:EVENT_FINAL_REPORT",
         TR,
         "pipeline/nodes.py",
@@ -345,6 +351,12 @@ EVENTS: tuple[EventDoc, ...] = (
         "agent, step",
     ),
     _e(
+        "dataworker.investigator.state:EVENT_WRAP_UP_HINT",
+        TR,
+        "investigator/graph.py",
+        "agent, step, tokens_used, tokens_left",
+    ),
+    _e(
         "dataworker.investigator.scratchpad:EVENT_SCRATCHPAD_NOTE",
         TR,
         "investigator/scratchpad.py tools",
@@ -378,7 +390,7 @@ EVENTS: tuple[EventDoc, ...] = (
         "dataworker.verification.node:EVENT_KIND_VERIFICATION",
         TR,
         "verification/node.py",
-        "finding_id, severity, l1, critic",
+        "finding_id, severity, l1, critic (verdict, reasons, caveats, guard, valid, prompt_version)",
     ),
     _e(
         "dataworker.verification.agent:EVENT_KIND_VERIFIER",

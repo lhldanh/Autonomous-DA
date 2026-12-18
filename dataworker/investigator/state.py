@@ -40,6 +40,14 @@ FINALIZE_NUDGE = (
 )
 
 
+EVENT_WRAP_UP_HINT = "wrap_up_hint"
+WRAP_UP_HINT = (
+    "You are almost out of budget. Record your best finding NOW with record_finding, citing the "
+    "artifacts you already have: status supported or refuted if the results settle it, else "
+    "inconclusive with what the partial results show and the caveats. Do not start new queries."
+)
+
+
 class InvestigatorConfig(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -63,6 +71,13 @@ class InvestigatorConfig(BaseModel):
     # user-role instruction, `FINALIZE_NUDGE`) to record one before the stop is accepted. Whatever
     # it does, a stop with no finding ends as `StopReason.NO_FINDING`, never as a success.
     finalize_nudge: bool = True
+    # Before the hard stop: when the tokens left fall below a reserve (the larger of
+    # `wrap_up_min_tokens` and `wrap_up_reserve_fraction` of `max_tokens`, at most half of it), or
+    # at most two model calls are left, and no finding is recorded, the next model call gets a
+    # user-role hint (`WRAP_UP_HINT`) to record its best finding. Once per investigation.
+    wrap_up_hint: bool = True
+    wrap_up_reserve_fraction: float = Field(default=0.25, gt=0.0, le=0.5)
+    wrap_up_min_tokens: int = Field(default=4_000, ge=0)
     # Data-reading tool calls (execute_sql, sample_table, count_rows_where, distinct_values) per
     # investigation; the gateway refuses the next one (`sql_call_limit`). None: no cap.
     max_sql_calls: int | None = Field(default=None, gt=0)
@@ -101,11 +116,26 @@ class InvestigatorResult(BaseModel):
     tool_errors: int = 0
     sql_calls: int = 0  # data-reading tool calls the gateway let through
     final_answer: str | None = None
+    # Artifacts of the data-reading calls that succeeded (ids only, oldest first, capped): what an
+    # investigator that ran out of budget before recording a finding had in hand.
+    artifact_ids: list[str] = Field(default_factory=list)
     prompt_version: str
     # Set with `StopReason.STUCK`: the stuck pattern and what was tried (the inconclusive caveat).
     stuck_caveat: str | None = None
     # Notes written to the scratchpad (a count only: the notes die with the agent run).
     scratchpad_notes: int = 0
+
+
+def wrap_up_due(*, steps: int, tokens_used: int, config: InvestigatorConfig) -> bool:
+    """Is the investigation close enough to a hard cap that it should record a finding now?
+    `steps` and `tokens_used` are what was spent before the model call about to be made."""
+    if not config.wrap_up_hint:
+        return False
+    reserve = min(
+        max(config.wrap_up_min_tokens, int(config.wrap_up_reserve_fraction * config.max_tokens)),
+        config.max_tokens // 2,
+    )
+    return config.max_tokens - tokens_used <= reserve or config.max_steps - steps <= 2
 
 
 def decide_stop(

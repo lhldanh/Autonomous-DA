@@ -26,8 +26,10 @@ from dataworker.verification.models import (
 )
 from dataworker.verification.numbers import (
     CellMatch,
+    DerivedMatch,
     MatchKind,
     ParsedNumber,
+    derive_from_cells,
     extract_numbers,
     match_in_frame,
     numeric_columns,
@@ -78,6 +80,27 @@ class CheckContext:
                     out.append(CellMatch(num, kind, col, art.artifact_id))
                 if art.table.height > 1 and float(art.table.height) == abs(num.value):
                     out.append(CellMatch(num, MatchKind.ROW_COUNT, None, art.artifact_id))
+        return out
+
+    @cached_property
+    def derived(self) -> list[DerivedMatch]:
+        """Claimed numbers that are no cell but the difference, sum, ratio, percentage change or
+        share of two cells of one artifact (a figure the model computed)."""
+        matched = {id(m.number) for m in self.matches}
+        out: list[DerivedMatch] = []
+        for num in self.numbers:
+            if id(num) in matched:
+                continue
+            for art in self.artifacts:
+                d = derive_from_cells(
+                    num,
+                    art.table,
+                    rel_tol=self.config.number_rel_tol,
+                    artifact_id=art.artifact_id,
+                )
+                if d is not None:
+                    out.append(d)
+                    break
         return out
 
     def result(self, name: str, severity: Severity, message: str) -> CheckResult:
@@ -228,6 +251,68 @@ def _joins_before(select: exp.Select) -> bool:
     )
 
 
+def _join_key_names(select: exp.Select) -> set[str]:
+    """Column names equated in the ON clauses of this SELECT's joins (the join keys)."""
+    keys: set[str] = set()
+    for join in select.args.get("joins") or []:
+        on = join.args.get("on")
+        if on is None:
+            continue
+        for eq in on.find_all(exp.EQ):
+            keys.update(c.name.lower() for c in eq.find_all(exp.Column))
+    return keys
+
+
+def _grouped_by_join_key(select: exp.Select) -> bool:
+    group = select.args.get("group")
+    if group is None:
+        return False
+    keys = _join_key_names(select)
+    return any(c.name.lower() in keys for e in group.expressions for c in e.find_all(exp.Column))
+
+
+def _grouped_relations(select: exp.Select, tree: exp.Expr) -> dict[str, set[str]]:
+    """Relations of `select` that are a subquery or CTE which is itself aggregated with a GROUP
+    BY (one row per group, so joining it repeats nothing): alias or name -> its output columns."""
+    ctes = {
+        c.alias_or_name.lower(): c.this
+        for c in tree.find_all(exp.CTE)
+        if isinstance(c.this, exp.Select) and c.this.args.get("group") is not None
+    }
+    out: dict[str, set[str]] = {}
+    sources: list[exp.Expr] = []
+    src = select.args.get("from_") or select.args.get("from")
+    if src is not None:
+        sources.append(src.this if hasattr(src, "this") else src)
+    sources += [j.this for j in select.args.get("joins") or []]
+    for node in sources:
+        inner: exp.Expr | None = None
+        if isinstance(node, exp.Subquery):
+            inner = node.this
+        elif isinstance(node, exp.Table) and node.name.lower() in ctes:
+            inner = ctes[node.name.lower()]
+        if isinstance(inner, exp.Select) and inner.args.get("group") is not None:
+            out[node.alias_or_name.lower()] = {e.alias_or_name.lower() for e in inner.expressions}
+    return out
+
+
+def _agg_input_is_pre_aggregated(agg: exp.Expr, select: exp.Select, tree: exp.Expr) -> bool:
+    """The aggregate reads only columns of relations that are already grouped (a CTE or subquery
+    with GROUP BY), so the join cannot repeat their rows. An unqualified column counts when it is
+    an output column of a grouped relation."""
+    grouped = _grouped_relations(select, tree)
+    cols = list(agg.find_all(exp.Column))
+    if not grouped or not cols:
+        return False
+    for c in cols:
+        if c.table:
+            if c.table.lower() not in grouped:
+                return False
+        elif not any(c.name.lower() in outs for outs in grouped.values()):
+            return False
+    return True
+
+
 def static_fan_out_risks(sql: str | None, dialect: str | None = None) -> list[str]:
     """Aggregates (SUM/AVG/COUNT without DISTINCT) computed over a join: the fan-out shape."""
     tree = _parse(sql, dialect)
@@ -239,6 +324,12 @@ def static_fan_out_risks(sql: str | None, dialect: str | None = None) -> list[st
             continue
         for agg in _own_aggregates(select):
             if isinstance(agg, exp.Count) and isinstance(agg.this, exp.Distinct):
+                continue
+            # not a fan-out: the input is already aggregated per join key (a CTE / subquery with
+            # GROUP BY), or an AVG per join key (repeated parent rows do not move an average)
+            if _agg_input_is_pre_aggregated(agg, select, tree) or (
+                isinstance(agg, exp.Avg) and _grouped_by_join_key(select)
+            ):
                 continue
             risks.append(agg.sql()[:60])
     return risks
@@ -419,9 +510,17 @@ def check_claim_numbers(ctx: CheckContext) -> list[CheckResult]:
         return [ctx.result(CHECK_CLAIM_NUMBER, Severity.INFO, "claim states no numbers")]
     matched = {id(m.number) for m in ctx.matches}
     missing = [n for n in ctx.numbers if id(n) not in matched]
+    derived = ctx.derived
+    got = {id(d.number) for d in derived}
+    missing = [n for n in missing if id(n) not in got]
+    note = f" ({'; '.join(d.describe() for d in derived)})" if derived else ""
     if not missing:
         return [
-            ctx.result(CHECK_CLAIM_NUMBER, Severity.INFO, "every claimed number is in the evidence")
+            ctx.result(
+                CHECK_CLAIM_NUMBER,
+                Severity.INFO,
+                f"every claimed number is in the evidence{note}",
+            )
         ]
     names = ", ".join(n.raw for n in missing)
     if len(missing) == len(ctx.numbers):
@@ -436,7 +535,7 @@ def check_claim_numbers(ctx: CheckContext) -> list[CheckResult]:
         ctx.result(
             CHECK_CLAIM_NUMBER,
             Severity.WARN,
-            f"claimed number(s) not found in the artifact (derived?): {names}",
+            f"claimed number(s) not found in the artifact (derived?): {names}{note}",
         )
     ]
 
