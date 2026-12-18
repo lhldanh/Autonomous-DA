@@ -253,3 +253,52 @@ class ProportionHomogeneityResult(StatResult):
     cramers_v: float
     min_expected: float
     pairwise: list[ProportionPair]
+
+
+class PooledEffect(StatResult):
+    effect: float
+    se: float
+    ci_low: float
+    ci_high: float
+    z: float
+    p_value: float  # two-sided, effect != 0
+
+
+class HeterogeneityGroup(StatResult):
+    label: str
+    n_a: int
+    n_b: int
+    effect: float  # arm A minus arm B (difference of means or risk difference)
+    se: float
+    ci_low: float
+    ci_high: float
+    weight_fixed: float  # share of the fixed-effect weight, sums to 1
+    weight_random: float  # share of the random-effects weight, sums to 1
+    z_vs_pooled: float  # (effect - fixed pooled) / SE of that difference
+    p_vs_pooled: float  # two-sided, unadjusted
+    p_adjusted: float  # Holm over the groups
+    differs_from_pooled: bool  # p_adjusted < alpha
+
+
+class ExcludedGroup(StatResult):
+    label: str
+    reason: str
+
+
+class HeterogeneityResult(StatResult):
+    """Does an A-versus-B effect differ across groups (Cochran's Q, I^2, DerSimonian-Laird)."""
+
+    kind: Literal["means", "proportions"]
+    effect_measure: str
+    k: int  # groups used
+    groups: list[HeterogeneityGroup]
+    excluded: list[ExcludedGroup] = Field(default_factory=list)
+    q: float
+    df: int
+    p_heterogeneity: float
+    i_squared: float  # percent, 0 to 100
+    tau_squared: float  # DerSimonian-Laird between-group variance of the effect
+    fixed: PooledEffect
+    random: PooledEffect
+    confidence: float = 0.95
+    alpha: float = 0.05

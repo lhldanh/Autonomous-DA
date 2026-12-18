@@ -15,6 +15,7 @@ Pure functions returning typed pydantic results; every result has `interpretatio
 | `mann_whitney_u` | normal approximation, tie-corrected variance, 0.5 continuity correction, rank-biserial |
 | `cohens_d`, `compare_groups` | pooled-SD d; combined Welch + MWU + effect sizes |
 | `compare_means_summary` | exact tests from per-group (n, mean, sd) rows: Welch t + Hedges g (2 groups), Welch ANOVA + Holm-adjusted pairwise Welch (3+), eta/omega squared approximations |
+| `heterogeneity_test` | does an A-vs-B effect differ across groups, from per-group x arm (n, mean, sd) or (n, successes): per-group effect (mean difference / risk difference) with SE and normal CI, Cochran's Q (chi-square, k-1 df), I^2, DerSimonian-Laird tau^2, fixed and random pooled effect, Holm-adjusted per-group test against the fixed pooled effect; groups with n < 2 or zero variance are excluded and listed, n < 30 per arm warns, at most 500 groups |
 | `proportions_homogeneity` | chi-square of homogeneity over (group, successes, n) rows + Holm-adjusted pairwise z-tests |
 | `chi_square_independence` | r x c counts, Cramer's V, expected-count warnings, no Yates correction |
 | `bootstrap_ci` | percentile CI, `random.Random(seed)` (default 12345) so results reproduce |
@@ -34,7 +35,7 @@ property tests (symmetry, affine invariance, monotone CDF, `I_x(a,b)+I_{1-x}(b,a
 calibration of the p-values by simulation, BH <= Bonferroni).
 
 **Tools** (toolbox `stats`): `describe_data`, `correlation`, `linear_regression`, `compare_groups`,
-`chi_square`, `adjust_p_values`, `logistic_regression`, `proportion_test`, `mann_whitney`, `compare_means_summary`. Arguments name an `artifact_id` plus column names; the artifact
+`chi_square`, `adjust_p_values`, `logistic_regression`, `proportion_test`, `mann_whitney`, `compare_means_summary`, `heterogeneity_test`. Arguments name an `artifact_id` plus column names; the artifact
 is resolved by `ArtifactStore` (strict id pattern, never a path) and read with polars in-process:
 no sandbox, no writes. Phases `explore/execute/verify`, agents `investigator` and `verifier`,
 cost `cheap`. At most 200,000 rows are read; a truncated source artifact adds a warning. Budget:
@@ -52,7 +53,7 @@ separation, fewer than 10 events per predictor, correlated predictors and droppe
 z-test with a Newcombe hybrid-score CI for the difference (counts, or a 0/1 outcome by group).
 `compare_means_summary` and the per-group mode of `proportion_test` (`group_column` +
 `successes_column` + `n_column`) test a whole population from a SQL `GROUP BY` (COUNT, AVG,
-STDDEV_SAMP), so the investigator never tests a capped row sample. `mann_whitney` is the rank-sum test (normal approximation, tie-corrected variance) with
+STDDEV_SAMP), so the investigator never tests a capped row sample. `heterogeneity_test` takes one row per group with both arms' summaries (aggregate group x arm in SQL first, never raw rows) and answers "does the effect differ by category". It is verified against the BCG vaccine meta-analysis (Q = 152.23, I^2 = 92.1%, tau^2 = 0.3088, random pooled log RR -0.7141) and hand-computed cases. `mann_whitney` is the rank-sum test (normal approximation, tie-corrected variance) with
 rank-biserial and common-language effect sizes and medians. Verified against the closed-form
 2x2 logistic fit (`b1 = ln(ad/bc)`, `SE = sqrt(1/a+1/b+1/c+1/d)`), score equations, simulation
 recovery and the Newcombe (1998) worked example.

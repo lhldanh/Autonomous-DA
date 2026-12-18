@@ -18,7 +18,12 @@ def test_prompt_renders_without_unresolved_placeholders() -> None:
 def test_prompt_steers_tests_to_sql_aggregates_not_row_samples() -> None:
     text = render_system_prompt(phase="execute", max_steps=12)
     assert "never test a row sample" in text
-    assert "STDDEV_SAMP" in text and "compare_means_summary" in text and "proportion_test" in text
+    assert (
+        "STDDEV_SAMP" in text
+        and "compare_means_summary" in text
+        and "proportion_test" in text
+        and "heterogeneity_test" in text
+    )
 
 
 def test_prompt_version_is_set_and_prompt_is_stable() -> None:

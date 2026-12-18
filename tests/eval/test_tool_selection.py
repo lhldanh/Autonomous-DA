@@ -61,7 +61,7 @@ class FakeChat(BaseChatModel):
 
 
 def test_gold_set_is_well_formed(cases: list[ToolCase], registry) -> None:
-    assert 30 <= len(cases) <= 40
+    assert 30 <= len(cases) <= 45
     assert check_cases(cases, registry) == []
     assert {c.role for c in cases} == {"planner", "investigator", "verifier", "reporter"}
     # the gold set exercises every new toolbox
@@ -186,7 +186,7 @@ def test_llm_policy_with_a_fake_model(cases: list[ToolCase], registry) -> None:
             json.loads(line)["name"] for line in system.split("FUNCTIONS\n", 1)[1].splitlines()
         }
         assert listed == names
-    assert res.summary.max_menu_size <= 24
+    assert res.summary.max_menu_size <= 25
     assert res.summary.max_prompt_tokens is not None and res.summary.max_prompt_tokens < 3_500
 
 

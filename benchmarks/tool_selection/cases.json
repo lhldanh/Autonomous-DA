@@ -733,6 +733,42 @@
         "compare_means_summary",
         "execute_python"
       ]
+    },
+    {
+      "id": "ts-40",
+      "role": "investigator",
+      "phase": "execute",
+      "situation": "Does the late-delivery effect on review score differ by product category? Artifact art-63 has one row per category with n, avg_score and stddev_score for late and on-time orders (n_late, avg_late, sd_late, n_ontime, avg_ontime, sd_ontime).",
+      "acceptable_first": [
+        "heterogeneity_test"
+      ],
+      "trajectory": [
+        "heterogeneity_test"
+      ],
+      "alt_trajectories": [],
+      "forbidden": [
+        "compare_means_summary",
+        "compare_groups",
+        "execute_python"
+      ]
+    },
+    {
+      "id": "ts-41",
+      "role": "investigator",
+      "phase": "execute",
+      "situation": "Is the gap in refund rate between mobile and desktop users the same in every country? Artifact art-64 has one row per country with users and refunds for mobile and for desktop.",
+      "acceptable_first": [
+        "heterogeneity_test"
+      ],
+      "trajectory": [
+        "heterogeneity_test"
+      ],
+      "alt_trajectories": [],
+      "forbidden": [
+        "proportion_test",
+        "chi_square",
+        "execute_python"
+      ]
     }
   ]
 }

@@ -28,6 +28,7 @@ STATS_TOOLS: tuple[str, ...] = (
     "proportion_test",
     "compare_means_summary",
     "mann_whitney",
+    "heterogeneity_test",
     "linear_regression",
     "logistic_regression",
     "adjust_p_values",

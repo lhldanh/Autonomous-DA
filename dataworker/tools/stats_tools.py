@@ -56,6 +56,7 @@ TOOL_NAMES = (
     "proportion_test",
     "mann_whitney",
     "compare_means_summary",
+    "heterogeneity_test",
 )
 
 
@@ -230,6 +231,54 @@ class MeansSummaryArgs(_Args):
         return self
 
 
+class HeterogeneityArgs(_Args):
+    artifact_id: ArtifactId = Field(
+        description=(
+            "Artifact with ONE ROW PER GROUP holding both arms' summaries (a SQL GROUP BY on "
+            "group x arm, pivoted to one row per group), never raw rows."
+        )
+    )
+    group_column: ColumnName = Field(description="Column with the group label, e.g. category.")
+    kind: Literal["means", "proportions"] = Field(
+        description="means: n, mean, sd per arm; proportions: n and successes per arm."
+    )
+    n_a_column: ColumnName = Field(description="Column with the size of arm A in the group.")
+    n_b_column: ColumnName = Field(description="Column with the size of arm B in the group.")
+    mean_a_column: ColumnName | None = Field(default=None, description="means: AVG of arm A.")
+    sd_a_column: ColumnName | None = Field(default=None, description="means: STDDEV_SAMP of A.")
+    mean_b_column: ColumnName | None = Field(default=None, description="means: AVG of arm B.")
+    sd_b_column: ColumnName | None = Field(default=None, description="means: STDDEV_SAMP of B.")
+    successes_a_column: ColumnName | None = Field(
+        default=None, description="proportions: successes in arm A."
+    )
+    successes_b_column: ColumnName | None = Field(
+        default=None, description="proportions: successes in arm B."
+    )
+    arm_a: Annotated[str, StringConstraints(max_length=80)] = Field(
+        default="A", description="Name of arm A, e.g. 'late'; the effect is A minus B."
+    )
+    arm_b: Annotated[str, StringConstraints(max_length=80)] = Field(
+        default="B", description="Name of arm B, e.g. 'on time'."
+    )
+
+    @model_validator(mode="after")
+    def _columns_for_kind(self) -> HeterogeneityArgs:
+        means = [self.mean_a_column, self.sd_a_column, self.mean_b_column, self.sd_b_column]
+        props = [self.successes_a_column, self.successes_b_column]
+        if self.kind == "means":
+            if any(c is None for c in means) or any(c is not None for c in props):
+                raise ValueError(
+                    "kind 'means' needs mean_a_column, sd_a_column, mean_b_column, sd_b_column "
+                    "and no successes columns"
+                )
+        elif any(c is None for c in props) or any(c is not None for c in means):
+            raise ValueError(
+                "kind 'proportions' needs successes_a_column and successes_b_column and no "
+                "mean/sd columns"
+            )
+        return self
+
+
 class MannWhitneyArgs(CompareArgs):
     pass
 
@@ -300,6 +349,13 @@ class MeansSummaryToolResult(_ToolResult):
     mean_column: str
     spread_column: str
     result: stats.MeansSummaryResult
+
+
+class HeterogeneityToolResult(_ToolResult):
+    group_column: str
+    arm_a: str
+    arm_b: str
+    result: stats.HeterogeneityResult
 
 
 class MannWhitneyToolResult(_ToolResult):
@@ -905,6 +961,57 @@ def register_stats_tools(registry: ToolRegistry, store: ArtifactStore) -> None:
             interpretation_warnings=list(dict.fromkeys(warns + w)),
         )
 
+    def heterogeneity_test(
+        args: HeterogeneityArgs, ctx: ToolCallContext
+    ) -> HeterogeneityToolResult:
+        df, warns = load(args.artifact_id, ctx.run_id)
+        labels = [_norm(g) for g in column(df, args.group_column, numeric=False).to_list()]
+        ns_a = integer_column(df, args.n_a_column)
+        ns_b = integer_column(df, args.n_b_column)
+        floats: list[list[float | None]] = []
+        counts: list[list[int | None]] = []
+        if args.kind == "means":
+            for c in (args.mean_a_column, args.sd_a_column, args.mean_b_column, args.sd_b_column):
+                assert c is not None
+                floats.append(column(df, c, numeric=True).cast(pl.Float64).to_list())
+        else:
+            for c in (args.successes_a_column, args.successes_b_column):
+                assert c is not None
+                counts.append(integer_column(df, c))
+        rows: list[stats.MeanArms | stats.ProportionArms] = []
+        missing: list[str] = []
+        for i, lab in enumerate(labels):
+            na, nb = ns_a[i], ns_b[i]
+            if na is None or nb is None:
+                missing.append(lab)
+            elif args.kind == "means":
+                ma, sa, mb, sb = (f[i] for f in floats)
+                if ma is None or sa is None or mb is None or sb is None:
+                    missing.append(lab)
+                else:
+                    rows.append(stats.MeanArms(lab, na, ma, sa, nb, mb, sb))
+            else:
+                xa, xb = (c[i] for c in counts)
+                if xa is None or xb is None:
+                    missing.append(lab)
+                else:
+                    rows.append(stats.ProportionArms(lab, na, xa, nb, xb))
+        if missing:
+            shown = ", ".join(f"'{x}'" for x in missing[:5])
+            warns.append(f"{len(missing)} group(s) had a missing value and were skipped: {shown}")
+        try:
+            res, w = _quiet(stats.heterogeneity_test(rows))
+        except stats.StatsError as exc:
+            raise _stats_error(exc) from exc
+        return HeterogeneityToolResult(
+            artifact_id=args.artifact_id,
+            group_column=args.group_column,
+            arm_a=args.arm_a,
+            arm_b=args.arm_b,
+            result=res,
+            interpretation_warnings=list(dict.fromkeys(warns + w)),
+        )
+
     def adjust_p_values(args: AdjustArgs, ctx: ToolCallContext) -> AdjustResult:
         try:
             res, w = _quiet(stats.adjust_p_values(args.p_values, args.method, args.alpha))
@@ -1008,6 +1115,18 @@ def register_stats_tools(registry: ToolRegistry, store: ArtifactStore) -> None:
         MeansSummaryArgs,
         MeansSummaryToolResult,
         compare_means_summary,
+    )
+    spec(
+        "heterogeneity_test",
+        "Test whether an A-vs-B effect differs across groups: per-group effect with CI, "
+        "Cochran's Q, I^2, tau^2, pooled fixed and random effect, Holm-adjusted flags. "
+        "Aggregate per group x arm in SQL first, one row per group; never pass raw rows. "
+        "Use when: does the effect differ by category or subgroup. Not for: one comparison "
+        "(compare_means_summary, proportion_test). Example: late-delivery effect on review "
+        "score by category.",
+        HeterogeneityArgs,
+        HeterogeneityToolResult,
+        heterogeneity_test,
     )
     spec(
         "mann_whitney",
