@@ -144,6 +144,9 @@ def _tokens(response: BaseMessage, prompt_chars: int) -> int:
     return (prompt_chars + len(_text(response))) // 4 + 1
 
 
+FAILED_STEP_DESC = 50  # characters of a failed step's description in the partial headline
+
+
 def _clip(text: str, limit: int) -> str:
     text = " ".join(text.split())
     return text if len(text) <= limit else text[: limit - 3] + "..."
@@ -287,6 +290,7 @@ class PipelineNodes:
         self._feedback: dict[str, list[str]] = {}
         self._verifications: list[FindingVerification] = []
         self._verified: list[VerifiedFinding] = []  # verifier-agent results of this round
+        self._verifier_outcomes: dict[str, str] = {}  # finding id -> confirmed | inconclusive | ...
         self._rejected_ids: set[str] = set()  # findings verification rejected, over all rounds
         self._rejected_now: dict[str, str] = {}  # step id -> reason, for this verify round
         finding_level = parts.verify_finding
@@ -673,6 +677,9 @@ class PipelineNodes:
             v.finding_id for v in self._verifications if v.severity is Severity.FAIL
         )
         self._rejected_ids.update(vf.finding_id for vf in self._verified if vf.contradicted)
+        self._verifier_outcomes.update(
+            {vf.finding_id: vf.verifier.verdict for vf in self._verified if vf.verifier}
+        )
         for v in self._verifications:
             step = by_artifact.get(v.finding_id) or self._step_of_finding(v.finding_id, by_artifact)
             if step is None:
@@ -876,6 +883,7 @@ class PipelineNodes:
             sink=p.sink,
             run_id=p.run_id,
             rejected=self._rejected_ids,
+            verifier_outcomes=self._verifier_outcomes,
             **kw,
         )
 
@@ -948,7 +956,7 @@ class PipelineNodes:
         evidence, _ = safe_evidence(tree, p.store)
         hide = self._deduplicate(state)
         failed = [
-            f"{s.id} ({s.description})"
+            f"{s.id} ({_clip(s.description, FAILED_STEP_DESC)})"
             for s in (tree.steps if tree else [])
             if s.status in (StepStatus.FAILED, StepStatus.REJECTED)
         ]
@@ -961,7 +969,7 @@ class PipelineNodes:
             state,
             tree,
             partial=True,
-            stop_reason=stop_headline(state.budget_exhausted, state.errors, failed),
+            stop_reason=stop_headline(state.budget_exhausted, state.errors),
         )
         text = "\n".join(
             [

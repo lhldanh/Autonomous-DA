@@ -22,6 +22,7 @@ from dataworker.context.agent_contexts import build_synthesizer_context
 from dataworker.context.budgets import DEFAULT_BUDGETS, ContextBudgets
 from dataworker.context.builder import BuiltContext
 from dataworker.context.tokens import DEFAULT_COUNTER, TokenCounter
+from dataworker.synthesis.confidence import Ceiling, confidence_ceiling, final_confidence
 from dataworker.synthesis.grounding import (
     Known,
     check_key_point,
@@ -102,20 +103,21 @@ def _clip(text: str, limit: int) -> str:
 
 
 def cap_confidence(level: Confidence, inp: SynthesisInput) -> Confidence:
-    """The model's confidence, never above what the run supports: a partial run, or one with no
-    `supported` finding, is `low`; a refuted or inconclusive majority is at most `medium`."""
-    if inp.partial or not any(f.status == "supported" for f in inp.findings):
-        return "low"
-    if sum(f.status != "supported" for f in inp.findings) * 2 > len(inp.findings):
-        return lowest(level, "medium")
-    return level
+    """The model's confidence, never above the ceiling the verified facts allow."""
+    return final_confidence(level, confidence_ceiling(inp))
+
+
+def _conf_fields(ceiling: Ceiling, model: Confidence | None) -> dict[str, Any]:
+    return {
+        "model_confidence": model,
+        "confidence_ceiling": ceiling.level,
+        "ceiling_inputs": ceiling.inputs,
+        "ceiling_rules": ceiling.rules,
+    }
 
 
 def deterministic_limits(inp: SynthesisInput) -> list[str]:
     out: list[str] = []
-    if inp.partial:
-        why = f" ({inp.stop_reason})" if inp.stop_reason else ""
-        out.append(f"The analysis is incomplete{why}; the answer covers only what was verified.")
     out += [_clip(g, 200) for g in inp.gaps[:4]]
     for f in inp.findings:
         if f.caveat:
@@ -129,8 +131,16 @@ def fallback_synthesis(inp: SynthesisInput, reason: str, *, tokens: int = 0) -> 
     limits = deterministic_limits(inp)
     if not findings:
         answer = "No finding was verified, so the question could not be answered."
+        ceiling = confidence_ceiling(inp)
         return Synthesis(
-            answer, (), tuple(limits[:MAX_LIMITS]), "low", inp.partial, reason, tokens=tokens
+            answer,
+            (),
+            tuple(limits[:MAX_LIMITS]),
+            "low",
+            inp.partial,
+            reason,
+            tokens=tokens,
+            **_conf_fields(ceiling, None),
         )
     claims = " ".join(_sentence(f.claim) for f in findings[:MAX_FALLBACK_CLAIMS])
     more = len(findings) - MAX_FALLBACK_CLAIMS
@@ -144,7 +154,8 @@ def fallback_synthesis(inp: SynthesisInput, reason: str, *, tokens: int = 0) -> 
         *limits,
     ]
     levels: list[Confidence] = [f.confidence for f in findings]
-    conf = cap_confidence(lowest(*levels), inp)
+    ceiling = confidence_ceiling(inp)
+    conf = final_confidence(lowest(*levels), ceiling)
     return Synthesis(
         answer,
         points,
@@ -154,6 +165,7 @@ def fallback_synthesis(inp: SynthesisInput, reason: str, *, tokens: int = 0) -> 
         reason,
         tokens=tokens,
         findings=len(findings),
+        **_conf_fields(ceiling, None),
     )
 
 
@@ -255,13 +267,15 @@ class Synthesizer:
                 f"{len(dropped)} statement(s) written for this summary were removed because they "
                 "quoted figures or findings that the verified results do not contain."
             )
+        ceiling = confidence_ceiling(inp)
         return Synthesis(
             " ".join(answer.kept),
             tuple(points),
             tuple(limits[:MAX_LIMITS]),
-            cap_confidence(reply.confidence, inp),
+            final_confidence(reply.confidence, ceiling),
             inp.partial,
             dropped=tuple(dropped),
             tokens=tokens,
             findings=len(inp.findings),
+            **_conf_fields(ceiling, reply.confidence),
         )

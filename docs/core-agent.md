@@ -261,7 +261,7 @@ CLI trace (`python -m dataworker.cli trace <run_id>`) and as a "Tool result" row
 | `context_built` | `tool_result` | `context/events.py`, `investigator/graph.py` | agent, source, budget, total_tokens, truncated, compacted, dropped, excluded, sections (prompt) or original_tokens, kept_verbatim_messages, digested_* (history) |
 | `plan_saved` | `tool_result` | `planning/node.py`, `planning/critique.py` | rev, steps, replan |
 | `plan_critique` | `tool_result` | `planning/critique.py` | round, rounds, rev, verdict, critic, n_issues, by_kind, by_severity, issues, critic_error; error (verdict revise_failed) |
-| `synthesis_built` | `tool_result` | `pipeline/synthesis.py` | key_points, dropped_sentences, dropped, tokens, findings, confidence, fallback, partial |
+| `synthesis_built` | `tool_result` | `pipeline/synthesis.py` | key_points, dropped_sentences, dropped, tokens, findings, confidence, model_confidence, confidence_ceiling, ceiling_rules, ceiling_inputs, fallback, partial |
 | `synthesis_fallback` | `tool_result` | `pipeline/synthesis.py` | reason, findings, dropped_sentences |
 | `replan_triggered` | `tool_result` | `planning/replan.py` | trigger, reason, affected_step_ids, keep_findings, from_rev |
 | `replan_blocked` | `tool_result` | `planning/replan.py` | trigger, blocked_by, rev |

@@ -47,11 +47,30 @@ they rest on, what is not established, and a confidence. Flag off, the report is
 4. **Fallback**. If the model errors, the reply is invalid after the repair turn, no sentence of
    the answer survives, or there are no findings, the section is built from the findings' own
    claims (`fallback_synthesis`), so it always exists. It says it is a summary of the findings.
-5. **Confidence cap**. Never above the evidence: a partial run, or one with no `supported`
-   finding, is `low`; a majority of refuted or inconclusive findings is at most `medium`.
+5. **Confidence** (`dataworker/synthesis/confidence.py`, deterministic). The label is a ceiling
+   computed from verified facts; the model's value can only lower it, never raise it. The same
+   findings therefore give the same ceiling whatever the model writes (the model may still choose
+   a lower label). Start at `high`; every rule that applies lowers the ceiling to its level:
+
+   | Rule | Applies when | Ceiling |
+   |---|---|---|
+   | `partial_run` | the run stopped early | low |
+   | `no_supported_finding` | no non-rejected finding has status `supported` | low |
+   | `single_supported_finding` | exactly one supported finding | medium |
+   | `weak_findings_majority` | more than half of the findings are refuted or inconclusive | medium |
+   | `caveated_majority` | more than half of the findings carry a caveat about a sample, cap, truncation or an inconclusive result | medium |
+   | `truncated_evidence` | an evidence artifact of any finding was cut by the row cap | medium |
+   | `no_finding_confirmed` | the verifier agent ran and confirmed no finding | medium |
+   | `unconfirmed_majority` | the verifier ran and more than half of the findings are inconclusive or unverified | medium |
+   | `hypotheses_not_supported` | more than half of the hypotheses are refuted or inconclusive | medium |
+
+   A run where the verifier agent never ran is not held against `no_finding_confirmed` or
+   `unconfirmed_majority`. The fallback summary uses the same ceiling (and the lowest finding
+   confidence). `synthesis_built` records `confidence` (final), `model_confidence`,
+   `confidence_ceiling`, `ceiling_rules` and `ceiling_inputs` (counts the rules read).
 
 A partial report keeps its headline ("This analysis is incomplete because ..."), then `## Answer`
-(which says it covers only what was verified, with the stop reason among the limits), then the
+(which says once that it covers only what was verified; the stop cause is in the headline, which names at most 3 failed steps with 50-character descriptions and "and N more"), then the
 findings so far. The synthesis runs once per run, in the report or partial node after the final
 verify, and not for a cancelled run (the graph stops before the node; the step also asks the cancel
 check right before the call).
@@ -66,7 +85,7 @@ and `instruction`. Never schema, raw rows, tool results, SQL or memory.
 
 | Kind | Payload |
 |---|---|
-| `synthesis_built` | `key_points`, `dropped_sentences`, `dropped` (first five, with the reason), `tokens`, `findings`, `confidence`, `fallback`, `partial` |
+| `synthesis_built` | `key_points`, `dropped_sentences`, `dropped` (first five, with the reason), `tokens`, `findings`, `confidence`, `model_confidence`, `confidence_ceiling`, `ceiling_rules`, `ceiling_inputs`, `fallback`, `partial` |
 | `synthesis_fallback` | `reason` (`no_findings`, `model_error: ...`, `invalid_reply: ...`, `ungrounded: ...`, `internal_error: ...`), `findings`, `dropped_sentences` |
 
 Both are rendered by `dataworker trace` and the web console. The answer is not part of the L3 audit

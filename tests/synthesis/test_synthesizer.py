@@ -203,7 +203,7 @@ def test_partial_run_says_so_and_is_low_confidence() -> None:
         reply(confidence="high"), partial=True, stop_reason="the token budget was used up"
     )
     assert s.confidence == "low" and s.partial
-    assert any("incomplete" in x and "token budget" in x for x in s.limits)
+    assert not any("incomplete" in x for x in s.limits)  # the Answer's note says it once
     prompt = "\n".join(str(m.content) for m in model.calls[0])
     assert "INCOMPLETE because the token budget was used up" in prompt
     text = "\n".join(render_answer(s))

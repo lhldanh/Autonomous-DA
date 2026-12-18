@@ -10,7 +10,7 @@ caller still gets an `## Answer` section.
 from __future__ import annotations
 
 import contextlib
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -58,21 +58,23 @@ def verified_findings(
     return [f for f in found if f.id not in dupes and f.id not in rejected]
 
 
-def _figures(finding: Finding, store: ArtifactStore) -> tuple[str, tuple[float, ...]]:
+def _figures(finding: Finding, store: ArtifactStore) -> tuple[str, tuple[float, ...], bool]:
     texts: list[str] = []
     numbers: list[float] = []
+    truncated = False
     for aid in finding.evidence_artifact_ids[:ARTIFACTS_PER_FINDING]:
         with contextlib.suppress(Exception):
             prov = store.read_provenance(aid)
             fig = artifact_figures(
                 aid, store.read_table(aid), prov.row_count, truncated=prov.truncated
             )
+            truncated = truncated or prov.truncated
             texts.append(fig.text)
             numbers += fig.numbers
     text = "\n".join(texts)
     if len(text) > MAX_FIGURES:
         text = text[: MAX_FIGURES - 4].rstrip(", ;|\n") + " ..."
-    return text, tuple(numbers[:MAX_NUMBERS])
+    return text, tuple(numbers[:MAX_NUMBERS]), truncated
 
 
 def _hypotheses(tree: PlanTree | None, findings: Sequence[Finding]) -> tuple[HypothesisFacts, ...]:
@@ -105,13 +107,24 @@ def collect_input(
     rejected: Collection[str],
     partial: bool,
     stop_reason: str | None,
+    verifier_outcomes: Mapping[str, str] | None = None,
 ) -> SynthesisInput:
     findings = verified_findings(state, ledger, run_id, rejected)
     facts = []
     for f in findings:
-        figures, numbers = _figures(f, store)
+        figures, numbers, truncated = _figures(f, store)
         facts.append(
-            FindingFacts(f.id, f.claim, f.caveat, f.confidence, f.status, figures, numbers)
+            FindingFacts(
+                f.id,
+                f.claim,
+                f.caveat,
+                f.confidence,
+                f.status,
+                figures,
+                numbers,
+                truncated,
+                (verifier_outcomes or {}).get(f.id),
+            )
         )
     gaps = step_caveats(tree, [], []) if tree is not None else []  # unfinished steps only
     return SynthesisInput(
@@ -139,6 +152,10 @@ def _record(sink: EventSink, run_id: str, s: Synthesis) -> None:
             "tokens": s.tokens,
             "findings": s.findings,
             "confidence": s.confidence,
+            "model_confidence": s.model_confidence,
+            "confidence_ceiling": s.confidence_ceiling,
+            "ceiling_rules": list(s.ceiling_rules),
+            "ceiling_inputs": s.ceiling_inputs,
             "fallback": s.fallback,
             "partial": s.partial,
         },
@@ -172,6 +189,7 @@ def build_answer(
     rejected: Collection[str],
     partial: bool,
     stop_reason: str | None = None,
+    verifier_outcomes: Mapping[str, str] | None = None,
 ) -> AnswerSection:
     """The `## Answer` lines for the report (never raises)."""
     try:
@@ -184,6 +202,7 @@ def build_answer(
             rejected=rejected,
             partial=partial,
             stop_reason=stop_reason,
+            verifier_outcomes=verifier_outcomes,
         )
         result = synthesizer.synthesize(inp)
     except Exception as exc:  # assembling the input failed: summarize the findings in the state
