@@ -211,7 +211,8 @@ EVENTS: tuple[EventDoc, ...] = (
         "dataworker.pipeline.events:EVENT_VERIFIED",
         TR,
         "pipeline/nodes.py",
-        "verdict, steps, rejected, empty_results, unreadable, critic, verifier, skipped_levels",
+        "verdict, steps, rejected, empty_results, unreadable, critic, verifier, skipped_levels, "
+        "repeated_sql (only when a retry re-ran a rejected query)",
     ),
     _e(
         "dataworker.pipeline.events:EVENT_VERIFICATION_SKIPPED",

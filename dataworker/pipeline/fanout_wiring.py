@@ -313,6 +313,9 @@ class BriefAssembler:
         update["memories"] = self._memories(query)
         update["known_findings"] = self._known(step, query)
         update["constraints"] = self._constraints(step, tree, budget, bool(update["memories"]))
+        feedback = p.retry_feedback.lines_for(step.id, step.description)
+        if feedback:  # a retried or replanned question: say why the last result was rejected
+            update["constraints"] = [*feedback, *update["constraints"]][:10]
         update["do_not"] = self._do_not(step, tree, bool(update["memories"]))
         update["stop_condition"] = self._stop(brief, budget)
         return brief.model_copy(update=update)

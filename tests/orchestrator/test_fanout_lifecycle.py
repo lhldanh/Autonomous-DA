@@ -445,3 +445,34 @@ def test_a_step_stopped_on_budget_after_a_finding_never_triggers_step_failed() -
     ]
     assert sorted(p["step_id"] for p in stopped) == ["s1", "s2"]
     assert stopped[0]["stop_reason"] == "token_budget"
+
+
+def test_a_rejected_parent_is_replanned_together_with_its_waiting_dependents() -> None:
+    # b18_4: s2 builds on s1; when s1 is rejected s2 can never run, so it must go to the planner
+    # with its parent instead of being reported as "not executed"
+    tree = PlanTree(
+        hypotheses=[Hypothesis(id="h1", statement="rank gap tracks freight")],
+        steps=[
+            PlanStep(id="s1", hypothesis_id="h1", description="rank gap per category"),
+            PlanStep(id="s2", hypothesis_id="h1", description="correlate gap", depends_on=["s1"]),
+            PlanStep(id="s3", hypothesis_id="h1", description="unrelated count"),
+        ],
+    )
+
+    def runner(brief: InvestigatorBrief, ctx: AgentContext) -> InvestigatorResult:
+        if sid(brief) == "s2":
+            raise RuntimeError("blocked on its parent")  # never produces a finding
+        return refuting_runner(set())(brief, ctx)
+
+    h = Harness(("s1", "s2", "s3"), runner, tree=tree, policy=ReplanPolicy(max_step_attempts=1))
+    state = h.state()
+    h.fan.execute(state)
+
+    def inner(_state: GraphState) -> NodeResult:
+        h.plans.update_step(RUN, "s1", StepStatus.REJECTED, caveat="claimed 5 not in artifact")
+        return NodeResult(verdict=Verdict.REPLAN)
+
+    verify_of(h, inner)(state)
+    decision = h.fan.replan_decision(state)
+    assert decision is not None and decision.trigger.value == "finding_rejected"
+    assert decision.affected_step_ids == ["s1", "s2"]

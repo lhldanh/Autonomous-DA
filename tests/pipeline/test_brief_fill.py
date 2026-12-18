@@ -36,6 +36,7 @@ from dataworker.pipeline.fanout_wiring import (
     without_tools,
 )
 from dataworker.pipeline.nodes import PipelineParts
+from dataworker.pipeline.retry_feedback import RetryFeedback
 from dataworker.planning.models import Hypothesis, PlanStep, PlanTree
 from dataworker.sql import SchemaCatalog
 from dataworker.text2sql.linking import JoinHint, SchemaSlice, SliceColumn, SliceTable
@@ -106,6 +107,7 @@ def _parts(tmp_path: Path, *, linker: Any = None, memory: MemoryManager | None =
         memory_workspace_id=WS if memory is not None else None,
         ledger=InMemoryFindingsLedger(),
         sink=InMemoryEventSink(),
+        retry_feedback=RetryFeedback(),
     )
 
 

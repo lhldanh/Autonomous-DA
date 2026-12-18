@@ -434,6 +434,14 @@ _NONNEG = re.compile(
     re.I,
 )
 _SIGNED = re.compile(r"(delta|diff|change|growth|net|profit|margin|variance|balance)", re.I)
+# A statistic computed FROM a non-negative measure ("corr_gap_freight") or the reported extreme of a
+# raw column ("min_fare_amount": data-quality questions ask for exactly the impossible value) is not
+# itself a quantity that cannot go below zero, whatever measure its name mentions.
+_SIGNED_STAT = re.compile(
+    r"(corr|pearson|spearman|kendall|coef|slope|zscore|z_score|residual|covar|"
+    r"(^|_)(rho|tau|beta|lift)($|_)|(^|_)(min|max|minimum|maximum|lowest|smallest)($|_))",
+    re.I,
+)
 _PCT = re.compile(r"(pct|percent|percentage|share|proportion|fraction)", re.I)
 # Only a share OF A TOTAL partitions it, so only such columns must sum to at most 100%. A rate per
 # group ("same_state_pct", "late_pct") has its own denominator in every row and may sum to far more.
@@ -498,7 +506,12 @@ def check_numeric_sanity(ctx: CheckContext) -> list[CheckResult]:
                 )
                 continue
             lo, hi = _minmax(s)
-            if lo < 0 and _NONNEG.search(col) and not _SIGNED.search(col):
+            if (
+                lo < 0
+                and _NONNEG.search(col)
+                and not _SIGNED.search(col)
+                and not _SIGNED_STAT.search(col)
+            ):
                 out.append(
                     CheckResult(
                         name=CHECK_NUMERIC,

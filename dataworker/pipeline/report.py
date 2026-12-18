@@ -154,8 +154,16 @@ def step_caveats(
         if step.status is StepStatus.FAILED:
             why = f": {step.caveat}" if step.caveat else ""
             notes.append(f"Step {step.id} ({step.description}) could not be answered{why}")
+        elif step.status is StepStatus.PENDING and step.attempts > 0 and step.caveat:
+            # run, rejected by verification and put back for a retry that never happened
+            notes.append(
+                f"Step {step.id} ({step.description}) ran {step.attempts} time(s) but its result "
+                f"was rejected by verification and it could not be re-run: {step.caveat}"
+            )
         elif step.status is StepStatus.PENDING:
-            notes.append(f"Step {step.id} ({step.description}) was not executed.")
+            blocked = [d for d in step.depends_on if tree.step(d).status is not StepStatus.DONE]
+            why = f" because step {', '.join(blocked)} has no accepted result" if blocked else ""
+            notes.append(f"Step {step.id} ({step.description}) was not executed{why}.")
         elif step.status is StepStatus.REJECTED:
             notes.append(f"Step {step.id} ({step.description}) was rejected by the verifier.")
         elif step.status is StepStatus.CANCELLED:
