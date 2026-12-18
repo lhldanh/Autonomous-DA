@@ -1,0 +1,14 @@
+# Allow-list: the replay image build context is only what Dockerfile.replay copies.
+# (BuildKit reads <Dockerfile>.dockerignore in preference to the root .dockerignore.)
+*
+!pyproject.toml
+!uv.lock
+!README.md
+!LICENSE
+!apps
+!dataworker
+!demo/fixtures
+**/__pycache__
+**/.env
+**/.env.*
+**/node_modules

@@ -9,7 +9,7 @@ is really wired and measured). The project overview is the [README](../README.md
 - [real-runs.md](real-runs.md): runs with the real model, outcomes, defects they exposed
 - [core-agent.md](core-agent.md): phase diagram, one orchestrated run, agent roles, generated flag and event-kind tables
 - [architecture.md](architecture.md): end-to-end data flow and component roles
-- [status.md](status.md): capability table: implemented, wired by default, tested offline, run on a real model
+- [status.md](status.md): capability table: implemented, default in the runtimes, offline tests, real-model evidence
 
 ## Run path: orchestrator, pipeline, planning
 
@@ -57,6 +57,7 @@ is really wired and measured). The project overview is the [README](../README.md
 - [api.md](api.md): HTTP API, SSE, memory review API, configuration
 - [web-ui.md](web-ui.md): static run console, trace tab, charts, mock mode
 - [replay.md](replay.md): replay-only public demo and its guardrails
+- [deploy-replay.md](deploy-replay.md): slim replay image, Hugging Face Space deploy, free-tier limits
 
 ## Evaluation
 

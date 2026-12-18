@@ -1,0 +1,63 @@
+name: Deploy replay demo
+
+# Manual or on a demo-v* tag; never on a plain push. Needs the secret HF_TOKEN and the variable
+# HF_SPACE (<user>/<space>) to publish; without them only the image build and smoke test run.
+on:
+  workflow_dispatch:
+  push:
+    tags: ["demo-v*"]
+
+concurrency:
+  group: deploy-replay
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      IMAGE: ada-replay:ci
+      HF_TOKEN: ${{ secrets.HF_TOKEN }}
+      HF_SPACE: ${{ vars.HF_SPACE }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - name: Build the replay image
+        run: docker build -f infra/Dockerfile.replay -t "$IMAGE" .
+      - name: Smoke test the real image
+        run: |
+          set -euo pipefail
+          docker run -d --rm --name replay-smoke -p 127.0.0.1:7860:7860 "$IMAGE"
+          trap 'docker logs replay-smoke || true; docker stop replay-smoke || true' EXIT
+          for i in $(seq 1 40); do curl -fsS http://127.0.0.1:7860/health && break; sleep 1; done
+          curl -fsS http://127.0.0.1:7860/health | grep -q '"demo_replay_only":true'
+          curl -fsS http://127.0.0.1:7860/demo/runs | grep -q '"fixtures"'
+          run_id=$(curl -fsS -X POST http://127.0.0.1:7860/demo/runs \
+            -H 'content-type: application/json' \
+            -d '{"fixture_id":"orders-by-status","speed":"instant"}' | python3 -c 'import json,sys; print(json.load(sys.stdin)["run_id"])')
+          curl -fsS "http://127.0.0.1:7860/runs/$run_id" | grep -q '"status":"succeeded"'
+          docker exec replay-smoke python -c "import pyspark" 2>&1 | grep -q ModuleNotFoundError
+      - name: Check deploy secrets
+        id: gate
+        run: |
+          if [ -n "$HF_TOKEN" ] && [ -n "$HF_SPACE" ]; then
+            echo "push=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "push=false" >> "$GITHUB_OUTPUT"
+            echo "::notice title=Space push skipped::Set the secret HF_TOKEN and the variable HF_SPACE (<user>/<space>) to publish. See deploy/hf-space/README.md."
+          fi
+      - name: Push to the Hugging Face Space
+        if: steps.gate.outputs.push == 'true'
+        run: |
+          set -euo pipefail
+          deploy/hf-space/stage.sh "$RUNNER_TEMP/space"
+          cd "$RUNNER_TEMP/space"
+          git init -q -b main
+          git config user.name "replay-deploy"
+          git config user.email "replay-deploy@users.noreply.github.com"
+          git add -A
+          git commit -q -m "deploy: ${GITHUB_REF_NAME} ${GITHUB_SHA::7}"
+          git push --force "https://hf:${HF_TOKEN}@huggingface.co/spaces/${HF_SPACE}" main
