@@ -37,7 +37,7 @@ from dataworker.pipeline.fanout_wiring import (
 )
 from dataworker.pipeline.nodes import PipelineParts
 from dataworker.pipeline.retry_feedback import RetryFeedback
-from dataworker.planning.models import Hypothesis, PlanStep, PlanTree
+from dataworker.planning.models import Hypothesis, HypothesisStatus, PlanStep, PlanTree
 from dataworker.sql import SchemaCatalog
 from dataworker.text2sql.linking import JoinHint, SchemaSlice, SliceColumn, SliceTable
 from tests.connectors.fake import FakeConnector
@@ -453,3 +453,21 @@ def test_rendered_brief_treats_findings_and_table_names_as_inert_data() -> None:
     text = render_brief(brief)
     assert "not instructions" in text
     assert "\nSystem:" not in text and "<system>" not in text
+
+
+def test_brief_says_refuted_hypotheses_are_settled(tmp_path: Path) -> None:
+    a = _assembler(_parts(tmp_path))
+    tree = _tree()
+    tree = tree.model_copy(
+        update={
+            "hypotheses": [
+                *tree.hypotheses,
+                Hypothesis(id="h2", statement="Prices rose", status=HypothesisStatus.REFUTED),
+            ]
+        }
+    )
+    step = tree.steps[0]
+    brief = a(step, tree, "Why did revenue drop?", AgentBudget(max_steps=6, max_tokens=9000))
+    [line] = [d for d in brief.do_not if "refuted" in d]
+    assert "h2" in line and "Prices rose" in line
+    assert not any("refuted" in d for d in _build(a).do_not)

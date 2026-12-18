@@ -132,6 +132,13 @@ def test_confidence_level_is_not_a_claimed_result(venv: VEnv) -> None:
     assert [d.claimed for d in diffs] == [0.144]
 
 
+def test_a_p_value_written_as_times_ten_to_the_power_is_reproduced(venv: VEnv) -> None:
+    claim = "Welch ANOVA F=134.5, p=9.50\u00d710^-83; credit card mean 165.30."
+    values = {"p_value": 9.497e-83, "credit_card_mean": 165.30}
+    matched, diffs = compare_values(claim, values, rel_tol=0.01)
+    assert diffs == [] and matched == 2
+
+
 def test_model_contradicted_without_a_real_difference_is_inconclusive(venv: VEnv) -> None:
     claim = "The interaction is -0.129 points (95% confidence interval -0.401 to 0.144)."
     model = script_model(
@@ -583,3 +590,41 @@ def test_a_crashing_verifier_is_inconclusive_not_a_crash(tmp_path: Path) -> None
     assert seen[0].verifier.stop == "error"
     ver = next(r for r in repo.list(RUN) if r.role is AgentRole.VERIFIER)
     assert ver.status is AgentStatus.FAILED  # never silently marked succeeded
+
+
+def test_only_a_p_value_that_differs_beside_reproduced_means_is_unverified_not_contradicted(
+    venv: VEnv,
+) -> None:
+    claim = "Mean order value is 165.30 for credit cards (Welch ANOVA p=9.50\u00d710^-83)."
+    values = {"credit_card_mean": 165.30, "anova_p": 2.15e-53}
+    for verdict in ("confirmed", "contradicted"):
+        model = script_model(
+            ai(call("execute_sql", SQL, "c1")),
+            reply(verdict=verdict, rederived_values=values, reasons=["classical F=82.6"]),
+        )
+        v = venv.verify(model, vinput(claim))
+        assert v.verdict == "inconclusive" and v.severity is not Severity.FAIL
+        assert any("only the test output" in r for r in v.reasons)
+
+
+def test_a_p_value_alone_that_differs_is_still_contradicted(venv: VEnv) -> None:
+    model = script_model(
+        ai(call("execute_sql", SQL, "c1")),
+        reply(verdict="contradicted", rederived_values={"anova_p": 2.15e-53}, reasons=["differs"]),
+    )
+    assert venv.verify(model, vinput("ANOVA gives p=9.50\u00d710^-83.")).verdict == "contradicted"
+
+
+def test_a_descriptive_number_that_differs_beside_a_p_value_is_still_contradicted(
+    venv: VEnv,
+) -> None:
+    model = script_model(
+        ai(call("execute_sql", SQL, "c1")),
+        reply(
+            verdict="contradicted",
+            rederived_values={"mean": 150.0, "anova_p": 9.5e-83},
+            reasons=["mean differs"],
+        ),
+    )
+    v = venv.verify(model, vinput("Mean is 165.30 (ANOVA p=9.50\u00d710^-83)."))
+    assert v.verdict == "contradicted"

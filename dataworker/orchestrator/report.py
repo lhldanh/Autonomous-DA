@@ -102,6 +102,7 @@ def build_partial_report(
     failed_steps: Sequence[str] = (),
     cancelled: bool = False,
     answer: Sequence[str] = (),
+    refuted: Sequence[str] = (),
 ) -> str:
     """Findings so far, what was not done, and why: the user keeps the work that was finished.
     A section with nothing to say is left out rather than printed empty."""
@@ -125,6 +126,8 @@ def build_partial_report(
         lines += ["", *(answer[:-1] if answer[-1] == "" else answer)]
     if shown:
         lines += ["", "## Findings so far", *_findings_lines(state, hide)]
+    if refuted:  # hypotheses the data answered: results, not part of what went wrong
+        lines += ["", "## Refuted hypotheses", *(f"- {r}" for r in refuted)]
     if not_done or remaining:
         lines += ["", "## Not done"]
         if not_done:

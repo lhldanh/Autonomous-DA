@@ -34,7 +34,7 @@ import re
 import threading
 import time
 import zlib
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Annotated, Any, Literal
 
@@ -407,6 +407,21 @@ def _difference(n: ParsedNumber, best: tuple[float, str, float] | None) -> Value
     )
 
 
+_TEST_OUTPUT_ONLY = (
+    "the descriptive numbers were reproduced; only the test output (a p-value) differs, which "
+    "depends on the variant of the test (Welch or pooled): unverified, not contradicted"
+)
+
+
+def _only_test_output(
+    claim: str, nums: Sequence[ParsedNumber], diffs: Sequence[ValueDifference]
+) -> bool:
+    """Every number the verifier could not reproduce is a p-value: a test output that comes from
+    a stats tool, whose value moves with the variant of the test the verifier chose."""
+    tests = {n.raw for n in nums if p_value_cue(claim, n) is not None}
+    return bool(diffs) and all(d.claimed_text in tests for d in diffs)
+
+
 def decide(
     reply: VerifierReply, inp: VerifierInput, own_artifacts: list[str]
 ) -> tuple[Literal["confirmed", "contradicted", "inconclusive"], list[ValueDifference], list[str]]:
@@ -437,6 +452,8 @@ def decide(
             [f"the verifier produced no result of its own, so '{reply.verdict}' is not accepted"],
         )
     if reply.verdict == "contradicted":
+        if diffs and matched > 0 and _only_test_output(inp.claim, nums, diffs):
+            return "inconclusive", diffs, [_TEST_OUTPUT_ONLY]
         if diffs:
             return "contradicted", diffs, []
         return (
@@ -451,6 +468,8 @@ def decide(
         return "inconclusive", [], ["no re-derived values were reported to compare with the claim"]
     if not diffs:
         return "confirmed", [], []
+    if matched > 0 and _only_test_output(inp.claim, nums, diffs):
+        return "inconclusive", diffs, [_TEST_OUTPUT_ONLY]
     if matched == 0:
         return "contradicted", diffs, ["none of the claimed numbers was reproduced"]
     return "inconclusive", diffs, ["some claimed numbers were not reproduced"]

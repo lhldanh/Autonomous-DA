@@ -73,6 +73,7 @@ from dataworker.pipeline.report import (
     build_sql_section,
     llm_latency_lines,
     load_sql_calls,
+    refuted_lines,
     safe_evidence,
     summarize_result,
 )
@@ -1029,6 +1030,7 @@ class PipelineNodes:
                     hide,
                     failed_steps=failed,
                     answer=synthesis.lines if synthesis is not None else (),
+                    refuted=refuted_lines(tree),
                 ),
                 "",
                 *build_sql_section(evidence, calls),

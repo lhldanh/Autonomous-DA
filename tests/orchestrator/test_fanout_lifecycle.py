@@ -103,19 +103,41 @@ def refuting_runner(refuted: set[str], **extra: Any) -> Any:
     return runner
 
 
-def test_refuted_findings_refute_the_hypothesis_and_fire_the_logged_trigger() -> None:
+def test_a_verified_refutation_is_a_result_not_a_reason_to_replan() -> None:
     h = Harness(("s1", "s2"), refuting_runner({"s1"}), tree=two_hypotheses())
     state = h.state()
     h.fan.execute(state)
     out = verify_of(h)(state)
     assert hyp_status(h, "h1") is HypothesisStatus.REFUTED
-    assert hyp_status(h, "h2") is HypothesisStatus.OPEN
-    assert out.verdict is Verdict.REPLAN  # nothing open has work left
+    assert hyp_status(h, "h2") is HypothesisStatus.OPEN  # answered by its own finished step
+    assert (out.verdict or Verdict.PASS) is Verdict.PASS  # the run goes on to the report
+    assert h.fan.replan_decision(state) is None
+    assert trigger_events(h) == [] and "replan_blocked" not in kinds(h)
+    assert "hypothesis_refuted" in kinds(h)  # still recorded, with the steps behind it
+
+
+def test_every_hypothesis_refuted_by_verified_findings_still_finishes_without_a_replan() -> None:
+    h = Harness(("s1", "s2"), refuting_runner({"s1", "s2"}), tree=two_hypotheses())
+    state = h.state()
+    h.fan.execute(state)
+    out = verify_of(h)(state)
+    assert hyp_status(h, "h1") is HypothesisStatus.REFUTED
+    assert hyp_status(h, "h2") is HypothesisStatus.REFUTED
+    assert (out.verdict or Verdict.PASS) is Verdict.PASS and trigger_events(h) == []
+    assert out.errors == []
+
+
+def test_a_refutation_beside_an_unanswered_hypothesis_still_replans() -> None:
+    h = Harness(("s1",), refuting_runner({"s1"}), tree=two_hypotheses())
+    state = h.state()
+    h.plans.update_step(RUN, "s2", StepStatus.SKIPPED)  # h2 will never run
+    h.fan.execute(state)
+    out = verify_of(h)(state)
+    assert out.verdict is Verdict.REPLAN
     decision = h.fan.replan_decision(state)
     assert decision is not None and decision.trigger.value == "hypothesis_refuted"
-    assert "h1" in decision.reason
+    assert "h1" in decision.reason and "h2" in decision.reason
     assert trigger_events(h) == ["hypothesis_refuted"]
-    assert "hypothesis_refuted" in kinds(h)
 
 
 def test_one_supported_finding_keeps_the_hypothesis_open() -> None:
@@ -154,7 +176,7 @@ def test_a_failed_step_does_not_count_as_a_refutation() -> None:
     assert hyp_status(h, "h1") is HypothesisStatus.OPEN
 
 
-def test_verifier_rejected_steps_refute_their_hypothesis_and_log_the_trigger() -> None:
+def test_verifier_rejected_steps_do_not_refute_their_hypothesis_and_log_the_trigger() -> None:
     h = Harness(("s1", "s2"), refuting_runner(set()), tree=two_hypotheses())
     state = h.state()
     h.fan.execute(state)
@@ -165,12 +187,27 @@ def test_verifier_rejected_steps_refute_their_hypothesis_and_log_the_trigger() -
 
     out = verify_of(h, inner)(state)
     assert out.verdict is Verdict.REPLAN  # the verifier's verdict is untouched
-    assert hyp_status(h, "h1") is HypothesisStatus.REFUTED
+    # a rejected finding says its numbers were wrong, not that the hypothesis is false
+    assert hyp_status(h, "h1") is HypothesisStatus.OPEN
+    assert "hypothesis_refuted" not in kinds(h)
     decision = h.fan.replan_decision(state)
     assert decision is not None and decision.trigger.value == "finding_rejected"
     assert decision.affected_step_ids == ["s1"] and "sum does not match" in decision.reason
     assert not decision.keep_findings
     assert trigger_events(h) == ["finding_rejected"]
+
+
+def test_a_refuting_finding_the_verifier_rejected_does_not_refute() -> None:
+    h = Harness(("s1", "s2"), refuting_runner({"s1"}), tree=two_hypotheses())
+    state = h.state()
+    h.fan.execute(state)
+
+    def inner(_state: GraphState) -> NodeResult:
+        h.plans.update_step(RUN, "s1", StepStatus.REJECTED, caveat="verifier: not reproduced")
+        return NodeResult(verdict=Verdict.REPLAN)
+
+    verify_of(h, inner)(state)
+    assert hyp_status(h, "h1") is HypothesisStatus.OPEN and "hypothesis_refuted" not in kinds(h)
 
 
 def test_schema_tagged_finding_triggers_a_logged_replan() -> None:
@@ -204,11 +241,15 @@ def test_schema_tag_in_a_followup_counts_and_an_untagged_run_does_not_fire() -> 
 
 
 def test_replan_blocked_by_the_limit_is_logged_and_the_run_goes_on() -> None:
+    def runner(brief: InvestigatorBrief, ctx: AgentContext) -> InvestigatorResult:
+        if sid(brief) == "s1":
+            raise RuntimeError("no such table")
+        return finding_for(ctx, sid(brief))
+
     h = Harness(
         ("s1", "s2"),
-        refuting_runner({"s1"}),
-        tree=two_hypotheses(),
-        policy=ReplanPolicy(max_replans=0),
+        runner,
+        policy=ReplanPolicy(max_replans=0, max_step_attempts=1),
     )
     state = h.state()
     h.fan.execute(state)
