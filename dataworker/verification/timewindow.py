@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import calendar
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
 import sqlglot
@@ -27,6 +27,9 @@ POS_INF = datetime.max
 class Window:
     start: datetime
     end: datetime  # exclusive
+    # The claim named an explicit day range ("Jan 1-Jul 1, 2017"): whether its last day is
+    # inside is ambiguous, so one day of slack is allowed on a comparison. Not part of equality.
+    loose: bool = field(default=False, compare=False)
 
     def contains(self, other: Window) -> bool:
         return self.start <= other.start and other.end <= self.end
@@ -65,13 +68,34 @@ _QUARTER_C = re.compile(
     r"\b(first|second|third|fourth|1st|2nd|3rd|4th)\s+quarter(?:\s+of)?\s+((?:19|20)\d{2})\b",
     re.IGNORECASE,
 )
+_EXCL_PREFIX = r"e(?:x(?:c(?:l(?:u(?:s(?:i(?:v(?:e)?)?)?)?)?)?)?)?"
 _MONTH_YEAR = re.compile(
-    rf"\b({_MON})\.?(?:\s+\d{{1,2}}(?:st|nd|rd|th)?)?,?\s+((?:19|20)\d{{2}})\b", re.IGNORECASE
+    rf"\b({_MON})\.?(?:\s+(?P<d>\d{{1,2}})(?:st|nd|rd|th)?)?,?\s+((?:19|20)\d{{2}})\b",
+    re.IGNORECASE,
+)
+_SEP = r"(?P<sep>\s*[\u2013\u2014-]\s*|\s+(?:to|through|thru|until|till)\s+)"
+_DAY = r"(?P<{n}>\d{{1,2}})(?:st|nd|rd|th)?"
+# "Jan 1-Jul 1, 2017", "Jan 1, 2017 to Jul 1, 2017", "Dec 1 - Jan 1, 2018"
+_MD_RANGE = re.compile(
+    rf"\b(?P<m1>{_MON})\.?\s+{_DAY.format(n='d1')}(?:,?\s+(?P<y1>(?:19|20)\d{{2}}))?{_SEP}"
+    rf"(?P<m2>{_MON})\.?\s+{_DAY.format(n='d2')},?\s+(?P<y2>(?:19|20)\d{{2}})\b",
+    re.IGNORECASE,
+)
+# "Jan-Mar 2017", "Jan 2017 to Mar 2017", "through Jan 2018" (month granularity: to month end)
+_M_RANGE = re.compile(
+    rf"\b(?P<m1>{_MON})\.?(?:\s+(?P<y1>(?:19|20)\d{{2}}))?{_SEP}"
+    rf"(?P<m2>{_MON})\.?,?\s+(?P<y2>(?:19|20)\d{{2}})\b(?!\s+\d{{1,2}}\b)",
+    re.IGNORECASE,
+)
+_ISO_RANGE = re.compile(
+    r"\b(?P<a>(?:19|20)\d{2}-\d{2}-\d{2})"
+    r"(?P<sep>\s*[\u2013\u2014]\s*|\s+(?:to|through|thru|until|till)\s+)"
+    rf"(?P<b>(?:19|20)\d{{2}}-\d{{2}}-\d{{2}})\b(?P<post>\s*\(\s*{_EXCL_PREFIX}(?:\)|\.{{3}}|$)|\s+exclusive\b)?",
+    re.IGNORECASE,
 )
 # A day that ends the period without belonging to it: "< 2018-01-01", "before 2018-01-01",
 # "2018-01-01 (exclusive)". Claims are clipped to a short length upstream, so a cut-off marker
 # ("(e...", "(exclu...") counts too.
-_EXCL_PREFIX = r"e(?:x(?:c(?:l(?:u(?:s(?:i(?:v(?:e)?)?)?)?)?)?)?)?"
 _ISO_DAY = re.compile(
     r"(?P<pre><\s*|\b(?:before|until|prior to)\s+)?"
     r"\b(?P<y>(?:19|20)\d{2})-(?P<m>\d{2})-(?P<d>\d{2})\b"
@@ -80,6 +104,64 @@ _ISO_DAY = re.compile(
 )
 _ISO_MONTH = re.compile(r"\b((?:19|20)\d{2})-(0[1-9]|1[0-2])\b(?!-)")
 _YEAR = re.compile(r"(?<![\w$.,-])((?:19|20)\d{2})(?![\w%]|[.,]\d)")
+
+
+def _month_or_day(m: re.Match[str]) -> Window:
+    """'July 2017' is the month; 'Jul 1, 2017' (explicit day) is that day only."""
+    y, mon = int(m.group(3)), _MONTHS[m.group(1).lower().rstrip(".")]
+    if m["d"]:
+        d = datetime(y, mon, int(m["d"]))
+        return Window(d, d + timedelta(days=1))
+    return _month(y, mon)
+
+
+def _inclusive(sep: str) -> bool:
+    return sep.strip().lower() in {"through", "thru"}
+
+
+def _md_range(m: re.Match[str]) -> Window:
+    y2 = int(m["y2"])
+    m1, m2 = _MONTHS[m["m1"].lower()], _MONTHS[m["m2"].lower()]
+    y1 = int(m["y1"]) if m["y1"] else (y2 - 1 if (m1, int(m["d1"])) > (m2, int(m["d2"])) else y2)
+    end = datetime(y2, m2, int(m["d2"]))
+    start = datetime(y1, m1, int(m["d1"]))
+    return Window(start, end + timedelta(days=_inclusive(m["sep"])), loose=True)
+
+
+def _m_range(m: re.Match[str]) -> Window:
+    y2 = int(m["y2"])
+    m1, m2 = _MONTHS[m["m1"].lower()], _MONTHS[m["m2"].lower()]
+    y1 = int(m["y1"]) if m["y1"] else (y2 - 1 if m1 > m2 else y2)
+    return Window(_month(y1, m1).start, _month(y2, m2).end)
+
+
+def _iso_range(m: re.Match[str]) -> Window:
+    a, b = (datetime.fromisoformat(m[k]) for k in ("a", "b"))
+    exclusive = bool(m["post"]) or m["sep"].strip().lower() in {"until", "till"}
+    end = b if exclusive or not _inclusive(m["sep"]) else b + timedelta(days=1)
+    return Window(a, end, loose=True)
+
+
+def claim_groups(text: str) -> list[Window]:
+    """Distinct periods the claim names. A comparison of halves/years yields one window per
+    period (a range like 'Jan 1-Jul 1, 2017' is ONE period), each to be checked on its own;
+    day-level bounds of a single filter-like phrase ('>= d1 and < d2') stay one hull."""
+    groups: list[Window] = []
+    masked = text
+    for pattern, build in ((_MD_RANGE, _md_range), (_ISO_RANGE, _iso_range), (_M_RANGE, _m_range)):
+        for m in pattern.finditer(masked):
+            try:
+                groups.append(build(m))
+            except ValueError:
+                continue
+        masked = pattern.sub(lambda m: " " * len(m.group(0)), masked)
+    rest = claim_periods(masked)
+    if any(w.end - w.start <= timedelta(days=1) for w in rest):
+        if (h := hull(rest)) is not None:
+            groups.append(h)
+    else:
+        groups.extend(rest)
+    return sorted(groups, key=lambda w: (w.start, w.end))
 
 
 def claim_periods(text: str) -> list[Window]:
@@ -99,7 +181,7 @@ def claim_periods(text: str) -> list[Window]:
     take(_QUARTER_A, lambda m: _quarter(int(m.group(2)), int(m.group(1))))
     take(_QUARTER_B, lambda m: _quarter(int(m.group(1)), int(m.group(2))))
     take(_QUARTER_C, lambda m: _quarter(int(m.group(2)), _ORD[m.group(1).lower()]))
-    take(_MONTH_YEAR, lambda m: _month(int(m.group(2)), _MONTHS[m.group(1).lower().rstrip(".")]))
+    take(_MONTH_YEAR, _month_or_day)
     # An exclusive bound ends the period but is not part of it: it contributes the empty window
     # [d, d), so the hull still reaches it without covering a day too many.
     take(
@@ -192,6 +274,55 @@ def _bound(node: exp.Expr, op: type[exp.Expr], col_left: bool):
 _CMP = (exp.GT, exp.GTE, exp.LT, exp.LTE, exp.EQ)
 
 
+def _scope_id(node: exp.Expr) -> int:
+    """What a predicate is intersected with: its SELECT, or, under an OR, its own branch of the
+    outermost OR ("(ts in Jan-Apr 2017) OR (ts in Jan-Apr 2018)" is a union, not an empty AND)."""
+    cur, branch, parent = node, None, node.parent
+    while parent is not None and not isinstance(parent, exp.Select):
+        if isinstance(parent, exp.Or):
+            branch = cur
+        cur, parent = parent, parent.parent
+    return id(branch if branch is not None else parent)
+
+
+def _in_case(node: exp.Expr) -> bool:
+    parent = node.parent
+    while parent is not None and not isinstance(parent, exp.Select):
+        if isinstance(parent, exp.Case | exp.If):
+            return True
+        parent = parent.parent
+    return False
+
+
+_PERIOD_FUNCS = (
+    exp.DateTrunc,
+    exp.TimestampTrunc,
+    exp.Extract,
+    exp.Year,
+    exp.Month,
+    exp.TimeToStr,
+)
+
+
+def sql_split_columns(sql: str, dialect: str | None = None) -> set[str]:
+    """Columns the SQL uses to split rows into periods (CASE WHEN date < ..., GROUP BY
+    date_trunc/EXTRACT(date)): they define periods, they do not restrict the window."""
+    try:
+        tree = sqlglot.parse_one(sql, read=dialect)
+    except SqlglotError:
+        return set()
+    cols: set[str] = set()
+    for node in tree.find_all(*_CMP, exp.Between):
+        if _in_case(node):
+            for c in node.find_all(exp.Column):
+                cols.add(c.sql().lower())
+    for grp in tree.find_all(exp.Group):
+        for fn in grp.find_all(*_PERIOD_FUNCS):
+            for c in fn.find_all(exp.Column):
+                cols.add(c.sql().lower())
+    return cols
+
+
 def sql_windows(sql: str, dialect: str | None = None) -> dict[str, Window]:
     """Per-column time window of the statement.
 
@@ -206,8 +337,9 @@ def sql_windows(sql: str, dialect: str | None = None) -> dict[str, Window]:
     scoped: dict[tuple[int, str], tuple[datetime, datetime]] = {}
 
     def add(node: exp.Expr, col: str, lo: datetime, hi: datetime) -> None:
-        scope = node.find_ancestor(exp.Select)
-        key = (id(scope), col)
+        if _in_case(node):  # a CASE branch labels rows, it does not restrict them
+            return
+        key = (_scope_id(node), col)
         cur_lo, cur_hi = scoped.get(key, (NEG_INF, POS_INF))
         scoped[key] = (max(cur_lo, lo), min(cur_hi, hi))
 
@@ -235,8 +367,28 @@ def sql_windows(sql: str, dialect: str | None = None) -> dict[str, Window]:
     return {c: Window(lo, hi) for c, (lo, hi) in bounds.items() if (lo, hi) != (NEG_INF, POS_INF)}
 
 
-def compare_windows(claim: Window, sql: dict[str, Window]) -> tuple[Severity, str]:
+_DAY1 = timedelta(days=1)
+
+
+def _slack(w: Window) -> Window:
+    """One day of slack on each finite edge: 'Jan 1-Jul 1' may or may not include Jul 1."""
+    return Window(
+        w.start if w.start == NEG_INF else w.start - _DAY1,
+        w.end if w.end == POS_INF else w.end + _DAY1,
+    )
+
+
+def _near(win: Window, claim: Window) -> bool:
+    return win == claim or (
+        claim.loose and _slack(win).contains(claim) and _slack(claim).contains(win)
+    )
+
+
+def compare_windows(
+    claim: Window, sql: dict[str, Window], periods: list[Window] | None = None
+) -> tuple[Severity, str]:
     """Judge the SQL window (the best-overlapping column) against the claimed period."""
+    periods = periods or [claim]
     col, win = max(
         sql.items(),
         key=lambda kv: (
@@ -250,9 +402,13 @@ def compare_windows(claim: Window, sql: dict[str, Window]) -> tuple[Severity, st
         return Severity.FAIL, (
             f"claim period {claim.label()} does not overlap the SQL filter on {col} {win.label()}"
         )
-    if win == claim:
+    if _near(win, claim):
         return Severity.INFO, f"SQL filter on {col} matches the claimed period {claim.label()}"
-    if win.contains(claim):
+    if (_slack(win) if claim.loose else win).contains(claim):
+        if len(periods) > 1:
+            return Severity.INFO, (
+                f"SQL filter on {col} {win.label()} covers the claimed period {claim.label()}"
+            )
         return Severity.WARN, (
             f"SQL filter on {col} {win.label()} is wider than the claimed period "
             f"{claim.label()}; fine only if the result is split by period"

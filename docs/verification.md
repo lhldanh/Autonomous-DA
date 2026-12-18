@@ -7,7 +7,7 @@ the critic's model call is pure Python/Polars/sqlglot and unit-tested without an
 | Level | Module | Input | Output |
 |---|---|---|---|
 | L1 deterministic | `checks.py`, `deterministic.py` | finding + its evidence artifacts | `VerificationReport` of typed `CheckResult(name, severity, message, evidence_refs)` |
-| L2 LLM critic | `critic.py`, `prompts.py` | `CriticInput` (question, claim, SQL, preview) | `CriticResult` (supported / unsupported / uncertain + reasons) |
+| L2 LLM critic | `critic.py`, `prompts.py` | `CriticInput` (question, scope, claim, SQL, preview, artifact stats) | `CriticResult` (supported / unsupported / uncertain + reasons) |
 | L3 report audit | `report_audit.py` | markdown draft + findings (+ artifacts) | `ReportAudit` (claim-to-evidence mapping, coverage) |
 | Adapter | `node.py` | `GraphState` | `NodeResult(verdict=...)` + events |
 
@@ -50,11 +50,12 @@ know; the critic and the reference comparison decide those.
 
 ## L2: LLM critic
 
-`CriticInput` has exactly four fields (`question`, `claim`, `sql`, `artifact_preview`), forbids
+`CriticInput` has exactly six fields (`question`, `scope`, `claim`, `sql`, `artifact_preview`, `artifact_stats`), forbids
 extras, and is the only argument of `LlmCritic.review`; planner reasoning, other findings, the
 ledger and chat history have no path into the prompt (tested). `build_critic_input` builds it
-from a claim and artifacts (`build_preview`: shape, dtypes, first rows, truncation flag, capped).
-The prompt is versioned (`CRITIC_PROMPT_VERSION = "critic-v1"`) and asks for one JSON object:
+from a claim and artifacts (`build_preview`: shape, dtypes, first rows, truncation flag, capped; `build_artifact_stats`:
+exact per-column aggregates over the whole artifact, computed by the pipeline).
+The prompt is versioned (`CRITIC_PROMPT_VERSION = "critic-v3"`) and asks for one JSON object:
 `{"verdict": "supported|unsupported|uncertain", "reasons": [...], "alternative_explanations": [...]}`.
 Parsing is strict Pydantic (unknown keys or values are errors) with ONE repair turn that shows the
 errors; if that fails too the result is `uncertain` with `valid=False` (a broken critic neither

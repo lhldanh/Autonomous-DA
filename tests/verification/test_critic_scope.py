@@ -63,10 +63,10 @@ INP = CriticInput(
 
 
 def test_prompt_version_is_v2_and_scope_reaches_the_prompt() -> None:
-    assert CRITIC_PROMPT_VERSION == "critic-v2"
+    assert CRITIC_PROMPT_VERSION == "critic-v3"
     c = critic_for("supported", ["numbers match"])
     res = c.review(INP)
-    assert res.prompt_version == "critic-v2"
+    assert res.prompt_version == "critic-v3"
     messages = c.model.prompts[0]  # type: ignore[attr-defined]
     user = str(messages[1].content)
     assert "STEP SCOPE:\n" + SCOPE in user
@@ -187,7 +187,7 @@ def test_verify_node_passes_the_scope_and_a_scope_only_rejection_does_not_replan
     crit = ev.payload["critic"]
     assert crit["verdict"] == "supported" and crit["caveats"] == SCOPE_ONLY
     assert crit["guard"] == "scope_only_rejection_downgraded"
-    assert crit["prompt_version"] == "critic-v2"
+    assert crit["prompt_version"] == "critic-v3"
 
 
 def test_verify_node_still_replans_on_a_real_defect(tmp_path: Path) -> None:

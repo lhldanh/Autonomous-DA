@@ -35,9 +35,10 @@ from dataworker.verification.numbers import (
     numeric_columns,
 )
 from dataworker.verification.timewindow import (
-    claim_periods,
+    claim_groups,
     compare_windows,
     hull,
+    sql_split_columns,
     sql_windows,
 )
 
@@ -434,8 +435,22 @@ _PART_OF_WHOLE = re.compile(r"(share|proportion|fraction|of_total|pct_total|cont
 # A column named like a per-row rate, a comparison pair or a gap is not a partition even if it
 # says "share" ("late_share", "share_a" / "share_b" of a pairwise table, "share_diff").
 _NOT_PARTITION = re.compile(
-    r"(late|rate|ratio|within|conversion|churn|retention|growth|diff|delta|gap|lift|vs|per_"
+    r"(late|rate|ratio|within|conversion|churn|retention|growth|diff|delta|gap|lift|(^|_)vs(_|$)|per_"
+    r"|cancel|corr|pearson|spearman|kendall|coef|slope|zscore|z_score"
     r"|(^|_)[ab]($|_)|(^|_)(a|b|first|second|before|after|old|new)_(share|pct|percent))",
+    re.I,
+)
+# A column whose whole name says "share"/"pct": only then are a few out-of-range values an error
+# rather than a sign that the column is something else (a correlation, a z-score, a delta).
+_PLAIN_SHARE = re.compile(
+    r"^(share|pct|percent|percentage|proportion)(_(pct|percent|share))?$"
+    r"|^(pct|percent|percentage)_share$",
+    re.I,
+)
+# The claim speaks of composition: the rows are meant to add up to one whole.
+_COMPOSITION = re.compile(
+    r"(share of (the )?total|of (the )?total|mix\b|breakdown|composition|makes? up|"
+    r"account(s|ed)? for|split (of|across|between)|distribution of|proportion of)",
     re.I,
 )
 
@@ -449,7 +464,10 @@ def _is_partition_table(df: pl.DataFrame, col: str) -> bool:
     others = [c for c in numeric_columns(df) if c != col]
     if any(_PART_OF_WHOLE.search(c) or _PCT.search(c) for c in others):
         return False
-    return len(df.columns) - len(numeric_columns(df)) <= 1
+    keys = [c for c in df.columns if c not in numeric_columns(df)]
+    if len(keys) > 1:
+        return False
+    return not keys or df[keys[0]].n_unique() == df.height
 
 
 def check_numeric_sanity(ctx: CheckContext) -> list[CheckResult]:
@@ -485,33 +503,38 @@ def check_numeric_sanity(ctx: CheckContext) -> list[CheckResult]:
                     )
                 )
             # A signed change in percent (growth, delta, ...) legitimately leaves 0..100.
-            if _PCT.search(col) and not _SIGNED.search(col):
-                if hi > 100 or lo < 0:
-                    out.append(
-                        CheckResult(
-                            name=CHECK_NUMERIC,
-                            severity=Severity.FAIL,
-                            message=(
-                                f"share/percent column {col!r} in {art.artifact_id} is outside "
-                                f"0..100% (min {lo:g}, max {hi:g})"
-                            ),
-                            evidence_refs=ref,
+            if _PCT.search(col) and not _SIGNED.search(col) and not _NOT_PARTITION.search(col):
+                in_unit, in_hundred = lo >= 0 and hi <= 1.0, lo >= 0 and hi <= 100.0
+                if not in_hundred:
+                    # Negative or >100: this is not a share (a correlation, a lift ...), unless
+                    # the column is plainly named one and nearly every value is in range.
+                    inside = s.filter((s >= 0) & (s <= 100)).len() / s.len()
+                    if _PLAIN_SHARE.search(col) and 0.8 <= inside < 1.0:
+                        out.append(
+                            CheckResult(
+                                name=CHECK_NUMERIC,
+                                severity=Severity.FAIL,
+                                message=(
+                                    f"share/percent column {col!r} in {art.artifact_id} is "
+                                    f"outside 0..100% (min {lo:g}, max {hi:g})"
+                                ),
+                                evidence_refs=ref,
+                            )
                         )
-                    )
                 elif (
-                    s.len() > 1
+                    (in_unit or in_hundred)
+                    and s.len() > 1
                     and df[col].null_count() == 0
                     and _PART_OF_WHOLE.search(col)
-                    and not _NOT_PARTITION.search(col)
                 ):
                     total = float(s.sum())
-                    limit = 1.0 + slack if hi <= 1.0 else 100.0 * (1.0 + slack)
+                    limit = 1.0 + slack if in_unit else 100.0 * (1.0 + slack)
                     if total > limit:
-                        pct = total * (100.0 if hi <= 1.0 else 1.0)
-                        # Only a lone share column next to at most one key column is surely a
-                        # partition of one whole; any other layout is ambiguous: a caveat, not a
-                        # rejection.
-                        sure = _is_partition_table(df, col)
+                        pct = total * (100.0 if in_unit else 1.0)
+                        # Surely a partition only for one dimension of distinct categories, a
+                        # lone share column, and a claim that speaks of composition; anything
+                        # else is a caveat, not a rejection.
+                        sure = _is_partition_table(df, col) and bool(_COMPOSITION.search(ctx.claim))
                         out.append(
                             CheckResult(
                                 name=CHECK_NUMERIC,
@@ -611,13 +634,13 @@ def check_units(ctx: CheckContext) -> list[CheckResult]:
 
 
 def check_time_window(ctx: CheckContext) -> list[CheckResult]:
-    claimed = hull(claim_periods(ctx.claim))
+    groups = claim_groups(ctx.claim)
+    claimed = hull(groups)
     if claimed is None:
         return [ctx.result(CHECK_TIME_WINDOW, Severity.INFO, "claim states no period")]
     sql_texts = [(a.sql, a.dialect) for a in ctx.artifacts if a.sql]
     if not sql_texts:
         return [ctx.result(CHECK_TIME_WINDOW, Severity.INFO, "no SQL to compare the period with")]
-    worst_sev = Severity.INFO
     out: list[CheckResult] = []
     any_window = False
     for art in ctx.artifacts:
@@ -625,19 +648,29 @@ def check_time_window(ctx: CheckContext) -> list[CheckResult]:
             continue
         windows = sql_windows(art.sql, art.dialect)
         if not windows:
+            if sql_split_columns(art.sql, art.dialect):
+                any_window = True
+                out.append(
+                    CheckResult(
+                        name=CHECK_TIME_WINDOW,
+                        severity=Severity.INFO,
+                        message="SQL splits rows into periods (CASE/GROUP BY on a date) "
+                        "without restricting the window",
+                        evidence_refs=[art.artifact_id],
+                    )
+                )
             continue
         any_window = True
-        sev, msg = compare_windows(claimed, windows)
-        out.append(
-            CheckResult(
-                name=CHECK_TIME_WINDOW,
-                severity=sev,
-                message=msg,
-                evidence_refs=[art.artifact_id],
+        for group in groups:
+            sev, msg = compare_windows(group, windows, groups)
+            out.append(
+                CheckResult(
+                    name=CHECK_TIME_WINDOW,
+                    severity=sev,
+                    message=msg,
+                    evidence_refs=[art.artifact_id],
+                )
             )
-        )
-        if sev.rank > worst_sev.rank:
-            worst_sev = sev
     if not any_window:
         return [
             ctx.result(

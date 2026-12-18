@@ -1,8 +1,9 @@
 """L2: an LLM critic with an isolated context.
 
-Isolation is structural: `CriticInput` has exactly five string fields (question, step scope,
-claim, SQL, artifact preview), forbids extras, and is the only thing `LlmCritic.review` accepts,
-so planner reasoning, the ledger, other findings or chat history cannot reach the prompt.
+Isolation is structural: `CriticInput` has exactly six string fields (question, step scope,
+claim, SQL, artifact preview, artifact stats), forbids extras, and is the only thing
+`LlmCritic.review` accepts, so planner reasoning, the ledger, other findings or chat history
+cannot reach the prompt.
 
 The critic can only make a finding worse: `combine` takes the worse of the L1 and critic
 severities, so an L1 FAIL stays a FAIL whatever the model says.
@@ -16,6 +17,7 @@ import re
 from collections.abc import Sequence
 from typing import Any, Literal
 
+import polars as pl
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import BaseMessage
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -42,6 +44,7 @@ MAX_SCOPE = 600
 MAX_CLAIM = 300
 MAX_SQL = 4_000
 MAX_PREVIEW = 3_000
+MAX_STATS = 3_000
 
 
 class CriticInput(BaseModel):
@@ -56,6 +59,9 @@ class CriticInput(BaseModel):
     claim: str = Field(min_length=1, max_length=MAX_CLAIM)
     sql: str = Field(max_length=MAX_SQL)
     artifact_preview: str = Field(max_length=MAX_PREVIEW)
+    # Deterministic aggregates over the FULL artifact (the preview shows only a few rows), computed
+    # by the pipeline, never by the model.
+    artifact_stats: str = Field(default="", max_length=MAX_STATS)
 
 
 def build_preview(
@@ -82,6 +88,41 @@ def build_preview(
     return text if len(text) <= max_chars else text[: max_chars - 3] + "..."
 
 
+def build_artifact_stats(
+    artifacts: Sequence[EvidenceArtifact], *, max_cols: int = 16, max_chars: int = MAX_STATS
+) -> str:
+    """Compact exact aggregates over each whole artifact: row count, per column null count and
+    distinct count, and for numeric columns min / max / mean / sum and the count of values > 0."""
+    parts: list[str] = []
+    for art in artifacts:
+        df = art.table
+        flag = " (artifact itself capped at the row limit: counts are lower bounds)"
+        head = f"[{art.artifact_id}] rows={df.height}" + (flag if art.truncated else "")
+        lines = [head]
+        for col in df.columns[:max_cols]:
+            s = df[col]
+            bits = [f"nulls={s.null_count()}", f"distinct={s.n_unique()}"]
+            if s.dtype.is_numeric() and s.len() > s.null_count():
+                f = s.cast(pl.Float64, strict=False)
+                bits += [
+                    f"min={_num(f.min())}",
+                    f"max={_num(f.max())}",
+                    f"mean={_num(f.mean())}",
+                    f"sum={_num(f.sum())}",
+                    f"rows>0={int((f > 0).sum())}",
+                ]
+            lines.append(f"  {col}: " + ", ".join(bits))
+        if df.width > max_cols:
+            lines.append(f"  ... {df.width - max_cols} more columns")
+        parts.append("\n".join(lines))
+    text = "\n".join(parts)
+    return text if len(text) <= max_chars else text[: max_chars - 3] + "..."
+
+
+def _num(v: Any) -> str:
+    return "NULL" if v is None else f"{float(v):.6g}"
+
+
 def _cell(v: Any) -> str:
     s = "NULL" if v is None else str(v)
     return s if len(s) <= 40 else s[:37] + "..."
@@ -97,6 +138,7 @@ def build_critic_input(
         claim=claim[:MAX_CLAIM],
         sql=sql[:MAX_SQL],
         artifact_preview=build_preview(artifacts),
+        artifact_stats=build_artifact_stats(artifacts),
     )
 
 
@@ -171,9 +213,29 @@ _POSITIVE = re.compile(
 )
 
 
+# "the preview shows only 8 of 74 categories, so it cannot verify ...": a limit of what the critic
+# was shown, not a mismatch in the claim. The full-artifact stats answer it; unless the reason also
+# names a concrete mismatch, it is a caveat.
+_PREVIEW_LIMIT = re.compile(
+    r"(?:preview|sample|excerpt|first \d+ rows)[^.]{0,60}\bonly\b|\bonly\s+\d+\s+of\s+\d+|"
+    r"\bomits?\b[^.]{0,40}\b(?:rows?|categories|states|customers|sellers|products)\b|"
+    r"(?:cannot|can't|can not|unable to|not possible to)\s+(?:be\s+)?"
+    r"(?:verif|confirm|check|determin)[^.]{0,80}(?:preview|shown|visible|rows? (?:shown|provided))|"
+    r"(?:preview|rows shown)[^.]{0,60}(?:truncat|incomplete|limited|too small)",
+    re.IGNORECASE,
+)
+_CONCRETE_MISMATCH = re.compile(
+    r"mismatch|(?:does not|doesn't|do not|don't)\s+match|contradict|wrong|incorrect|miscalculat|"
+    r"duplicat|double[- ]?count|fan[- ]?out|inflat",
+    re.IGNORECASE,
+)
+
+
 def reason_kind(reason: str) -> Literal["defect", "scope", "positive", "other"]:
     """How a rejecting reason bears on the claim: `defect` (a concrete mismatch), `scope` (what
     the claim leaves out, or causality), `positive` (it confirms the claim) or `other`."""
+    if _PREVIEW_LIMIT.search(reason) and not _CONCRETE_MISMATCH.search(reason):
+        return "scope"
     if _CLAIM_DEFECT.search(reason):
         return "defect"
     if _SCOPE_REASON.search(reason):
@@ -266,7 +328,7 @@ def critic_messages(
     return build_verification_prompt(
         system=SYSTEM,
         claim_text=render_claim(inp.question, inp.claim, inp.scope),
-        evidence_text=render_evidence(inp.sql, inp.artifact_preview),
+        evidence_text=render_evidence(inp.sql, inp.artifact_preview, inp.artifact_stats),
         budgets=budgets,
         counter=counter,
         on_context=on_context,

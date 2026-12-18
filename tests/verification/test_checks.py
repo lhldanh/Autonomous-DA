@@ -99,19 +99,38 @@ CASES: list[tuple[str, str, str, dict[str, Any], Severity]] = [
     ),
     ("nan", CHECK_NUMERIC, "Avg was 5", {"data": {"avg_x": [5.0, float("nan")]}}, F),
     ("inf", CHECK_NUMERIC, "Avg was 5", {"data": {"avg_x": [5.0, float("inf")]}}, F),
-    ("pct-over-100", CHECK_NUMERIC, "Late was 120", {"data": {"late_pct": [120.0]}}, F),
-    ("share-over-100", CHECK_NUMERIC, "Share was 140", {"data": {"share": [140.0]}}, F),
+    (
+        "pct-over-100-late-skipped",
+        CHECK_NUMERIC,
+        "Late was 120",
+        {"data": {"late_pct": [120.0]}},
+        P,
+    ),
+    (
+        "share-lone-over-100-not-a-share",
+        CHECK_NUMERIC,
+        "Share was 140",
+        {"data": {"share": [140.0]}},
+        P,
+    ),
+    (
+        "share-plain-name-few-outliers-fails",
+        CHECK_NUMERIC,
+        "Share was 140",
+        {"data": {"share": [10.0, 20.0, 30.0, 40.0, 50.0, 60.0, 70.0, 80.0, 90.0, 140.0]}},
+        F,
+    ),
     (
         "shares-sum-fraction",
         CHECK_NUMERIC,
-        "Shares were 0.7 and 0.6",
+        "Share of total was 0.7 and 0.6",
         {"data": {"share": [0.7, 0.6]}},
         F,
     ),
     (
         "shares-sum-percent",
         CHECK_NUMERIC,
-        "Shares were 70 and 60",
+        "Share of total was 70 and 60",
         {"data": {"share_pct": [70.0, 60.0]}},
         F,
     ),
@@ -123,7 +142,20 @@ CASES: list[tuple[str, str, str, dict[str, Any], Severity]] = [
         {"data": {"share_pct": [33.4, 33.4, 33.3]}},
         P,
     ),
-    ("negative-pct", CHECK_NUMERIC, "Pct was 5", {"data": {"pct": [5.0, -1.0]}}, F),
+    (
+        "negative-pct",
+        CHECK_NUMERIC,
+        "Pct was 5",
+        {"data": {"pct": [5.0, 6.0, 7.0, 8.0, 9.0, -1.0]}},
+        F,
+    ),
+    (
+        "negative-pct-few-values-not-a-share",
+        CHECK_NUMERIC,
+        "Pct was 5",
+        {"data": {"pct": [5.0, -1.0]}},
+        P,
+    ),
     # pipeline-accuracy regressions: t21 (growth is signed and unbounded), t34 (a per-group rate
     # has its own denominator, so its rows need not sum to 100)
     (
@@ -140,7 +172,7 @@ CASES: list[tuple[str, str, str, dict[str, Any], Severity]] = [
         {"data": {"same_state_pct": [76.27, 7.66, 12.92, 5.23, 14.25]}},
         P,
     ),
-    ("rate-over-100-still-fails", CHECK_NUMERIC, "Late", {"data": {"same_state_pct": [101.0]}}, F),
+    ("rate-over-100-not-a-share", CHECK_NUMERIC, "Late", {"data": {"same_state_pct": [101.0]}}, P),
     # b1_3 real-run shapes: a per-state late share and pairwise-comparison shares are not
     # partitions of a whole, whatever they sum to
     (
@@ -173,7 +205,7 @@ CASES: list[tuple[str, str, str, dict[str, Any], Severity]] = [
     (
         "share-of-total-over-100-keyed-fails",
         CHECK_NUMERIC,
-        "Shares by state",
+        "Share of total by state",
         {"data": {"state": ["SP", "RJ"], "share_of_total": [0.7, 0.6]}},
         F,
     ),
@@ -192,11 +224,62 @@ CASES: list[tuple[str, str, str, dict[str, Any], Severity]] = [
         W,
     ),
     (
-        "share-value-over-100-still-fails",
+        "late-share-over-100-not-a-share",
         CHECK_NUMERIC,
         "Late",
         {"data": {"state": ["SP"], "late_share": [120.0]}},
-        F,
+        P,
+    ),
+    # b2_2: a per-category cancellation share (each row its own rate) and a correlation column
+    (
+        "b2-cancel-share-per-category",
+        CHECK_NUMERIC,
+        "Share of canceled orders by category",
+        {
+            "data": {
+                "category": [f"c{i}" for i in range(74)],
+                "canceled_order_share": [0.0, 0.02, 0.05] * 24 + [1.0, 0.5],
+            }
+        },
+        P,
+    ),
+    (
+        "b2-cancel-share-percent-scale",
+        CHECK_NUMERIC,
+        "Share of total canceled orders by category",
+        {
+            "data": {
+                "category": [f"c{i}" for i in range(74)],
+                "canceled_order_share": [50.0, 20.0, 5.0] * 24 + [100.0, 50.0],
+            }
+        },
+        P,
+    ),
+    (
+        "b2-pearson-share-column-negative",
+        CHECK_NUMERIC,
+        "Cancellation share correlates with delivery days",
+        {
+            "data": {
+                "category": ["a", "b", "c"],
+                "pearson_cancel_share_vs_delivery_days": [-0.15, 0.05, 0.3],
+            }
+        },
+        P,
+    ),
+    (
+        "share-sum-without-composition-claim-warns",
+        CHECK_NUMERIC,
+        "Order shares by state were high",
+        {"data": {"state": ["SP", "RJ"], "order_share": [0.7, 0.6]}},
+        W,
+    ),
+    (
+        "share-sum-repeated-categories-warns",
+        CHECK_NUMERIC,
+        "Share of total by state",
+        {"data": {"state": ["SP", "SP"], "order_share": [0.7, 0.6]}},
+        W,
     ),
     # b1_5: "0%" against a fraction column of 0 is the same value in both units
     (
