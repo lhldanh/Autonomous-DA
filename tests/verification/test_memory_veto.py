@@ -214,6 +214,39 @@ def test_deprecation_goes_through_the_manager_which_decides_when_to_retire(
     assert mgr.get(WS, d.memory_id, actor="alice").status is MemoryStatus.STALE
 
 
+def test_one_run_casts_one_negative_vote_per_memory() -> None:
+    """Findings of one run share their data: three of them must not retire an approved memory."""
+    evidence = StaticEvidenceChecker()
+    known(evidence)
+    sink = InMemoryEventSink()
+    mgr = MemoryManager(InMemoryMemoryStore(), evidence=evidence, sink=sink)
+    d = mgr.propose(cand(WS, kind=MemoryKind.DATA_QUIRK, key="quirk_one_vote"), ctx(WS))
+    assert d.memory_id is not None
+    mgr.approve(WS, d.memory_id, actor="alice")
+    for i in range(5):
+        propose_deprecation(
+            [d.memory_id],
+            run_id="run_votes",
+            finding_id=f"f-{i}",
+            sink=sink,
+            manager=mgr,
+            workspace_id=WS,
+        )
+    row = mgr.get(WS, d.memory_id, actor="alice")
+    assert row.structured.get("negative_feedback") == 1
+    assert row.status is MemoryStatus.APPROVED
+    evs = [
+        e for e in sink.list_events("run_votes") if e.payload.get("kind") == EVENT_KIND_DEPRECATION
+    ]
+    assert len(evs) == 5  # every veto stays on record
+    assert sum(bool(e.payload.get("feedback_recorded")) for e in evs) == 1
+    # a second run is a second vote
+    propose_deprecation(
+        [d.memory_id], run_id="run_other", finding_id="f-0", sink=sink, manager=mgr, workspace_id=WS
+    )
+    assert mgr.get(WS, d.memory_id, actor="alice").structured.get("negative_feedback") == 2
+
+
 def test_veto_event_without_a_manager_does_not_claim_feedback() -> None:
     sink = InMemoryEventSink()
     propose_deprecation(["m1"], run_id="r", finding_id="f", sink=sink)

@@ -7,6 +7,7 @@ import random
 
 import pytest
 
+from dataworker import stats
 from dataworker.stats import (
     StatsError,
     logistic_regression,
@@ -199,3 +200,15 @@ def test_two_proportion_null_calibration() -> None:
         xb = sum(rng.random() < 0.3 for _ in range(200))
         rejected += two_proportion_z_test(xa, 200, xb, 200).p_value < 0.05
     assert 0.04 < rejected / trials < 0.06
+
+
+def test_logistic_fit_stops_at_its_time_limit(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A fit on many rows that keeps iterating is bounded in wall-clock time, not only in rounds."""
+    monkeypatch.setattr(stats.models, "MAX_FIT_SECONDS", -1.0)
+    rng = random.Random(3)
+    x = [[rng.gauss(0, 1), rng.gauss(0, 1)] for _ in range(400)]
+    y = [1 if a + rng.gauss(0, 1) > 0 else 0 for a, _ in x]
+    res = stats.logistic_regression(y, x, ["a", "b"])
+    assert res.iterations == 1
+    assert not res.converged
+    assert any("limit" in w for w in res.interpretation_warnings)

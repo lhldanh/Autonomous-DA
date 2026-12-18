@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import sys
+import types
 
 from dataworker.sandbox import _local_runner as runner
 
@@ -11,13 +12,27 @@ SITE = ["/venv/lib/python3.12/site-packages"]
 STDLIB = "/usr/lib/python3.12"
 
 
-def _frame_of(filename: str, outer: str | None = None):  # type: ignore[no-untyped-def]
+def _namespace(filename: str, imported: bool) -> dict[str, object]:
+    """Globals for code of ``filename``: those of an imported module (a real library's), or a
+    plain dict (what code the user compiles gets)."""
+    if not imported:
+        return {}
+    mod = types.ModuleType(f"fake_lib_{len(sys.modules)}")
+    sys.modules[mod.__name__] = mod
+    return mod.__dict__
+
+
+def _frame_of(  # type: ignore[no-untyped-def]
+    filename: str, outer: str | None = None, *, imported: bool = True
+):
     """The frame of a function compiled from ``filename`` (called from ``outer``, if given)."""
-    ns: dict[str, object] = {"grab": lambda: sys._getframe(1)}
+    ns = _namespace(filename, imported)
+    ns["grab"] = lambda: sys._getframe(1)
     exec(compile("def f():\n    return grab()\n", filename, "exec"), ns)
     if outer is None:
         return ns["f"]()  # type: ignore[operator]
-    ons: dict[str, object] = {"f": ns["f"]}
+    ons = _namespace(outer, imported)
+    ons["f"] = ns["f"]
     exec(compile("def g():\n    return f()\n", outer, "exec"), ons)
     return ons["g"]()  # type: ignore[operator]
 
@@ -52,3 +67,11 @@ def test_frozen_importlib_is_transparent() -> None:
 
 def test_user_callback_inside_a_library_is_still_user() -> None:
     assert not _is_library(_frame_of("<sandbox>", outer=f"{SITE[0]}/numpy/a.py"))
+
+
+def test_user_code_labelled_as_a_library_file_is_user() -> None:
+    """``compile(src, '<site-packages>/x.py')`` fakes the label, not the imported module."""
+    assert not _is_library(_frame_of(f"{SITE[0]}/numpy/x.py", imported=False))
+    assert not _is_library(
+        _frame_of(f"{SITE[0]}/numpy/x.py", outer=f"{SITE[0]}/numpy/y.py", imported=False)
+    )

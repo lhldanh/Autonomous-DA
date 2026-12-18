@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import math
 import statistics
+import time
 from collections.abc import Sequence
 
 from dataworker.stats.association import average_ranks
@@ -25,6 +26,7 @@ from dataworker.stats.results import (
 MAX_PREDICTORS = 12
 MIN_EVENTS_PER_PREDICTOR = 10
 _MAX_ITER = 50
+MAX_FIT_SECONDS = 8.0  # pure Python: a slow or diverging fit on many rows stops here
 _HALVINGS = 12
 _SEPARATION_COEF = 15.0  # |standardized coefficient| beyond this means the likelihood is flat
 _CORR_WARN = 0.8
@@ -116,6 +118,8 @@ def logistic_regression(
     ll = -n * math.log(2.0)
     converged = False
     iterations = 0
+    deadline = time.monotonic() + MAX_FIT_SECONDS
+    timed_out = False
     for iterations in range(1, _MAX_ITER + 1):  # noqa: B007
         prob = [_sigmoid(e) for e in eta]
         grad = [0.0] * p1
@@ -147,6 +151,9 @@ def logistic_regression(
         beta, eta, ll = new_beta, new_eta, new_ll
         if abs(gain) < 1e-10:
             converged = True
+            break
+        if time.monotonic() > deadline:
+            timed_out = True
             break
 
     prob = [_sigmoid(e) for e in eta]
@@ -224,7 +231,12 @@ def logistic_regression(
             "outcome exactly, so coefficients, standard errors and p-values are not finite "
             "or not meaningful; drop that predictor or use fewer of them"
         )
-    if not converged:
+    if timed_out:
+        warnings.append(
+            f"the fit was stopped after {iterations} iterations ({MAX_FIT_SECONDS:g} s limit) "
+            "without converging; do not trust it, use fewer rows or predictors"
+        )
+    elif not converged:
         warnings.append(f"the fit did not converge in {_MAX_ITER} iterations; do not trust it")
     if epp < MIN_EVENTS_PER_PREDICTOR:
         warnings.append(

@@ -18,6 +18,7 @@ The veto only ever makes a verdict worse, like the rest of the verifier.
 from __future__ import annotations
 
 import contextlib
+import threading
 from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any
 
@@ -62,6 +63,22 @@ def apply_memory_veto(memory_ids: Sequence[str], verdict: VerifierVerdict) -> Ve
     )
 
 
+_FEEDBACK_LOCK = threading.Lock()
+
+
+def _fed_back(sink: EventSink | None, run_id: str, memory_id: str) -> bool:
+    """True when this run already counted negative feedback on the memory (a recorded event)."""
+    if sink is None:
+        return False
+    return any(
+        e.node == VETO_NODE
+        and e.payload.get("kind") == EVENT_KIND_DEPRECATION
+        and e.payload.get("memory_id") == memory_id
+        and e.payload.get("feedback_recorded")
+        for e in sink.list_events(run_id)
+    )
+
+
 def propose_deprecation(
     memory_ids: Sequence[str],
     *,
@@ -77,41 +94,45 @@ def propose_deprecation(
     raises: a memory that is already stale, unknown or not feedback-able is skipped."""
     done: list[str] = []
     for mid in dict.fromkeys(memory_ids):
-        recorded = False
-        if manager is not None and workspace_id is not None:
-            with contextlib.suppress(Exception):
-                manager.record_negative_feedback(
-                    workspace_id,
-                    mid,
-                    actor=MemoryActor(
-                        role=MemoryRole.VERIFIER,
-                        workspace_id=workspace_id,
-                        run_id=run_id,
+        with _FEEDBACK_LOCK:  # the check, the feedback and the record are one step
+            recorded = False
+            # One run is one vote: several findings of the same run resting on one memory (all of
+            # them shaped by the same bad rows) must not reach the stale threshold on their own.
+            if manager is not None and workspace_id is not None:
+                with contextlib.suppress(Exception):
+                    if not _fed_back(sink, run_id, mid):
+                        manager.record_negative_feedback(
+                            workspace_id,
+                            mid,
+                            actor=MemoryActor(
+                                role=MemoryRole.VERIFIER,
+                                workspace_id=workspace_id,
+                                run_id=run_id,
+                                agent_run_id=agent_run_id,
+                            ),
+                            run_id=run_id,
+                        )
+                        recorded = True
+            if sink is not None:
+                payload: dict[str, Any] = {
+                    "kind": EVENT_KIND_DEPRECATION,
+                    "memory_id": mid,
+                    "finding_id": finding_id,
+                    "reason": MEMORY_VETO,
+                    "workspace_id": workspace_id,
+                }
+                if recorded:  # Reflect must not count the same veto a second time
+                    payload["feedback_recorded"] = True
+                with contextlib.suppress(Exception):
+                    sink.emit(
+                        run_id,
+                        EventType.TOOL_RESULT,
+                        node=VETO_NODE,
+                        payload=payload,
+                        idempotency_key=f"memory_deprecation:{finding_id}:{mid}",
                         agent_run_id=agent_run_id,
-                    ),
-                    run_id=run_id,
-                )
-                recorded = True
-        if sink is not None:
-            payload: dict[str, Any] = {
-                "kind": EVENT_KIND_DEPRECATION,
-                "memory_id": mid,
-                "finding_id": finding_id,
-                "reason": MEMORY_VETO,
-                "workspace_id": workspace_id,
-            }
-            if recorded:  # Reflect must not count the same veto a second time
-                payload["feedback_recorded"] = True
-            with contextlib.suppress(Exception):
-                sink.emit(
-                    run_id,
-                    EventType.TOOL_RESULT,
-                    node=VETO_NODE,
-                    payload=payload,
-                    idempotency_key=f"memory_deprecation:{finding_id}:{mid}",
-                    agent_run_id=agent_run_id,
-                )
-        done.append(mid)
+                    )
+            done.append(mid)
     return done
 
 
