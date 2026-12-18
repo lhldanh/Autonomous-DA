@@ -95,6 +95,7 @@ class RunView(BaseModel):
     report_kind: str | None = None
     error: str | None = None
     artifact_count: int = 0
+    trace_url: str | None = None  # Langfuse trace of the run; null unless configured
 
 
 class CancelResponse(BaseModel):

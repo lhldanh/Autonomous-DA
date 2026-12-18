@@ -574,3 +574,20 @@ def test_artifacts_listed_from_gateway_artifact_ids(env: Env):
     ids = artifact_ids(client, run_id)
     assert ref.artifact_id in ids and "art-nope" not in ids
     assert client.get(f"/runs/{run_id}").json()["artifact_count"] == len(ids)
+
+
+def test_run_view_trace_url_only_when_langfuse_is_configured(env: Env) -> None:
+    from dataworker.observability import trace_id_for_run
+
+    plain = env.client()
+    run_id = post_run(plain).json()["run_id"]
+    assert plain.get(f"/runs/{run_id}").json()["trace_url"] is None
+    half = env.client(langfuse_base_url="http://localhost:3000")
+    assert half.get(f"/runs/{run_id}").json()["trace_url"] is None
+    on = env.client(langfuse_base_url="http://localhost:3000/", langfuse_project_id="proj-1")
+    assert on.get(f"/runs/{run_id}").json()["trace_url"] == (
+        f"http://localhost:3000/project/proj-1/traces/{trace_id_for_run(run_id)}"
+    )
+    for bad in ("javascript:alert(1)", "ftp://x", 'http://x/"><b>'):
+        off = env.client(langfuse_base_url=bad, langfuse_project_id="proj-1")
+        assert off.get(f"/runs/{run_id}").json()["trace_url"] is None

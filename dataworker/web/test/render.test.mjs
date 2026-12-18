@@ -5,7 +5,7 @@ import { FIXTURES } from "../fixture.js";
 import { createMock } from "../mock.js";
 import { contract, check } from "./contract.mjs";
 import {
-  EVENT_TYPES, RESULT_KINDS, CHECKPOINT_KINDS, newState, applyEvent, isHandled, parseMarkdown, parseInline, composeAnswer, phaseStates, redact, safeUrl, tokenizeSql,
+  EVENT_TYPES, RESULT_KINDS, CHECKPOINT_KINDS, newState, applyEvent, isHandled, parseMarkdown, parseInline, composeAnswer, phaseStates, redact, safeUrl, traceHref, tokenizeSql,
 } from "../render.js";
 
 const events = (fx) => fx.events.filter((e) => !e.pause);
@@ -215,4 +215,24 @@ test("payload text of a new kind stays text (rows carry strings, rendering uses 
   applyEvent(st, { seq: 1, event_type: "tool_result", node: "x", payload: { kind: "orchestrator_decision", turn: 1, tool: evil, reason: evil, ok: true } });
   assert.equal(typeof st.rows[0].title, "string");
   assert.ok(st.rows[0].title.includes(evil) && st.rows[0].detail.includes(evil));
+});
+
+test("trace link: http(s) only, anything else is dropped", () => {
+  const ok = "http://localhost:3000/project/p1/traces/0123456789abcdef0123456789abcdef";
+  assert.equal(traceHref(ok), ok);
+  assert.equal(traceHref("https://lf.example.com/project/p/traces/abc"), "https://lf.example.com/project/p/traces/abc");
+  for (const bad of [null, undefined, 5, "", "javascript:alert(1)", "JaVaScRiPt:alert(1)", "data:text/html,x", "mailto:a@b.c", "//evil.example/x", "/relative", "ftp://x/y",
+    "https://x/\"onmouseover=alert(1)", "https://x/<script>", "https://x/ y", "http://x/a'b", " javascript:alert(1)"]) {
+    assert.equal(traceHref(bad), null, String(bad));
+  }
+});
+
+test("run page builds the trace link from traceHref with textContent, no innerHTML", async () => {
+  const { readFileSync } = await import("node:fs");
+  const src = readFileSync(new URL("../app.js", import.meta.url), "utf8");
+  const fn = src.slice(src.indexOf("function renderTraceLink"), src.indexOf("// ADA-324"));
+  assert.match(fn, /traceHref\(S\.run\?\.trace_url\)/);
+  assert.match(fn, /hidden = !href/);
+  assert.match(fn, /text: "Open trace in Langfuse"/);
+  assert.doesNotMatch(fn, /innerHTML|insertAdjacentHTML/);
 });

@@ -90,6 +90,7 @@ export function createMock({ speed = 1 } = {}) {
       report: rep && done ? rep.payload.markdown : null,
       report_kind: rep && done ? rep.payload.report_kind : null,
       error: null,
+      trace_url: null,
       artifact_count: new Set(run.events.map((e) => e.payload?.artifact_id).filter(Boolean)).size,
     };
   };
