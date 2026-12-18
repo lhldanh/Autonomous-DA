@@ -23,7 +23,7 @@ from dataworker.execution import SafeExecutor
 from dataworker.investigator.ledger import FindingsLedger, InMemoryFindingsLedger
 from dataworker.investigator.tools import register_note_tool
 from dataworker.orchestrator.phases import Phase
-from dataworker.sandbox.base import ErrorKind, Sandbox, SandboxResult, SandboxStatus
+from dataworker.sandbox.base import Sandbox
 from dataworker.text2sql.linking import CatalogDescriptions, SchemaIndex, SchemaLinker
 from dataworker.text2sql.semantic import SemanticLayer
 from dataworker.tools.artifact_tools import register_artifact_tools
@@ -107,6 +107,10 @@ OPTIONAL_ALLOWLIST: dict[str, Allow] = {
     "note": _a((INV,), (EXE,)),  # PIPELINE_SCRATCHPAD: the investigator's working notes
 }
 OPTIONAL_CALL_LIMITS: dict[str, int] = {"note": 30}
+# Rows of ``ALLOWLIST`` whose tool is registered only when a sandbox backend is configured
+# (``ToolsetDeps.sandbox``, ``SANDBOX_BACKEND=docker``). The statistics tools run in-process and
+# need none. Without a sandbox the row is simply unused; the documented matrix assumes one.
+SANDBOX_TOOLS: frozenset[str] = frozenset({"execute_python"})
 
 # Per-run call budgets (tool -> max calls). Tight on expensive or repetitive tools.
 TOOL_CALL_LIMITS: dict[str, int] = {
@@ -176,17 +180,6 @@ def toolset_budget(*, optional: int = 0, **overrides: object) -> ToolBudget:
     return ToolBudget(max_calls_per_tool=limits, **overrides)  # type: ignore[arg-type]
 
 
-class _NoSandbox:
-    """Placeholder when no sandbox backend is wired: execute_python answers 'unavailable'."""
-
-    def run(self, code, inputs, limits):
-        return SandboxResult(
-            status=SandboxStatus.ERROR,
-            error_kind=ErrorKind.BACKEND_UNAVAILABLE,
-            error_message="no sandbox backend is configured",
-        )
-
-
 @dataclass
 class ToolsetDeps:
     executor: SafeExecutor
@@ -231,13 +224,14 @@ def build_registry(deps: ToolsetDeps) -> ToolRegistry:
     access = register_artifact_tools(scratch, ex.store, masker=deps.masker)
     register_reporting_tools(scratch, access, deps.ledger, brief_memory_ids=deps.brief_memory_ids)
     register_stats_tools(scratch, ex.store)
-    register_python_tools(
-        scratch,
-        ex.store,
-        deps.sandbox or _NoSandbox(),
-        blob_dir=deps.blob_dir,
-        ast_gate=deps.python_ast_gate,
-    )
+    if deps.sandbox is not None:  # without a backend the tool could only ever fail
+        register_python_tools(
+            scratch,
+            ex.store,
+            deps.sandbox,
+            blob_dir=deps.blob_dir,
+            ast_gate=deps.python_ast_gate,
+        )
     if deps.scratchpad:
         register_note_tool(scratch, ex.store)
     return apply_allowlist(scratch)
@@ -249,6 +243,7 @@ def apply_allowlist(
     limits: dict[str, int] | None = None,
 ) -> ToolRegistry:
     names = {s.name for s in scratch.list()}
+    use_default = allowlist is None
     if allowlist is None:
         allowlist = {**ALLOWLIST, **{n: r for n, r in OPTIONAL_ALLOWLIST.items() if n in names}}
     if limits is None:
@@ -257,7 +252,7 @@ def apply_allowlist(
             **{n: c for n, c in OPTIONAL_CALL_LIMITS.items() if n in names},
         }
     missing = sorted(names - set(allowlist))
-    extra = sorted(set(allowlist) - names)
+    extra = sorted(set(allowlist) - names - (SANDBOX_TOOLS if use_default else set()))
     no_budget = sorted(names - set(limits))
     if missing or extra or no_budget:
         raise ToolsetError(

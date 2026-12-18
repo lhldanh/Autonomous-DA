@@ -13,6 +13,7 @@ from pathlib import Path
 from sqlalchemy.engine import make_url
 
 from dataworker.agents import PostgresAgentRunRepository
+from dataworker.api.settings import ApiSettings
 from dataworker.cli.app import Ask, drive, relay
 from dataworker.config import Settings, get_settings
 from dataworker.db.engine import make_engine, make_session_factory
@@ -27,6 +28,7 @@ from dataworker.pipeline.config import PipelineConfig
 from dataworker.pipeline.reflect import RunEvidenceChecker
 from dataworker.planning import PostgresPlanRepository
 from dataworker.runs import RunManager, config_snapshot, postgres_checkpointer
+from dataworker.sandbox import make_sandbox
 from dataworker.sql import SchemaCatalog
 from dataworker.text2sql import CatalogDescriptions, FewShotStore, SchemaIndex, SchemaLinker
 from dataworker.text2sql.semantic import default_layer
@@ -85,6 +87,9 @@ class PostgresRuntime:
             if cfg.memory or cfg.reflect
             else None
         )
+        artifacts = LocalArtifactStore(self.artifacts_dir)
+        api = ApiSettings()  # SANDBOX_BACKEND / SANDBOX_IMAGE (env or .env); default: no sandbox
+        sandbox = make_sandbox(api.sandbox_backend, api.sandbox_image, artifacts)
         try:
             with postgres_checkpointer() as saver:
                 yield (
@@ -92,7 +97,8 @@ class PostgresRuntime:
                         run_id=run_id,
                         connector=connector,
                         chat_model_factory=model_factory,
-                        artifact_store=LocalArtifactStore(self.artifacts_dir),
+                        artifact_store=artifacts,
+                        sandbox=sandbox,
                         plan_repo=PostgresPlanRepository(self._sf),
                         sink=sink,
                         checkpointer=saver,

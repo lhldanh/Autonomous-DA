@@ -11,6 +11,7 @@ from dataworker.events import InMemoryEventSink
 from dataworker.execution import SafeExecutor
 from dataworker.investigator.ledger import InMemoryFindingsLedger
 from dataworker.orchestrator.phases import Phase
+from dataworker.sandbox import FakeSandbox
 from dataworker.sql import SchemaCatalog
 from dataworker.text2sql.semantic import SemanticLayer
 from dataworker.tools import Agent, PolicyGateway, RunContext, ToolOutcome, ToolResult
@@ -55,6 +56,7 @@ class Toolset:
         self.ledger = InMemoryFindingsLedger()
         deps.setdefault("relationships", discover_relationships(profile_database(self.conn)))
         deps.setdefault("semantic", SemanticLayer.load())
+        deps.setdefault("sandbox", FakeSandbox())  # the documented registry has execute_python
         self.deps = ToolsetDeps(self.executor, ledger=self.ledger, **deps)
         self.registry = build_registry(self.deps)
         self.sink = InMemoryEventSink()

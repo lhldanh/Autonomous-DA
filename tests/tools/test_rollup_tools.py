@@ -101,3 +101,25 @@ def test_allowed_only_for_the_investigator_while_exploring_or_executing(ts: Tool
         ts.call("materialize_rollup", args, agent=Agent.INVESTIGATOR, phase=Phase.VERIFY), ToolError
     )
     assert ts.ok("materialize_rollup", args, agent=Agent.INVESTIGATOR, phase=Phase.EXECUTE)
+
+
+def test_a_long_name_is_shortened_deterministically_and_said_so(ts: Toolset) -> None:
+    long_name = "monthly   revenue by customer state and payment type " * 3  # ~150 chars
+    a = ts.ok("materialize_rollup", {"sql": BY_STATUS, "name": long_name}).data
+    b = ts.ok("materialize_rollup", {"sql": BY_STATUS, "name": long_name}).data
+    assert len(a["name"]) <= 80 and a["name"] == b["name"]
+    assert a["name"].startswith("monthly revenue by customer state")
+    assert any("shortened" in x and "80" in x for x in a["advice"])
+    short = ts.ok("materialize_rollup", {"sql": BY_STATUS, "name": "orders by status"}).data
+    assert short["name"] == "orders by status" and not any(
+        "shortened" in x for x in short["advice"]
+    )
+
+
+def test_the_model_facing_schema_still_says_80_and_absurd_names_still_fail(ts: Toolset) -> None:
+    spec = ts.registry.get("materialize_rollup")
+    assert spec.args_model.model_json_schema()["properties"]["name"]["maxLength"] == 80
+    out = ts.call("materialize_rollup", {"sql": BY_STATUS, "name": "x" * 500})
+    assert isinstance(out, ToolError) and out.code == "invalid_arguments"
+    assert "'name'" in out.message and "at most 400" in out.message
+    assert out.hint is not None and len(out.hint) < 160

@@ -33,6 +33,16 @@ from dataworker.tools.sql_tools import MAX_SQL_CHARS, _to_handler_error
 
 TOOLBOX = "rollup"
 ROLLUP_HEAD_ROWS = 10
+NAME_MAX = 80  # what the model is told; a longer name is shortened, not refused
+NAME_ACCEPT_MAX = 400  # beyond this the call is still a schema error
+
+
+def shorten_name(name: str) -> str:
+    """Whitespace collapsed, cut to ``NAME_MAX`` characters (deterministic, no trailing junk)."""
+    clean = " ".join(name.split())
+    if len(clean) <= NAME_MAX:
+        return clean
+    return clean[:NAME_MAX].rstrip(" -_,;:.") or clean[:NAME_MAX]
 
 
 class MaterializeRollupArgs(StrictArgs):
@@ -44,8 +54,10 @@ class MaterializeRollupArgs(StrictArgs):
     )
     name: str = Field(
         min_length=3,
-        max_length=80,
-        description="Short label of what the rollup holds, e.g. 'daily orders by status'.",
+        max_length=NAME_ACCEPT_MAX,
+        description=f"Short label of what the rollup holds (at most {NAME_MAX} characters), "
+        "e.g. 'daily orders by status'.",
+        json_schema_extra={"maxLength": NAME_MAX},  # the model sees 80; longer is shortened
     )
 
 
@@ -117,13 +129,19 @@ def register_rollup_tools(registry: ToolRegistry, executor: SafeExecutor) -> Non
             raise ToolHandlerError("source_unavailable", exc.info.message) from exc
         prov = res.provenance
         advice = []
+        name = shorten_name(args.name)
+        if name != " ".join(args.name.split()):
+            advice.append(
+                f"name was {len(args.name)} characters; shortened to {len(name)} "
+                f"(the limit is {NAME_MAX}), keep it short next time"
+            )
         if prov.truncated:
             advice.append(
                 f"the rollup has more than {prov.row_cap} rows and was cut: group by a coarser "
                 "key or add a filter, then materialize again"
             )
         return MaterializeRollupResult(
-            name=args.name,
+            name=name,
             artifact_id=res.artifact_id,
             columns=res.columns,
             row_count=prov.row_count,
