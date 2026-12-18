@@ -35,7 +35,7 @@ from dataworker.execution.artifacts import (
     LocalArtifactStore,
     Provenance,
 )
-from dataworker.sandbox.base import ErrorKind, Sandbox, SandboxLimits
+from dataworker.sandbox.base import ErrorKind, Sandbox, SandboxLimits, SandboxResult
 from dataworker.sandbox.classify import PythonFailure, check_code, gate_class
 from dataworker.tools.context import RunContext
 from dataworker.tools.gateway import CallHook
@@ -429,6 +429,21 @@ _ERROR_CODES: dict[ErrorKind, tuple[str, bool, bool, str]] = {
 }
 
 
+def _failure_reason(result: SandboxResult) -> str:
+    """Why a run failed, never empty: the traceback, else what the sandbox said, else stdout."""
+    stderr = elide_middle(result.stderr.strip(), MODEL_STDERR_CHARS)
+    if stderr:
+        return stderr
+    reason = "sandbox returned no error output"
+    detail = (result.error_message or "").strip()[:200]
+    if detail:
+        reason += f" ({detail})"
+    stdout = elide_middle(result.stdout.strip(), 300)
+    if stdout:
+        reason += f"; last stdout: {stdout}"
+    return reason + ". Print intermediate values and simplify the code."
+
+
 def _gate(code: str) -> None:
     """Raise the tool error for code the AST gate refuses (see ``sandbox/classify.py``)."""
     violations = check_code(code)
@@ -537,10 +552,9 @@ def register_python_tools(
             if not result.ok:
                 kind = result.error_kind or ErrorKind.RUNTIME_ERROR
                 if kind is ErrorKind.RUNTIME_ERROR:
-                    tail = elide_middle(result.stderr.strip(), MODEL_STDERR_CHARS)
                     raise ToolHandlerError(
                         "python_error",
-                        f"Your code failed. {tail}",
+                        f"Your code failed (runtime_error). {_failure_reason(result)}",
                         repairable=True,
                         hint="Fix the error and call again; each call starts from scratch.",
                     )

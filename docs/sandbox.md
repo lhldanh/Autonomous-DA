@@ -125,7 +125,10 @@ dir deleted afterwards, rlimits (CPU, open files, file size, core; no address-sp
 a parent-side watchdog (wall clock, resident memory, output size, stream floods), and in the child
 an audit hook that blocks network calls, subprocess/exec/system/kill, `ctypes`, symlinks, opens and
 directory operations outside the staged directories, plus wrappers that apply the same path rules
-to polars' native readers and writers. Any violation fails the run, even if the code caught the
+to polars' native readers and writers. The import guard decides by who asks: a library in
+site-packages (numpy and scipy import `ctypes` while loading) may, code from the model never may,
+whether it uses `import`, `__import__`, `importlib.import_module`, an alias or a stdlib helper.
+Any violation fails the run, even if the code caught the
 exception.
 
 It does NOT protect against:

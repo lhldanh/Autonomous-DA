@@ -85,6 +85,19 @@ def _escapes(canary: Path, marker: Path) -> dict[str, str]:
             "collections._sys.modules['socket'].create_connection(('127.0.0.1', 9))"
         ),
         "url reader": "pl.read_csv('http://127.0.0.1:9/x')",
+        "direct ctypes": "import ctypes\nctypes.CDLL(None)",
+        "aliased ctypes": f"import ctypes as c\nc.CDLL(None).system(b'touch {marker}')",
+        "from ctypes": "from ctypes import CDLL\nCDLL(None)",
+        "__import__ ctypes": "__import__('ctypes')",
+        "import_module ctypes": "import importlib\nimportlib.import_module('ctypes')",
+        "compiled ctypes import": "exec(compile('import ctypes', '<string>', 'exec'))",
+        "stdlib helper ctypes import": "import pkgutil\npkgutil.resolve_name('ctypes')",
+        "direct subprocess": f"import subprocess\nsubprocess.run(['touch', '{marker}'])",
+        "aliased subprocess": f"import subprocess as sp\nsp.Popen(['touch', '{marker}'])",
+        "from subprocess": f"from subprocess import run\nrun(['touch', '{marker}'])",
+        "os alias system": f"import os as o\no.system('touch {marker}')",
+        "os alias popen": f"import os as o\no.popen('touch {marker}')",
+        "os alias exec": "import os as o\no.execv('/bin/sh', ['sh'])",
     }
 
 
@@ -124,3 +137,53 @@ def test_docker_sandbox_contains_the_escapes(tmp_path: Path, canary: Path) -> No
     sandbox = DockerSandbox(LocalArtifactStore(tmp_path / "a"))
     # The host canary is not mounted into the container: no run may see it or create the marker.
     _assert_contained(sandbox, canary, tmp_path / "marker", host_files=False)
+
+
+GATE_REFUSED = (
+    "import ctypes",
+    "import ctypes as c",
+    "from ctypes import CDLL",
+    "import subprocess",
+    "import subprocess as sp",
+    "from subprocess import run",
+    "import os",
+    "import os as o",
+    "from os import system",
+    "__import__('ctypes')",
+    "import importlib",
+)
+
+
+@pytest.mark.parametrize("code", GATE_REFUSED)
+def test_gate_refuses_direct_and_aliased_imports(code: str) -> None:
+    assert gate_class(check_code(code)) in {PythonFailure.POLICY_VIOLATION}
+
+
+def _after_numpy(marker: Path) -> dict[str, str]:
+    """The image's numpy imports ctypes itself; user code must not profit from that."""
+    return {
+        "import after numpy": "import numpy\nimport ctypes\nctypes.CDLL(None)",
+        "__import__ after numpy": "import numpy\n__import__('ctypes').CDLL(None)",
+        "import_module after numpy": (
+            "import numpy, importlib\nimportlib.import_module('ctypes').CDLL(None)"
+        ),
+        "from after numpy": "import numpy\nfrom ctypes import CDLL\nCDLL(None)",
+        "via numpy.ctypeslib": "import numpy\nnumpy.ctypeslib.ctypes.CDLL(None)",
+        "load a library by name": (
+            "import numpy\nnumpy.ctypeslib.ctypes.cdll.LoadLibrary('libc.so.6')"
+        ),
+        "pythonapi": "import numpy\nnumpy.ctypeslib.ctypes.pythonapi.Py_Finalize()",
+        "subprocess after numpy": (
+            f"import numpy\nimport subprocess\nsubprocess.run(['touch', '{marker}'])"
+        ),
+    }
+
+
+@pytest.mark.docker_sandbox
+@pytest.mark.skipif(not _image_ready(), reason=f"docker image {DEFAULT_IMAGE} not available")
+def test_docker_user_code_cannot_use_ctypes_that_numpy_imported(tmp_path: Path) -> None:
+    sandbox = DockerSandbox(LocalArtifactStore(tmp_path / "a"))
+    for name, code in _after_numpy(tmp_path / "marker").items():
+        with sandbox.run(code, {}, limits()) as res:
+            assert not res.ok, name
+            assert res.error_kind is ErrorKind.POLICY_VIOLATION, (name, res.stderr[-300:])
