@@ -33,6 +33,9 @@ from dataworker.verification.numbers import (
     extract_numbers,
     match_in_frame,
     numeric_columns,
+    p_columns,
+    p_value_backed,
+    p_value_cue,
 )
 from dataworker.verification.timewindow import (
     claim_groups,
@@ -71,7 +74,10 @@ class CheckContext:
         """Every (claim number, artifact column/row-count) pairing found within tolerance."""
         out: list[CellMatch] = []
         for num in self.numbers:
+            cue = p_value_cue(self.claim, num)
             for art in self.artifacts:
+                if cue is not None and p_value_backed(num, cue, art.table):
+                    out.append(CellMatch(num, MatchKind.DIRECT, None, art.artifact_id))
                 for col, kind in match_in_frame(
                     num,
                     art.table,
@@ -553,6 +559,13 @@ def check_numeric_sanity(ctx: CheckContext) -> list[CheckResult]:
 # ---------------------------------------------------------------------- claim vs. artifact
 
 
+def _is_tool_p_value(ctx: CheckContext, num: ParsedNumber) -> bool:
+    cue = p_value_cue(ctx.claim, num)
+    if cue is None:
+        return False
+    return not any(p_columns(a.table) for a in ctx.artifacts)
+
+
 def check_claim_numbers(ctx: CheckContext) -> list[CheckResult]:
     if not ctx.numbers:
         return [ctx.result(CHECK_CLAIM_NUMBER, Severity.INFO, "claim states no numbers")]
@@ -570,8 +583,26 @@ def check_claim_numbers(ctx: CheckContext) -> list[CheckResult]:
                 f"every claimed number is in the evidence{note}",
             )
         ]
+    # a p-value is the output of a stats tool run on the artifact (the artifact holds the group
+    # summaries it was computed from): absent from every cell, it is not a missing number, unless
+    # the artifact has a p-value column of its own that disagrees with it
+    p_missing = [n for n in missing if _is_tool_p_value(ctx, n)]
+    if p_missing:
+        pids = {id(n) for n in p_missing}
+        missing = [n for n in missing if id(n) not in pids]
+        note += f" (p-value(s) {', '.join(n.raw for n in p_missing)} come from a stats tool)"
+        if not missing:
+            return [
+                ctx.result(
+                    CHECK_CLAIM_NUMBER,
+                    Severity.INFO if len(p_missing) < len(ctx.numbers) else Severity.WARN,
+                    f"claimed p-value(s) are not cells of the artifact{note}"
+                    if len(p_missing) == len(ctx.numbers)
+                    else f"every other claimed number is in the evidence{note}",
+                )
+            ]
     names = ", ".join(n.raw for n in missing)
-    if len(missing) == len(ctx.numbers):
+    if len(missing) == len(ctx.numbers) - len(p_missing):
         return [
             ctx.result(
                 CHECK_CLAIM_NUMBER,
