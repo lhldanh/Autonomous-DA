@@ -8,7 +8,7 @@ from string import Template
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage
 
 from dataworker.orchestrator.state import FindingRef
-from dataworker.planning.models import PlanTree, render_for_prompt
+from dataworker.planning.models import PlanTree, StepStatus, render_for_prompt
 
 PROMPT_VERSION = "plan-v2"
 
@@ -104,6 +104,27 @@ def render_findings(findings: Sequence[FindingRef]) -> str:
     return "\n".join(lines)
 
 
+def render_previous(previous: PlanTree | None, findings: Sequence[FindingRef]) -> str:
+    """The previous plan outline plus, on a replan, the steps that are DONE with the claim their
+    finding made: the planner sees what is already answered (and by which step) and plans only
+    what is still missing."""
+    if previous is None:
+        return "(none)"
+    text = render_for_prompt(previous, MAX_PREVIOUS_PLAN_CHARS)
+    claims = {f.id: f.claim for f in findings}
+    done = [
+        f"- {s.id} ({s.hypothesis_id}): {_clip(claims[s.result_summary_id], 160)}"
+        for s in previous.steps
+        if s.status is StepStatus.DONE and s.result_summary_id in claims
+    ]
+    if not done:
+        return text
+    return (
+        f"{text}\nAlready answered by a finished step (do not plan these again, plan only what "
+        "is still missing):\n" + "\n".join(done[:MAX_FINDINGS_SHOWN])
+    )
+
+
 def system_prompt(max_steps: int, max_hypotheses: int) -> str:
     return _SYSTEM.substitute(max_steps=max_steps, max_hypotheses=max_hypotheses)
 
@@ -123,7 +144,8 @@ def build_messages(
     replanning = previous is not None
     instruction = (
         "Write a REVISED plan. Keep what already worked, drop what is refuted or failed, and "
-        "do not reuse step ids from the previous plan."
+        "do not reuse step ids from the previous plan. Do not plan again a step that is done "
+        "with a finding."
         if replanning
         else "Write the plan."
     )
@@ -132,7 +154,7 @@ def build_messages(
         metrics=_clip(metrics_text, MAX_METRICS_CHARS) or "(none)",
         schema=_clip(schema_slice, MAX_SCHEMA_CHARS) or "(none)",
         findings=render_findings(findings),
-        previous=render_for_prompt(previous, MAX_PREVIOUS_PLAN_CHARS) if previous else "(none)",
+        previous=render_previous(previous, findings),
         reason=_clip(replan_reason or "", MAX_REASON_CHARS) or "(none)",
         instruction=instruction,
         memory=f"{memory_text.strip()}\n\n" if memory_text.strip() else "",

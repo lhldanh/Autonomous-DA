@@ -28,14 +28,14 @@ from dataworker.context.layout import (
 from dataworker.context.sections import Item, Section, Strategy
 from dataworker.context.tokens import DEFAULT_COUNTER, TokenCounter
 from dataworker.orchestrator.state import FindingRef
-from dataworker.planning.models import PlanTree, render_for_prompt
+from dataworker.planning.models import PlanTree
 from dataworker.planning.prompts import (
     MAX_FINDINGS_SHOWN,
     MAX_METRICS_CHARS,
     MAX_OBJECTIVE_CHARS,
-    MAX_PREVIOUS_PLAN_CHARS,
     MAX_REASON_CHARS,
     MAX_SCHEMA_CHARS,
+    render_previous,
     system_prompt,
 )
 
@@ -73,7 +73,8 @@ def planner_sections(
 ) -> list[Section]:
     instruction = (
         "Write a REVISED plan. Keep what already worked, drop what is refuted or failed, and "
-        "do not reuse step ids from the previous plan."
+        "do not reuse step ids from the previous plan. Do not plan again a step that is done "
+        "with a finding."
         if previous is not None
         else "Write the plan."
     )
@@ -111,7 +112,7 @@ def planner_sections(
             FINDINGS, text="(none yet)", tag="findings_so_far", priority=70, strategy=Strategy.NONE
         )
     )
-    previous_text = render_for_prompt(previous, MAX_PREVIOUS_PLAN_CHARS) if previous else "(none)"
+    previous_text = render_previous(previous, findings)
     sections = [
         Section(
             SYSTEM_RULES,

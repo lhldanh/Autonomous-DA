@@ -45,7 +45,8 @@ class SpawnInvestigationArgs(StrictArgs):
         ge=1,
         le=1_000_000,
         description="Token budget for this investigator; omit for an equal share of the pool. "
-        "Must fit the remaining pool and the per-investigator cap.",
+        "Must fit the remaining pool and the per-investigator cap. One investigation is 4-6 model "
+        "calls of 5-9k tokens: a request below the floor (40000) is raised to it.",
     )
     sub_budget_steps: int | None = Field(
         default=None,
@@ -193,7 +194,7 @@ def register_orchestrator_tools(registry: ToolRegistry, backend: OrchestratorBac
             description="Start one investigator on a ready plan step and get a handle back. "
             "Use when: a step is ready and a parallel slot and token budget are free. "
             "Not for: running queries yourself (you have no data tools) or steps that are not "
-            'ready. Example: {"step_id": "s2", "sub_budget_tokens": 8000}.',
+            'ready. Example: {"step_id": "s2", "sub_budget_tokens": 40000}.',
             args_model=SpawnInvestigationArgs,
             result_model=SpawnInvestigationResult,
             handler=spawn,

@@ -306,3 +306,36 @@ def test_prompts_state_the_text_length_limit_the_validator_enforces():
     assert res.attempts == 2
     repair = str(m.prompts[1][-1].content)
     assert "at most 300 characters" in repair
+
+
+def test_replan_context_names_the_done_steps_with_their_claims_so_they_are_not_repeated():
+    tree = small_tree()
+    tree = mark_step(tree, "s1", StepStatus.RUNNING)
+    tree = mark_step(
+        tree, "s1", StepStatus.DONE, result_summary_id="f-1", caveat="investigator stopped early"
+    )
+    findings = [FindingRef(id="f-1", claim="late deliveries lower the average score by 1.7")]
+    m = model(draft_json(1))
+    Planner(m).plan(
+        PlannerInput(
+            objective="o",
+            findings=findings,
+            previous=tree,
+            replan_reason="step s3 failed",
+        )
+    )
+    user = str(m.prompts[0][-1].content)
+    assert "Already answered by a finished step" in user
+    assert "- s1 (h1): late deliveries lower the average score by 1.7" in user
+    assert "Do not plan again a step that is done with a finding." in user
+    msgs = build_messages(
+        objective="o",
+        metrics_text="",
+        schema_slice="",
+        findings=findings,
+        previous=tree,
+        replan_reason="step s3 failed",
+        max_steps=6,
+        max_hypotheses=3,
+    )
+    assert msgs[-1].content == m.prompts[0][-1].content  # legacy and Context Builder agree

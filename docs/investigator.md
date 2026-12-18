@@ -116,12 +116,19 @@ finding ends as `no_finding`.
 ## Wrap-up hint (`InvestigatorConfig.wrap_up_hint`, default on)
 
 When no finding is recorded yet and the tokens left fall below a reserve (the larger of
-`wrap_up_min_tokens`, 4000, and `wrap_up_reserve_fraction`, 25%, of `max_tokens`; at most half of
-it) or at most two model calls are left, the next model call gets one user-role hint to record its
+`wrap_up_min_tokens`, 6000, `wrap_up_reserve_fraction`, 25%, of `max_tokens`, and one average
+model call measured so far in this investigation (`tokens_used / steps`); at most half of `max_tokens`) or at most two model calls are left, the next model call gets one user-role hint to record its
 best finding now (`inconclusive` with the partial results if needed) before the hard stop; a
 `wrap_up_hint` event is logged. If the investigator still ends on a budget stop with successful
 queries and no finding, the fan-out records an `inconclusive` finding that cites those artifacts
 (`InvestigatorResult.artifact_ids`).
+
+The hint and the hard stop (`decide_stop`) use the same count, `tokens_used`: the provider's
+`total_tokens` of each model call (prompt + reply), summed. The call that follows the hint costs a
+whole prompt too, so a reserve below one call overshoots the cap and the stop reads `token_budget`
+even though a finding was recorded. A step whose investigator recorded a finding is `done` whatever
+the stop reason (`budget`, `step_cap`, `stuck`...): the stop is the caveat `investigator stopped
+early: <reason>` on the step plus a `step_stopped_early` event, never a `step_failed` replan.
 
 ## Scratchpad (`PIPELINE_SCRATCHPAD`, default off)
 

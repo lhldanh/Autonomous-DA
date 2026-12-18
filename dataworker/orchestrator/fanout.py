@@ -107,6 +107,7 @@ EVENT_INVESTIGATOR_STARTED = "investigator_started"
 EVENT_INVESTIGATOR_FINISHED = "investigator_finished"
 EVENT_INVESTIGATOR_CANCELLED = "investigator_cancelled"
 EVENT_COLLECTED = "fan_out_collected"
+EVENT_STEP_STOPPED_EARLY = "step_stopped_early"
 EVENT_HYPOTHESIS_REFUTED = "hypothesis_refuted"
 EVENT_ORCH_STARTED = "orchestrator_started"
 EVENT_ORCH_DECISION = "orchestrator_decision"
@@ -131,6 +132,10 @@ class FanOutConfig:
     reserve_fraction: float = 0.25  # of the remaining run budget, kept for verify / report
     per_agent_max_tokens: int = 60_000  # hard cap per investigator, whatever the run has left
     per_agent_max_steps: int = 12  # hard cap on model calls per investigator
+    # An orchestrator-chosen `sub_budget_tokens` below this is raised to it (up to the cap and the
+    # pool): a real investigation is 4-6 model calls of 5-9k tokens each (schema + brief). The run
+    # level `max_tokens` / `max_cost_usd` stay the real limit.
+    floor_agent_tokens: int = 40_000
     min_agent_tokens: int = 2_000  # below this an investigator cannot do useful work: do not start
     min_agent_cost_usd: float = 0.005  # same, in dollars (only with `BudgetConfig.max_cost_usd`)
     poll_interval_s: float = 0.05
@@ -145,6 +150,8 @@ class FanOutConfig:
             raise ValueError(f"max_waves must be 1..{_MAX_WAVES}")
         if not 0.0 <= self.reserve_fraction < 1.0:
             raise ValueError("reserve_fraction must be in [0, 1)")
+        if self.floor_agent_tokens < 0:
+            raise ValueError("floor_agent_tokens must not be negative")
         if self.timeout_s <= 0 or self.min_agent_tokens < 1 or self.poll_interval_s <= 0:
             raise ValueError("timeout_s, min_agent_tokens and poll_interval_s must be positive")
 
@@ -1127,10 +1134,14 @@ class FanOut:
                 t, partial.findings, acc.errors, s.result, finished=bool(partial.done_step_ids)
             )
             acc.findings.extend(refs)
-            acc.errors.extend(f"step {sid}: {e}" for e in partial.errors)
-            if partial.done_step_ids and refs:
+            usable = bool(partial.done_step_ids and refs)
+            if not usable:
+                acc.errors.extend(f"step {sid}: {e}" for e in partial.errors)
+            if usable:
                 acc.done.append(sid)
                 self._mark_done(sid, refs)
+                if partial.errors:  # a budget / step / stuck stop after a finding: not a failure
+                    self._note_stopped_early(t, s.result, partial.errors[0])
             else:
                 acc.failed.append(sid)
                 reason = partial.errors[0] if partial.errors else "no usable findings"
@@ -1144,6 +1155,24 @@ class FanOut:
                 )
                 # out of budget or nothing recorded: the step is inconclusive, not lost
                 self._record_inconclusive(t, reason, s.result)
+
+    def _note_stopped_early(self, t: _Ticket, result: InvestigatorResult, caveat: str) -> None:
+        """A step that recorded a finding and was then stopped (budget, steps, stuck) is DONE: the
+        stop is a caveat on the step and an event, never a `step_failed` replan."""
+        self.plans.update_step(self.run_id, t.step.id, StepStatus.DONE, caveat=_clip(caveat, 300))
+        self._emit(
+            EVENT_STEP_STOPPED_EARLY,
+            {
+                "step_id": t.step.id,
+                "agent_run_id": t.agent_id,
+                "stop_reason": result.stop_reason.value,
+                "findings": len(result.findings),
+                "tokens": result.tokens_used,
+                "caveat": _clip(caveat, 300),
+            },
+            key=f"fanout:{t.agent_id}:stopped_early",
+            agent_id=t.agent_id,
+        )
 
     def _record_inconclusive(
         self, t: _Ticket, reason: str, result: InvestigatorResult | None = None
@@ -1466,6 +1495,7 @@ __all__ = [
     "EVENT_ORCH_DECISION",
     "EVENT_ORCH_STARTED",
     "EVENT_ORCH_STOPPED",
+    "EVENT_STEP_STOPPED_EARLY",
     "AgentContext",
     "FanOut",
     "FanOutConfig",

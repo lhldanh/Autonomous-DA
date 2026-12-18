@@ -44,7 +44,8 @@ reused or re-created, see Resume).
 `carve_sub_budgets(ready, config, budgets, usage)` is pure. Of the run's remaining tokens and
 seconds, `reserve_fraction` (0.25) is never handed out (verify and report still need it). The
 rest is a pool, split equally, capped per agent (`per_agent_max_tokens` 60k,
-`per_agent_max_steps` 12). When it cannot give every ready step `min_agent_tokens` (2k), fewer
+`per_agent_max_steps` 12). An orchestrator-chosen `sub_budget_tokens` below `floor_agent_tokens` (40k, 4-6
+model calls of 5-9k tokens) is raised to it, at most its equal share of the pool. When it cannot give every ready step `min_agent_tokens` (2k), fewer
 start and the others wait for a later wave or a retry; with nothing spendable no agent starts and
 the reason is an `errors` entry (the graph then routes to `partial` if the run budget is really
 exhausted). The sum of grants never exceeds the pool.

@@ -339,6 +339,12 @@ EVENTS: tuple[EventDoc, ...] = (
         "question, status, phase",
     ),
     _e(
+        "dataworker.orchestrator.fanout:EVENT_STEP_STOPPED_EARLY",
+        TR,
+        "orchestrator/fanout.py",
+        "step_id, agent_run_id, stop_reason, findings, tokens, caveat",
+    ),
+    _e(
         "dataworker.investigator.stuck:EVENT_STUCK",
         TR,
         "investigator/graph.py investigator/stuck.py",

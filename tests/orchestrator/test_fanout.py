@@ -301,16 +301,16 @@ def test_one_failing_investigator_does_not_lose_its_siblings() -> None:
     assert not fanout_threads()
 
 
-def test_a_stopped_early_investigator_keeps_findings_but_the_step_fails() -> None:
+def test_a_stopped_early_investigator_with_a_finding_leaves_the_step_done() -> None:
     def runner(brief: InvestigatorBrief, ctx: AgentContext) -> InvestigatorResult:
         res = finding_for(ctx, sid(brief))
         return res.model_copy(update={"stop_reason": StopReason.STEP_CAP})
 
     h = Harness(("s1",), runner)
     result = h.fan.execute(h.state())
-    assert [f.id for f in result.findings] == ["f-s1"] and result.done_step_ids == []
+    assert [f.id for f in result.findings] == ["f-s1"] and result.done_step_ids == ["s1"]
     assert h.investigators()[0].status is AgentStatus.BUDGET_EXHAUSTED
-    assert h.step_status("s1") is StepStatus.FAILED
+    assert h.step_status("s1") is StepStatus.DONE
 
 
 def test_ref_missing_from_the_ledger_is_dropped_and_reported() -> None:

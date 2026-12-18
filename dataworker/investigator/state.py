@@ -71,13 +71,15 @@ class InvestigatorConfig(BaseModel):
     # user-role instruction, `FINALIZE_NUDGE`) to record one before the stop is accepted. Whatever
     # it does, a stop with no finding ends as `StopReason.NO_FINDING`, never as a success.
     finalize_nudge: bool = True
-    # Before the hard stop: when the tokens left fall below a reserve (the larger of
-    # `wrap_up_min_tokens` and `wrap_up_reserve_fraction` of `max_tokens`, at most half of it), or
-    # at most two model calls are left, and no finding is recorded, the next model call gets a
-    # user-role hint (`WRAP_UP_HINT`) to record its best finding. Once per investigation.
+    # Before the hard stop: when the tokens left fall below a reserve (the largest of
+    # `wrap_up_min_tokens`, `wrap_up_reserve_fraction` of `max_tokens` and one average model call
+    # measured so far in this investigation, at most half of `max_tokens`), or at most two model
+    # calls are left, and no finding is recorded, the next model call gets a user-role hint
+    # (`WRAP_UP_HINT`) to record its best finding. Once per investigation. The hint and the hard
+    # stop (`decide_stop`) count the same thing: the model-call tokens in `tokens_used`.
     wrap_up_hint: bool = True
     wrap_up_reserve_fraction: float = Field(default=0.25, gt=0.0, le=0.5)
-    wrap_up_min_tokens: int = Field(default=4_000, ge=0)
+    wrap_up_min_tokens: int = Field(default=6_000, ge=0)
     # Data-reading tool calls (execute_sql, sample_table, count_rows_where, distinct_values) per
     # investigation; the gateway refuses the next one (`sql_call_limit`). None: no cap.
     max_sql_calls: int | None = Field(default=None, gt=0)
@@ -126,15 +128,28 @@ class InvestigatorResult(BaseModel):
     scratchpad_notes: int = 0
 
 
-def wrap_up_due(*, steps: int, tokens_used: int, config: InvestigatorConfig) -> bool:
-    """Is the investigation close enough to a hard cap that it should record a finding now?
-    `steps` and `tokens_used` are what was spent before the model call about to be made."""
-    if not config.wrap_up_hint:
-        return False
-    reserve = min(
-        max(config.wrap_up_min_tokens, int(config.wrap_up_reserve_fraction * config.max_tokens)),
+def wrap_up_reserve(*, steps: int, tokens_used: int, config: InvestigatorConfig) -> int:
+    """Tokens that must stay free for the wrap-up call: the largest of the floor, the fraction of
+    the budget and one average model call so far (a call costs the whole prompt, which grows),
+    never more than half the budget."""
+    average_call = -(-tokens_used // steps) if steps > 0 else 0
+    return min(
+        max(
+            config.wrap_up_min_tokens,
+            int(config.wrap_up_reserve_fraction * config.max_tokens),
+            average_call,
+        ),
         config.max_tokens // 2,
     )
+
+
+def wrap_up_due(*, steps: int, tokens_used: int, config: InvestigatorConfig) -> bool:
+    """Is the investigation close enough to a hard cap that it should record a finding now?
+    `steps` and `tokens_used` are what was spent before the model call about to be made (the
+    same `tokens_used` that `decide_stop` compares with `max_tokens`)."""
+    if not config.wrap_up_hint:
+        return False
+    reserve = wrap_up_reserve(steps=steps, tokens_used=tokens_used, config=config)
     return config.max_tokens - tokens_used <= reserve or config.max_steps - steps <= 2
 
 

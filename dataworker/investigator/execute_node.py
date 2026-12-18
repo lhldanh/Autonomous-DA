@@ -32,8 +32,10 @@ def default_task(state: GraphState) -> str:
 
 
 def to_node_result(state: GraphState, result: InvestigatorResult) -> NodeResult:
-    """Findings flow into ``GraphState.findings``; planned steps count as done only when the
-    investigator finished cleanly with something recorded (the verifier decides what is good)."""
+    """Findings flow into ``GraphState.findings``; planned steps count as done when the
+    investigator recorded something, even if it then hit a budget / step / stuck stop (the stop is
+    kept as a caveat in `errors`; the verifier decides what is good). Only a step with no
+    finding at all is not done."""
     errors: list[str] = []
     if result.stop_reason is StopReason.NO_FINDING:
         errors.append(NO_FINDING_CAVEAT)  # one clear reason: not "stopped early" plus "no findings"
@@ -43,9 +45,7 @@ def to_node_result(state: GraphState, result: InvestigatorResult) -> NodeResult:
     if not result.findings and result.stop_reason is not StopReason.NO_FINDING:
         errors.append("investigator recorded no findings")
     done = (
-        [s for s in state.plan_step_ids if s not in state.done_step_ids]
-        if result.stop_reason.completed and result.findings
-        else []
+        [s for s in state.plan_step_ids if s not in state.done_step_ids] if result.findings else []
     )
     return NodeResult(
         findings=result.findings,
