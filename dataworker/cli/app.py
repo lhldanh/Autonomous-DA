@@ -18,6 +18,13 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any, Protocol, TextIO
 
+from dataworker.cli.datasets import (
+    DATASETS,
+    data_root_default,
+    dataset_default,
+    dataset_spec,
+    validate,
+)
 from dataworker.cli.fixture import FixtureError, build_fixture, load_fixture, write_fixture
 from dataworker.cli.trace import events_as_json, render_trace
 from dataworker.events import EventRecord, default_redact
@@ -112,6 +119,22 @@ def _add_pipeline_flags(p: argparse.ArgumentParser) -> None:
     g.add_argument("--verify-report", action=flag, default=None, help="L3 report audit (on)")
 
 
+def _add_dataset_flags(p: argparse.ArgumentParser) -> None:
+    g = p.add_argument_group("data source")
+    g.add_argument(
+        "--dataset",
+        default=dataset_default(),
+        metavar="{" + ",".join(DATASETS) + "}",
+        help="data to analyse (olist; env DATAWORKER_DATASET); nyc_taxi lowers the scan budget",
+    )
+    g.add_argument(
+        "--data-root",
+        type=Path,
+        default=data_root_default(),
+        help="nyc_taxi Parquet table (data/nyc_taxi/trips; env NYC_TAXI_ROOT)",
+    )
+
+
 def config_from_args(args: argparse.Namespace) -> PipelineConfig:
     """`PipelineConfig` from the environment and settings, overridden by the flags given."""
     overrides: dict[str, Any] = {}
@@ -140,6 +163,10 @@ def config_from_args(args: argparse.Namespace) -> PipelineConfig:
     gib = getattr(args, "scan_budget_gib", None)
     if gib is not None:
         overrides["scan_budget_bytes"] = int(gib * 1024**3)
+    else:  # the dataset's own default, unless PIPELINE_SCAN_BUDGET_BYTES is set
+        default = dataset_spec(getattr(args, "dataset", None) or "olist").scan_budget_bytes
+        if default is not None and "scan_budget_bytes" not in PipelineConfig().model_fields_set:
+            overrides["scan_budget_bytes"] = default
     return PipelineConfig.from_settings(**overrides)
 
 
@@ -157,6 +184,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--artifacts-dir", type=Path, default=Path(".dataworker/artifacts"), help="result store"
     )
 
+    _add_dataset_flags(run)
     _add_pipeline_flags(run)
 
     answer = sub.add_parser("answer", help="answer the clarification a paused run is waiting for")
@@ -167,6 +195,7 @@ def build_parser() -> argparse.ArgumentParser:
     answer.add_argument(
         "--artifacts-dir", type=Path, default=Path(".dataworker/artifacts"), help="result store"
     )
+    _add_dataset_flags(answer)
 
     trace = sub.add_parser("trace", help="print the event timeline of a run")
     trace.add_argument("run_id", nargs="?", help="run id (omit with --fixture)")
@@ -318,6 +347,8 @@ def default_runtime_factory(args: argparse.Namespace) -> Runtime:
     return PostgresRuntime(
         artifacts_dir=getattr(args, "artifacts_dir", Path(".dataworker/artifacts")),
         pipeline_config=config_from_args(args),
+        dataset=getattr(args, "dataset", "olist"),
+        data_root=getattr(args, "data_root", None),
         # --yes: never pause, apply each question's default and say so in the report
         interactive=not getattr(args, "yes", False),
     )
@@ -334,6 +365,12 @@ def main(
     in_stream: TextIO = stdin if stdin is not None else sys.stdin
     out_stream: TextIO = stdout if stdout is not None else sys.stdout
     cache: list[Runtime] = []
+    if args.command in ("run", "answer"):
+        try:
+            validate(args.dataset)
+        except ValueError as exc:
+            _err(f"error: {exc}")
+            return USAGE
 
     def get_runtime() -> Runtime:
         if not cache:

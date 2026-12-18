@@ -118,11 +118,14 @@ def _spark(driver_memory: str = "4g") -> Any:
     )
 
 
-def _connector(root: Path) -> Any:
+def build_connector(root: Path) -> Any:
+    """SparkFilesConnector over the prepared table (also used by the CLI runtime)."""
     from dataworker.connectors.files import FileSource, SparkFilesConnector
 
     return SparkFilesConnector([FileSource(name=TABLE, path=root)], spark=_spark())
 
+
+_connector = build_connector
 
 _PRUNED = re.compile(r"PartitionFilters:\s*\[(?P<f>[^\]]*)\]")
 

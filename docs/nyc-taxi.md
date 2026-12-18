@@ -69,6 +69,29 @@ is the only clearly slower cell. The default of 64 with AQE on stays. Not measur
 under memory pressure (ADA-372), skew on a join-heavy query (ADA-373), and 100M+ rows (needs the
 2-3 year data set).
 
+## Running the agent on it
+
+```bash
+uv sync --all-groups --extra spark --extra llm
+export LLM_MODEL=<model> LLM_API_KEY=<key>
+uv run python -m dataworker.cli run "Which pickup zones had the most trips in June 2023?" \
+    --dataset nyc_taxi --yes --trace            # --data-root PATH or NYC_TAXI_ROOT to move the table
+```
+
+`--dataset nyc_taxi` (env `DATAWORKER_DATASET`) swaps in:
+
+| | |
+|---|---|
+| connector | `SparkFilesConnector` over `--data-root` (default `data/nyc_taxi/trips`), table `trips`, Spark local mode with the benchmark's session (4 GB driver, no JDBC packages) |
+| catalog | `CatalogDescriptions.nyc_taxi()`: every column of the prepared schema plus `year`/`month`, units, `payment_type` and rate codes, the hint to filter on year and month, and the data quirks (negative fares, zero-distance trips, outliers) |
+| semantic layer | `dataworker/text2sql/data/nyc_taxi_metrics.json`: revenue (`total_amount`), trip count, average fare, tip rate (credit-card trips only), average tip, distance and duration |
+| few-shot | none (the shipped examples are Olist SQL) |
+| memory workspace | `nyc_taxi` |
+| scan budget | 8 GiB per run (the table is 785 MB, so about ten full scans) instead of 50 GiB; `--scan-budget-gib` or `PIPELINE_SCAN_BUDGET_BYTES` wins |
+
+The run store is still Postgres (`make up && make migrate`); the taxi data itself needs no
+database. Not run in CI: tests use fakes.
+
 ## Scale curve (ADA-246)
 
 Same three queries over the first 1, 3, 6 and 12 months (`scale` command), one cold run each,

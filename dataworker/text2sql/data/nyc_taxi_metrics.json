@@ -1,0 +1,186 @@
+{
+  "version": 1,
+  "dataset": "nyc_taxi",
+  "metrics": [
+    {
+      "name": "revenue",
+      "description": "Money charged to passengers: total_amount (fare, extras, taxes, surcharges, tolls, tip).",
+      "aliases": [
+        "revenue",
+        "trip revenue",
+        "total revenue",
+        "total fares",
+        "fare revenue",
+        "takings"
+      ],
+      "expression": "SUM(total_amount)",
+      "tables": [
+        "trips"
+      ],
+      "joins": [
+        "trips"
+      ],
+      "filters": [
+        "total_amount > 0"
+      ],
+      "grain": "one row per trip",
+      "pitfalls": [
+        "Cash tips are not recorded, so credit-card trips look more profitable per trip.",
+        "Negative totals are refunds and disputes; filter total_amount > 0 for gross revenue, keep them for net revenue."
+      ],
+      "unit": "USD"
+    },
+    {
+      "name": "trip_count",
+      "description": "Number of trips.",
+      "aliases": [
+        "trips",
+        "number of trips",
+        "trip count",
+        "rides",
+        "number of rides"
+      ],
+      "expression": "COUNT(*)",
+      "tables": [
+        "trips"
+      ],
+      "joins": [
+        "trips"
+      ],
+      "filters": [],
+      "grain": "one row per trip",
+      "pitfalls": [
+        "Includes zero-distance and negative-fare rows unless filtered."
+      ],
+      "unit": "trips"
+    },
+    {
+      "name": "average_fare",
+      "description": "Average metered fare, excluding tip and extras.",
+      "aliases": [
+        "average fare",
+        "avg fare",
+        "mean fare"
+      ],
+      "expression": "AVG(fare_amount)",
+      "tables": [
+        "trips"
+      ],
+      "joins": [
+        "trips"
+      ],
+      "filters": [
+        "fare_amount > 0"
+      ],
+      "grain": "one row per trip",
+      "pitfalls": [
+        "Negative fares are refunds; the filter drops them."
+      ],
+      "unit": "USD"
+    },
+    {
+      "name": "average_trip_distance",
+      "description": "Average distance of trips that actually moved.",
+      "aliases": [
+        "average trip distance",
+        "avg distance",
+        "mean distance",
+        "average distance"
+      ],
+      "expression": "AVG(trip_distance)",
+      "tables": [
+        "trips"
+      ],
+      "joins": [
+        "trips"
+      ],
+      "filters": [
+        "trip_distance > 0"
+      ],
+      "grain": "one row per trip",
+      "pitfalls": [
+        "Zero-distance trips are cancelled or aborted; a few outliers are thousands of miles, consider a cap or the median."
+      ],
+      "unit": "miles"
+    },
+    {
+      "name": "tip_rate",
+      "description": "Tips as a share of the metered fare, credit-card trips only (cash tips are not recorded).",
+      "aliases": [
+        "tip rate",
+        "tip percentage",
+        "tip percent",
+        "tipping rate",
+        "average tip rate"
+      ],
+      "expression": "SUM(tip_amount) / SUM(fare_amount)",
+      "tables": [
+        "trips"
+      ],
+      "joins": [
+        "trips"
+      ],
+      "filters": [
+        "payment_type = 1",
+        "fare_amount > 0"
+      ],
+      "grain": "one row per trip",
+      "pitfalls": [
+        "Only payment_type = 1 records tips; including cash trips understates the rate.",
+        "Ratio of sums, not the average of per-trip ratios (fare near 0 explodes those)."
+      ],
+      "unit": "ratio"
+    },
+    {
+      "name": "average_tip",
+      "description": "Average tip per credit-card trip.",
+      "aliases": [
+        "average tip",
+        "avg tip",
+        "mean tip"
+      ],
+      "expression": "AVG(tip_amount)",
+      "tables": [
+        "trips"
+      ],
+      "joins": [
+        "trips"
+      ],
+      "filters": [
+        "payment_type = 1"
+      ],
+      "grain": "one row per trip",
+      "pitfalls": [
+        "Cash tips are not recorded, so restrict to credit-card trips."
+      ],
+      "unit": "USD"
+    },
+    {
+      "name": "average_trip_duration_minutes",
+      "description": "Average trip duration of valid trips.",
+      "aliases": [
+        "trip duration",
+        "average duration",
+        "average trip duration",
+        "trip length in minutes"
+      ],
+      "expression": "AVG((unix_timestamp(dropoff_at) - unix_timestamp(pickup_at)) / 60.0)",
+      "tables": [
+        "trips"
+      ],
+      "joins": [
+        "trips"
+      ],
+      "filters": [
+        "dropoff_at > pickup_at"
+      ],
+      "grain": "one row per trip",
+      "pitfalls": [
+        "Some rows have dropoff before pickup or days later; cap the duration for robust averages."
+      ],
+      "unit": "minutes"
+    }
+  ],
+  "ambiguous_terms": [],
+  "population_terms": []
+}

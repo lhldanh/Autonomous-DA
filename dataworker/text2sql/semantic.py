@@ -18,6 +18,7 @@ from pydantic import BaseModel, Field
 from dataworker.text2sql.text import tokenize
 
 METRICS_PATH = Path(__file__).parent / "data" / "metrics.json"
+NYC_TAXI_METRICS_PATH = Path(__file__).parent / "data" / "nyc_taxi_metrics.json"
 
 
 class MetricDef(BaseModel):
@@ -100,6 +101,10 @@ class SemanticLayer:
             (AmbiguousTerm.model_validate(a) for a in data.get("ambiguous_terms", [])),
             data.get("population_terms", []),
         )
+
+    @classmethod
+    def nyc_taxi(cls) -> SemanticLayer:
+        return cls.load(NYC_TAXI_METRICS_PATH)
 
     def get(self, name: str) -> MetricDef:
         return self.metrics[name]
