@@ -144,6 +144,51 @@ def extract_numbers(
     return out
 
 
+# "p=1.43e-84", "p-value of 0.003", "p_adj \u2264 1.04e-32", "adjusted p < 1e-5": the number right
+# after a p-value cue. A test output comes from a stats tool run on the artifact, not from a cell.
+_P_CUE = re.compile(
+    r"\b(?:p|pval|p[-_ ]?value|p[-_ ]?adj(?:usted)?|adjusted\s+p(?:[-_ ]?value)?)"
+    r"\s*(?:(?:of|is|was|=|:|~|\u2248)\s*)?(?P<op><=|>=|<|>|\u2264|\u2265|=)?\s*$",
+    re.IGNORECASE,
+)
+P_COLUMN = re.compile(
+    r"(?:^|_)p(?:_?val(?:ue)?s?|_?adj\w*|_?holm|_?bonf\w*)?$|pvalue", re.IGNORECASE
+)
+UNDERFLOW_P = 1e-300  # below this a float p-value is stored as 0.0
+
+
+def p_value_cue(text: str, num: ParsedNumber) -> str | None:
+    """None when `num` is not a p-value; else its comparison: "=", "<" (an upper bound; also
+    "\u2264") or ">" (a lower bound)."""
+    m = _P_CUE.search(text[max(0, num.start - 32) : num.start])
+    if m is None:
+        return None
+    op = m.group("op") or "="
+    return "<" if op in ("<", "<=", "\u2264") else ">" if op in (">", ">=", "\u2265") else "="
+
+
+def p_columns(df: pl.DataFrame) -> list[str]:
+    return [c for c in numeric_columns(df) if P_COLUMN.search(str(c))]
+
+
+def p_value_backed(num: ParsedNumber, cue: str, df: pl.DataFrame) -> bool:
+    """A claimed p-value that a p-value column of `df` backs: equal within rounding, below a
+    claimed upper bound (`p < 1e-300` is backed by a p-value that underflowed to 0.0), or above a
+    claimed lower bound."""
+    claimed = abs(num.value)
+    for col in p_columns(df):
+        s = _as_float(df[col]).drop_nulls().drop_nans().abs()
+        if s.len() == 0:
+            continue
+        if cue == "<" and bool((s <= claimed).any()):
+            return True
+        if cue == ">" and bool((s >= claimed).any()):
+            return True
+        if claimed <= UNDERFLOW_P and bool((s == 0.0).any()):
+            return True
+    return False
+
+
 class MatchKind(enum.StrEnum):
     DIRECT = "direct"  # cell == number
     FRACTION = "fraction"  # number is a percentage and the cell holds it as a fraction (0.123)

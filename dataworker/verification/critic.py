@@ -247,9 +247,35 @@ _NUMERIC_CONTRAST = re.compile(
 )
 
 
-def reason_kind(reason: str) -> Literal["defect", "scope", "positive", "other"]:
+# "the SQL does not compute a Welch ANOVA or its p-value", "performs no pairwise tests": the critic
+# sees only the SQL result, but a test statistic in a claim (p-value, F, adjusted p, "significant")
+# is computed by a stats tool from the group summaries that result holds. That the SQL itself runs
+# no test is how every such claim looks, not a defect; the verifier agent re-derives the test.
+_STAT_TERM = re.compile(
+    r"p[-_ ]?values?|\bp[-_ ]?adj\w*|\bp\s*[=<\u2264]|anova|welch|\bt[-\s]?tests?\b|chi[-\s]?squar|"
+    r"mann[-\s]?whitney|holm|bonferroni|signific|hypothesis test|statistical(?:ly)? test|"
+    r"pairwise (?:test|comparison)s?|confidence interval|effect size",
+    re.IGNORECASE,
+)
+_STAT_GAP = re.compile(
+    r"\bnot\b|n't|\bno\b|\bnever\b|\bonly\b|\bwithout\b|\blacks?\b|absent|missing|cannot|"
+    r"unsupported",
+    re.IGNORECASE,
+)
+
+
+def reason_kind(reason: str) -> Literal["defect", "scope", "stat", "positive", "other"]:
     """How a rejecting reason bears on the claim: `defect` (a concrete mismatch), `scope` (what
-    the claim leaves out, or causality), `positive` (it confirms the claim) or `other`."""
+    the claim leaves out, or causality), `stat` (the SQL result runs no statistical test, so the
+    claimed test output is not in it), `positive` (it confirms the claim) or `other`."""
+    if (
+        _STAT_TERM.search(reason)
+        and _STAT_GAP.search(reason)
+        and not _CONCRETE_MISMATCH.search(reason)
+        and not _NUMERIC_CONTRAST.search(reason)
+        and not re.search(r"(?:does not|doesn't|do not|don't|not)\s+(?:match|appear)", reason)
+    ):
+        return "stat"
     if _PREVIEW_LIMIT.search(reason) and not _CONCRETE_MISMATCH.search(reason):
         return "scope"
     if _CLAIM_DEFECT.search(reason):
@@ -267,7 +293,8 @@ def apply_guard(verdict: CriticVerdict) -> tuple[CriticVerdict, str | None]:
     if verdict.kind not in (CriticVerdictKind.UNSUPPORTED, CriticVerdictKind.CONTRADICTED):
         return verdict, None
     kinds = [(r, reason_kind(r)) for r in verdict.reasons]
-    scope = [r for r, k in kinds if k == "scope"]
+    scope = [r for r, k in kinds if k in ("scope", "stat")]
+    stat = any(k == "stat" for _, k in kinds)
     standing = [r for r, k in kinds if k in ("defect", "other")]
     if not scope and not any(k == "positive" for _, k in kinds):
         return verdict, None
@@ -275,7 +302,7 @@ def apply_guard(verdict: CriticVerdict) -> tuple[CriticVerdict, str | None]:
     if standing:
         return (
             verdict.model_copy(update={"reasons": standing, "caveats": caveats}),
-            "scope_reasons_to_caveats",
+            "stat_test_reasons_to_caveats" if stat else "scope_reasons_to_caveats",
         )
     return (
         CriticVerdict(
@@ -284,7 +311,7 @@ def apply_guard(verdict: CriticVerdict) -> tuple[CriticVerdict, str | None]:
             caveats=caveats,
             alternative_explanations=verdict.alternative_explanations,
         ),
-        "scope_only_rejection_downgraded",
+        "stat_test_only_rejection_downgraded" if stat else "scope_only_rejection_downgraded",
     )
 
 
