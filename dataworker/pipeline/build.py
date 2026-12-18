@@ -74,6 +74,7 @@ from dataworker.pipeline.verifier_wiring import CRITIC_CALLER, build_verifier
 from dataworker.planning import InMemoryPlanRepository, Planner, PlanRepository
 from dataworker.planning.critique import PLAN_CRITIC_CALLER, LlmPlanCritic, PlanCritiquer
 from dataworker.retrieval import HybridRetrieval, make_hybrid
+from dataworker.retrieval.schema import datasource_fingerprint
 from dataworker.runs import RunManager, memory_checkpointer
 from dataworker.sandbox.base import Sandbox
 from dataworker.sql import SchemaCatalog
@@ -333,7 +334,9 @@ def build_pipeline(
             hybrid=retrieval.memory if retrieval is not None else None,
         )
     if retrieval is not None and linker is not None and linker.hybrid is None:
-        linker.hybrid = retrieval.schema  # an explicit linker.hybrid wins
+        # one vector scope per datasource: runs on different datasources never share rows
+        linker.hybrid = retrieval.schema.for_datasource(datasource_fingerprint(connector))
+        # (an explicit linker.hybrid wins)
     if reflect is None and cfg.reflect and memory is not None:
         reflector = Reflector(
             memory, model=_with_events(model_factory, REFLECT_CALLER, sink, run_id), sink=sink

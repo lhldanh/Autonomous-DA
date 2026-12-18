@@ -36,7 +36,8 @@ def test_hybrid_mode_hands_the_schema_ranker_to_the_linker(tmp_path: Path) -> No
         linker=linker,
         retrieval=retrieval,
     )
-    assert linker.hybrid is retrieval.schema
+    assert linker.hybrid is not None
+    assert linker.hybrid.scope.startswith("schema:")  # one scope per datasource
 
 
 def test_an_explicit_linker_ranker_wins(tmp_path: Path) -> None:

@@ -177,6 +177,32 @@ def _tool_narrowing(p: dict[str, Any]) -> tuple[str, str]:
     return f"{head}: {shown}", ""
 
 
+def _finalize_nudge(p: dict[str, Any]) -> tuple[str, str]:
+    who, step = p.get("agent", "?"), _num(p.get("step"))
+    return f"finalize nudge: {who} stopped with no finding (step {step})", "retry"
+
+
+def _wrap_up_hint(p: dict[str, Any]) -> tuple[str, str]:
+    return (
+        f"wrap-up hint: {p.get('agent', '?')} step {_num(p.get('step'))}, "
+        f"{_num(p.get('tokens_left'))} tokens left"
+    ), "retry"
+
+
+def _step_stopped_early(p: dict[str, Any]) -> tuple[str, str]:
+    detail = (
+        f"step {_num(p.get('step_id'))} stopped early ({_num(p.get('stop_reason'))}) "
+        f"with {_num(p.get('findings'), '0')} finding(s), counted as done"
+    )
+    if p.get("caveat"):
+        detail += f": {clip(p['caveat'], 80)}"
+    return detail, "retry"
+
+
+def _finding_deduplicated(p: dict[str, Any]) -> tuple[str, str]:
+    return f"finding {_num(p.get('dropped'))} dropped, same as {_num(p.get('kept'))}", ""
+
+
 # kind -> (detail, status) for tool_result events; unknown kinds use the generic line.
 _KIND_RENDERERS: dict[str, Callable[[dict[str, Any]], tuple[str, str]]] = {
     "orchestrator_started": _orchestrator_started,
@@ -193,6 +219,10 @@ _KIND_RENDERERS: dict[str, Callable[[dict[str, Any]], tuple[str, str]]] = {
     "scratchpad_note": _scratchpad_note,
     "sql_cache_hit": _sql_cache_hit,
     "tool_narrowing": _tool_narrowing,
+    "finalize_nudge": _finalize_nudge,
+    "wrap_up_hint": _wrap_up_hint,
+    "step_stopped_early": _step_stopped_early,
+    "finding_deduplicated": _finding_deduplicated,
 }
 
 
