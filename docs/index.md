@@ -26,6 +26,7 @@ is really wired and measured). The project overview is the [README](../README.md
 - [investigator.md](investigator.md): ReAct investigator subgraph
 - [agent-runs.md](agent-runs.md): agent_run tree and investigator briefs
 - [tools.md](tools.md): tool registry and policy gateway
+- [observability.md](observability.md): OpenTelemetry spans and local Langfuse, run page trace link
 - [sandbox.md](sandbox.md): Python execution sandbox and its threat model
 - [stats-and-catalog.md](stats-and-catalog.md): statistics tools and the data catalog
 

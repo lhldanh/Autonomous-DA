@@ -24,7 +24,7 @@ source maps (`api/static.py::is_public_asset`). Every response carries a Content
 | Method and path | Purpose | Success |
 |---|---|---|
 | `POST /runs` | Start a run: `{objective, options?, idempotency_key?}`. Runs in a background thread | 202 `{run_id, status, created, links}` |
-| `GET /runs/{id}` | Status, phase, budgets used, question (while paused), report when done | 200 |
+| `GET /runs/{id}` | Status, phase, budgets used, question (while paused), report when done, `trace_url` (Langfuse trace, null unless `LANGFUSE_BASE_URL` and `LANGFUSE_PROJECT_ID` are set, see [observability.md](observability.md)) | 200 |
 | `GET /runs/{id}/events` | SSE stream of `run_event` rows (see below) | 200 `text/event-stream` |
 | `GET /runs/{id}/events?after=N&limit=M` | JSON polling variant: events with `seq > N` | 200 `{events, next_after, done, status}` |
 | `POST /runs/{id}/cancel` | Cancel at the next node boundary (a paused or not-started run at once) | 200 `{run_id, status}` |
@@ -157,7 +157,7 @@ Every error is `{"error": {"code": "...", "message": "..."}}`.
 `MEMORY_ADMIN_TOKEN` (empty: review API off), `MEMORY_RATE_LIMIT_PER_MINUTE` (60), `DEMO_REPLAY_ONLY` (false), `CORS_ORIGINS` (comma-separated, empty = CORS off; credentials never
 allowed), `MAX_OBJECTIVE_CHARS`, `RATE_LIMIT_PER_MINUTE`, `TRUST_FORWARDED_FOR` (use the first
 `X-Forwarded-For` address as the client IP; only behind a trusted proxy), `REPLAY_*` and `MAX_REQUEST_BYTES` (`docs/replay.md`), `SSE_HEARTBEAT_S`,
-`SSE_POLL_S`, `SSE_MAX_S`, `SSE_MAX_STREAMS` (32), `SSE_MAX_STREAMS_PER_CLIENT` (4), `SSE_RETRY_AFTER_S` (5), `CSP_CONNECT_SRC` (extra `connect-src` origins for a console that calls another API origin via `?api=`), `ARTIFACTS_DIR` (`.dataworker/artifacts`), `MAX_CONCURRENT_RUNS` (4).
+`SSE_POLL_S`, `SSE_MAX_S`, `SSE_MAX_STREAMS` (32), `SSE_MAX_STREAMS_PER_CLIENT` (4), `SSE_RETRY_AFTER_S` (5), `CSP_CONNECT_SRC` (extra `connect-src` origins for a console that calls another API origin via `?api=`), `ARTIFACTS_DIR` (`.dataworker/artifacts`), `MAX_CONCURRENT_RUNS` (4), `LANGFUSE_BASE_URL` / `LANGFUSE_PROJECT_ID` (both empty = no `trace_url`).
 Model, database and Spark settings are the existing `Settings` (`DATABASE_URL`, `LLM_*`). Per-tier token and cost totals: `GET /runs/{id}/usage` (see `llm-queue-and-cost.md`).
 
 The rate limiter is the `RateLimiter` protocol (`hit(key) -> retry_after | None`); the default is a

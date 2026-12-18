@@ -43,7 +43,7 @@ python -m http.server -d dataworker/web 8000       # static only; use ?mock=1 or
 | Call | Shape |
 |---|---|
 | `POST /runs` | `{objective}` (options only `max_steps`, `max_tokens`, `max_seconds`) -> 202 `{run_id, status, created, links}` |
-| `GET /runs/{id}` | `{run_id, objective, status, phase, budgets_used {steps, tokens, elapsed_s, retries_total} or null, last_seq, question, report (markdown string), report_kind, error, artifact_count, ...}`; `question` is plain text while `paused` |
+| `GET /runs/{id}` | `{run_id, objective, status, phase, budgets_used {steps, tokens, elapsed_s, retries_total} or null, last_seq, question, report (markdown string), report_kind, error, artifact_count, trace_url, ...}`; `trace_url` is null unless Langfuse is configured, and the run page then shows an "Open trace in Langfuse" button (http/https only); `question` is plain text while `paused` |
 | `GET /runs/{id}/events` | SSE: `event: run_event` frames (`id` = seq, `data` = `{seq, ts, event_type, node, payload, payload_truncated, input_tokens, output_tokens, duration_ms}`), then `event: end` `{status, reason, last_seq}` when the run finished or paused. No `?after=` on the stream URL (that returns JSON); `EventSource` resumes with `Last-Event-ID`. After answering, the page opens the stream again and drops events it already has by `seq` |
 | `GET /runs/{id}/events?after=N` | polling fallback: `{run_id, status, events, next_after, done}` |
 | `POST /runs/{id}/answer` | `{answer}` -> 202 `{run_id, status}`; one string, an option id (`b`) or free text; several questions: one `q1: b` line each |

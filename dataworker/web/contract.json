@@ -23,7 +23,8 @@
       "report": "string?",
       "report_kind": "string?",
       "error": "string?",
-      "artifact_count": "integer"
+      "artifact_count": "integer",
+      "trace_url": "string?"
     },
     "budgets_used": {
       "steps": "integer",

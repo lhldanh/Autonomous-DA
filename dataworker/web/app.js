@@ -4,7 +4,7 @@ import { createClient } from "./api.js";
 import { icon } from "./icons.js";
 import {
   PHASES, TERMINAL, PAUSED, newState, applyEvent, phaseStates, fmtDuration, fmtNumber, fmtTokens,
-  clip, redact, markdownToDOM, tokenizeSql, composeAnswer,
+  clip, redact, markdownToDOM, tokenizeSql, composeAnswer, traceHref,
 } from "./render.js";
 import {
   AGENT_KINDS, AGENT_STATUS, buildAgentTree, visibleNodes, timelineBars, axisTicks, fmtOffset, agentLabel, budgetBars, totals, shortId,
@@ -542,6 +542,7 @@ function viewRun(id) {
     ui.empty = h("div", { class: "empty empty--inline" }, h("span", { class: "spinner", "aria-hidden": "true" }), h("p", { class: "muted", text: "Waiting for the first event…" }));
     ui.activity.append(ui.clar, ui.empty, ui.timeline);
 
+    ui.trace = h("span", { class: "run__trace", hidden: true });
     const idBtn = copyBtn(id, "Copy run id");
     const exp = h("details", { class: "menu" },
       h("summary", { class: "btn btn--secondary btn--sm" }, ic("download", 14), h("span", { text: "Export fixture" })),
@@ -554,7 +555,7 @@ function viewRun(id) {
         h("a", { class: "back link", href: "#/" , text: "New run" }),
         ui.title,
         h("div", { class: "run__row" }, ui.status, ui.meta),
-        h("div", { class: "run__actions" }, h("code", { class: "id", text: id }), idBtn, exp, ui.cancel)),
+        h("div", { class: "run__actions" }, h("code", { class: "id", text: id }), idBtn, ui.trace, exp, ui.cancel)),
       ui.banner,
       ui.memUsed,
       h("section", { class: "card stepper-card", "aria-label": "Progress" }, ui.stepper),
@@ -589,8 +590,17 @@ function viewRun(id) {
     const tk = fmtTokens(S.st.tokens.in || S.st.tokens.out ? S.st.tokens : null); if (tk) bits.push(`${tk} tokens`);
     ui.meta.textContent = bits.join(" · ");
     const live = !TERMINAL.includes(S.status);
+    renderTraceLink();
     ui.cancel.hidden = !live;
     ui.cancel.disabled = S.cancelBusy || S.status === "cancelling";
+  }
+
+  // ADA-352: link to the run's Langfuse trace, only when the API sent a http(s) trace_url.
+  function renderTraceLink() {
+    if (!ui.trace) return;
+    const href = traceHref(S.run?.trace_url);
+    ui.trace.hidden = !href;
+    ui.trace.replaceChildren(...(href ? [h("a", { class: "btn btn--secondary btn--sm", href, target: "_blank", rel: "noopener noreferrer", text: "Open trace in Langfuse" })] : []));
   }
 
   // ADA-324: the workspace memories this run was shown, each linking to the review page.

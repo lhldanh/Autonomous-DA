@@ -32,6 +32,9 @@ llm = ["langchain-openai>=0.2"]
 s3 = [
     "boto3>=1.35",
 ]
+otel = [
+    "opentelemetry-exporter-otlp-proto-http>=1.46.1",
+]
 
 [dependency-groups]
 dev = [
@@ -42,6 +45,7 @@ dev = [
     "pyright>=1.1.380",
     "pre-commit>=3.8",
     "moto[s3]>=5.0",
+    "opentelemetry-exporter-otlp-proto-http>=1.46.1",
 ]
 
 [build-system]

@@ -31,3 +31,18 @@ same contract and id scheme as the local store and needs the `s3` extra (include
 The overlay runs SeaweedFS as the S3 server because MinIO no longer publishes public images; any
 S3 endpoint works. Checked: 8 tests against moto and a real SeaweedFS, and a put/read round trip
 from the API container through the overlay (3 of 3 rows back).
+
+## Langfuse traces (ADA-351)
+
+```bash
+docker compose -f infra/compose.yaml -f infra/compose.langfuse.yaml up -d --build
+```
+
+Opt-in overlay: self-hosted Langfuse v3 (`langfuse/langfuse` and `langfuse-worker`, pinned
+3.227.1) with its own Postgres 16, ClickHouse, Redis and an S3 store (SeaweedFS, as above; a
+one-shot `langfuse-s3-init` creates the bucket). All images are pinned, every service has a
+health check, and the API waits for `langfuse-web`. Only the UI is published, on
+`127.0.0.1:${LANGFUSE_PORT:-3000}`; Langfuse's databases are not published, so nothing clashes
+with `POSTGRES_PORT` (5433) or `API_PORT` (7860). The overlay sets `OTEL_ENABLED=1` and the
+`LANGFUSE_*` variables on `api`. Credentials are fake local-dev defaults, overridable by env var.
+See [observability.md](observability.md) for the variables, spans and the run page link.

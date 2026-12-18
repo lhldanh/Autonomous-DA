@@ -9,6 +9,10 @@ from typing import Literal
 from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from dataworker.observability import trace_id_for_run
+
+_HTTP_ORIGIN = re.compile(r"https?://[A-Za-z0-9.:\[\]-]+(/[A-Za-z0-9._~/-]*)?")
+_PROJECT_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
 _CSP_SOURCE = re.compile(r"(https?|wss?)://[A-Za-z0-9.*:\[\]-]+")
 
 
@@ -67,6 +71,25 @@ class ApiSettings(BaseSettings):
     datasources_secret_key: str = ""
     datasources_live_hosts: str = ""
     datasources_max_upload_bytes: int = Field(default=100 * 1024 * 1024, ge=1024)
+
+    # run page -> Langfuse trace link (docs/observability.md); both set = `trace_url` on a run
+    langfuse_base_url: str = Field(
+        default="",
+        description="Browser-reachable Langfuse origin, e.g. http://localhost:3000; empty = off",
+    )
+    langfuse_project_id: str = Field(
+        default="",
+        description="Langfuse project id used in trace links; empty = no trace link",
+    )
+
+    def trace_url(self, run_id: str) -> str | None:
+        base = self.langfuse_base_url.strip().rstrip("/")
+        project = self.langfuse_project_id.strip()
+        if not (
+            base and project and _HTTP_ORIGIN.fullmatch(base) and _PROJECT_ID.fullmatch(project)
+        ):
+            return None
+        return f"{base}/project/{project}/traces/{trace_id_for_run(run_id)}"
 
     @property
     def csp_connect_src_list(self) -> list[str]:

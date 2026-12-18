@@ -540,6 +540,13 @@ export function safeUrl(u) {
   return SAFE_URL.test(String(u).trim()) ? String(u).trim() : null;
 }
 
+// The run's Langfuse trace link: http(s) only (no javascript:, data:, mailto:), else null.
+export function traceHref(u) {
+  if (typeof u !== "string") return null;
+  const t = u.trim();
+  return /^https?:\/\/[^\s<>"'`]+$/i.test(t) ? t : null;
+}
+
 const INLINE = /(`[^`\n]+`)|(\*\*[^*\n]+\*\*)|(__[^_\n]+__)|(\*[^*\s][^*\n]*\*)|(\[[^\]\n]+\]\([^)\s]+\))/g;
 
 export function parseInline(text) {
