@@ -16,10 +16,26 @@ import statistics
 from typing import Annotated, Literal
 
 import polars as pl
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    SerializationInfo,
+    SerializerFunctionWrapHandler,
+    StringConstraints,
+    model_serializer,
+    model_validator,
+)
 
 from dataworker import stats
 from dataworker.execution.artifacts import ArtifactStore
+from dataworker.stats.compact import (
+    MAX_GROUPS_LIMIT,
+    HeterogeneityView,
+    clamp_max_groups,
+    compact_json,
+    heterogeneity_view,
+)
 from dataworker.stats.multiple import multiple_comparison_warning
 from dataworker.stats.results import StatResult
 from dataworker.tools.registry import ToolRegistry
@@ -39,6 +55,7 @@ _AGENTS = frozenset({Agent.INVESTIGATOR, Agent.VERIFIER})
 MAX_ROWS = 200_000
 MAX_CATEGORIES = 50
 MAX_LOGISTIC_ROWS = 100_000  # pure-Python Newton fit: ~4 s at 12 predictors
+MAX_ADJUST_SHOWN = 100
 MAX_PREDICTORS = stats.models.MAX_PREDICTORS
 DEFAULT_CALLS_PER_TOOL = 20
 
@@ -172,6 +189,15 @@ class ProportionArgs(_Args):
     n_a: int | None = Field(default=None, ge=1, description="Counts mode: size of A.")
     successes_b: int | None = Field(default=None, ge=0, description="Counts mode: successes in B.")
     n_b: int | None = Field(default=None, ge=1, description="Counts mode: size of B.")
+    max_groups: int | None = Field(
+        default=None,
+        ge=1,
+        le=MAX_GROUPS_LIMIT,
+        description=(
+            "Rows of the per-group / pairwise tables to show (default 15, max "
+            f"{MAX_GROUPS_LIMIT}); the summary statistics always cover every group."
+        ),
+    )
 
     @model_validator(mode="after")
     def _one_mode(self) -> ProportionArgs:
@@ -223,6 +249,15 @@ class MeansSummaryArgs(_Args):
         default=None,
         description="Column with the sample variance, e.g. VAR_SAMP(x), instead of sd_column.",
     )
+    max_groups: int | None = Field(
+        default=None,
+        ge=1,
+        le=MAX_GROUPS_LIMIT,
+        description=(
+            "Rows of the per-group / pairwise tables to show (default 15, max "
+            f"{MAX_GROUPS_LIMIT}); the summary statistics always cover every group."
+        ),
+    )
 
     @model_validator(mode="after")
     def _sd_or_variance(self) -> MeansSummaryArgs:
@@ -260,6 +295,15 @@ class HeterogeneityArgs(_Args):
     arm_b: Annotated[str, StringConstraints(max_length=80)] = Field(
         default="B", description="Name of arm B, e.g. 'on time'."
     )
+    max_groups: int | None = Field(
+        default=None,
+        ge=1,
+        le=MAX_GROUPS_LIMIT,
+        description=(
+            "Rows of the per-group / pairwise tables to show (default 15, max "
+            f"{MAX_GROUPS_LIMIT}); the summary statistics always cover every group."
+        ),
+    )
 
     @model_validator(mode="after")
     def _columns_for_kind(self) -> HeterogeneityArgs:
@@ -286,6 +330,18 @@ class MannWhitneyArgs(CompareArgs):
 class _ToolResult(BaseModel):
     artifact_id: str | None = None
     interpretation_warnings: list[str] = Field(default_factory=list)
+
+    @model_serializer(mode="wrap")
+    def _for_model(self, handler: SerializerFunctionWrapHandler, info: SerializationInfo):
+        """JSON for the agent: 4 significant digits, long tables after the statistics, the
+        (usually longer) warnings last, so a cut at the gateway cap never hides a statistic."""
+        data = handler(self)
+        if info.mode != "json" or not isinstance(data, dict):
+            return data
+        data = compact_json(data)
+        if "interpretation_warnings" in data:
+            data["interpretation_warnings"] = data.pop("interpretation_warnings")
+        return data
 
 
 class DescribeResult(_ToolResult):
@@ -323,6 +379,8 @@ class ChiSquareToolResult(_ToolResult):
 
 
 class AdjustResult(_ToolResult):
+    n_rejected: int
+    rejected_indices: list[int]
     result: stats.PAdjustResult
 
 
@@ -340,6 +398,10 @@ class ProportionToolResult(_ToolResult):
     group_a: str | None = None
     group_b: str | None = None
     result: stats.ProportionTestResult | None = None  # two groups
+    groups_total: int | None = None
+    groups_shown: int | None = None
+    pairwise_total: int | None = None
+    pairwise_shown: int | None = None
     homogeneity: stats.ProportionHomogeneityResult | None = None  # 3+ groups (per-group rows)
 
 
@@ -348,6 +410,10 @@ class MeansSummaryToolResult(_ToolResult):
     n_column: str
     mean_column: str
     spread_column: str
+    groups_total: int
+    groups_shown: int
+    pairwise_total: int
+    pairwise_shown: int
     result: stats.MeansSummaryResult
 
 
@@ -355,7 +421,7 @@ class HeterogeneityToolResult(_ToolResult):
     group_column: str
     arm_a: str
     arm_b: str
-    result: stats.HeterogeneityResult
+    result: HeterogeneityView
 
 
 class MannWhitneyToolResult(_ToolResult):
@@ -615,7 +681,7 @@ def register_stats_tools(registry: ToolRegistry, store: ArtifactStore) -> None:
         except stats.StatsError as exc:
             raise _stats_error(exc) from exc
         res = res.model_copy(
-            update={"expected": [[round(e, 3) for e in row] for row in res.expected][:10]}
+            update={"expected": [[round(e, 3) for e in row[:10]] for row in res.expected[:10]]}
         )
         return ChiSquareToolResult(
             artifact_id=args.artifact_id,
@@ -791,9 +857,21 @@ def register_stats_tools(registry: ToolRegistry, store: ArtifactStore) -> None:
             homog, w = _quiet(stats.proportions_homogeneity(groups))
         except stats.StatsError as exc:
             raise _stats_error(exc) from exc
+        cap = clamp_max_groups(args.max_groups)
+        n_groups, n_pairs = len(homog.groups), len(homog.pairwise)
+        homog = homog.model_copy(
+            update={
+                "groups": sorted(homog.groups, key=lambda g: -g.n)[:cap],
+                "pairwise": sorted(homog.pairwise, key=lambda p: p.p_adjusted)[:cap],
+            }
+        )
         return ProportionToolResult(
             artifact_id=args.artifact_id,
             group_column=args.group_column,
+            groups_total=n_groups,
+            groups_shown=len(homog.groups),
+            pairwise_total=n_pairs,
+            pairwise_shown=len(homog.pairwise),
             homogeneity=homog,
             interpretation_warnings=list(dict.fromkeys(warns + w)),
         )
@@ -951,7 +1029,21 @@ def register_stats_tools(registry: ToolRegistry, store: ArtifactStore) -> None:
             res, w = _quiet(stats.compare_means_summary(groups))
         except stats.StatsError as exc:
             raise _stats_error(exc) from exc
+        cap = clamp_max_groups(args.max_groups)
+        n_groups, n_pairs = len(res.groups), len(res.pairwise)
+        res = res.model_copy(
+            update={
+                "groups": sorted(res.groups, key=lambda g: -g.n)[:cap],
+                "pairwise": sorted(
+                    res.pairwise, key=lambda p: p.p_adjusted if p.p_adjusted is not None else 1.0
+                )[:cap],
+            }
+        )
         return MeansSummaryToolResult(
+            groups_total=n_groups,
+            groups_shown=len(res.groups),
+            pairwise_total=n_pairs,
+            pairwise_shown=len(res.pairwise),
             artifact_id=args.artifact_id,
             group_column=group_col,
             n_column=n_col,
@@ -1003,12 +1095,13 @@ def register_stats_tools(registry: ToolRegistry, store: ArtifactStore) -> None:
             res, w = _quiet(stats.heterogeneity_test(rows))
         except stats.StatsError as exc:
             raise _stats_error(exc) from exc
+        view = heterogeneity_view(res, args.max_groups)
         return HeterogeneityToolResult(
             artifact_id=args.artifact_id,
             group_column=args.group_column,
             arm_a=args.arm_a,
             arm_b=args.arm_b,
-            result=res,
+            result=view,
             interpretation_warnings=list(dict.fromkeys(warns + w)),
         )
 
@@ -1017,7 +1110,26 @@ def register_stats_tools(registry: ToolRegistry, store: ArtifactStore) -> None:
             res, w = _quiet(stats.adjust_p_values(args.p_values, args.method, args.alpha))
         except stats.StatsError as exc:
             raise _stats_error(exc) from exc
-        return AdjustResult(result=res, interpretation_warnings=w)
+        n_rejected = sum(res.rejected)
+        if res.m > MAX_ADJUST_SHOWN:
+            w = [
+                *w,
+                f"only the first {MAX_ADJUST_SHOWN} of {res.m} adjusted p-values are listed; "
+                "rejected_indices lists every rejected position (0-based)",
+            ]
+        rejected_idx = [i for i, r in enumerate(res.rejected) if r][:MAX_ADJUST_SHOWN]
+        res = res.model_copy(
+            update={
+                "adjusted": res.adjusted[:MAX_ADJUST_SHOWN],
+                "rejected": res.rejected[:MAX_ADJUST_SHOWN],
+            }
+        )
+        return AdjustResult(
+            n_rejected=n_rejected,
+            rejected_indices=rejected_idx,
+            result=res,
+            interpretation_warnings=w,
+        )
 
     def spec(name: str, description: str, args_model, result_model, handler) -> None:
         registry.register(
