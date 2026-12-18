@@ -229,6 +229,8 @@ first real run below and costs tokens; it has not been run in CI or by the autho
 python -m dataworker.cli run "<objective>" [--yes] [--run-id ID] [--json] [--trace] [--artifacts-dir DIR]
     [--fanout] [--max-parallel N] [--max-sql-calls N] [--no-cache] [--no-toolset]
     [--scan-budget-gib G] [--llm-concurrency N] [--memory] [--reflect]   # see the config table
+    [--dataset {olist,nyc_taxi}] [--data-root PATH]                       # data source, below
+python -m dataworker.cli answer <run-id> <text> [--dataset ...] [--data-root PATH]
 python -m dataworker.cli trace <run-id> [-v] [--json]
 python -m dataworker.cli trace --fixture demo.json
 python -m dataworker.cli export-fixture <run-id> --out demo.json
@@ -254,6 +256,15 @@ uv run python -m dataworker.cli trace <run-id>
 The real runtime (`dataworker/cli/runtime.py`) uses `PostgresEventSink`, `PostgresPlanRepository`,
 the Postgres checkpointer, `RunManager`, the read-only Olist JDBC connector (`EVAL_JDBC_*`
 overrides as in `docs/eval.md`) and `get_chat_model`. Result artifacts go to `.dataworker/artifacts`.
+
+### Data source: `--dataset` and `--data-root`
+
+`--dataset {olist,nyc_taxi}` (env `DATAWORKER_DATASET`, default `olist`) picks the connector,
+catalog descriptions, semantic layer, few-shot examples and memory workspace for `run` and
+`answer` (use the same dataset when answering a paused run). `--data-root PATH` (env
+`NYC_TAXI_ROOT`, default `data/nyc_taxi/trips`) is the prepared taxi table. With `nyc_taxi` the
+scan budget defaults to 8 GiB instead of 50 GiB unless `--scan-budget-gib` or
+`PIPELINE_SCAN_BUDGET_BYTES` is given; see `docs/nyc-taxi.md`, Running the agent on it.
 
 ### Trace
 

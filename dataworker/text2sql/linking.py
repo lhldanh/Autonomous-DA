@@ -34,6 +34,7 @@ from dataworker.text2sql.text import BM25, split_identifier, stem, tokenize
 
 DATA_DIR = Path(__file__).parent / "data"
 OLIST_DESCRIPTIONS_PATH = DATA_DIR / "olist_descriptions.json"
+NYC_TAXI_DESCRIPTIONS_PATH = DATA_DIR / "nyc_taxi_descriptions.json"
 
 # ---------------------------------------------------------------------------------------------
 # Descriptions mapping (``catalog_descriptions``)
@@ -80,6 +81,10 @@ class CatalogDescriptions(BaseModel):
     @classmethod
     def olist(cls) -> CatalogDescriptions:
         return cls.load(OLIST_DESCRIPTIONS_PATH)
+
+    @classmethod
+    def nyc_taxi(cls) -> CatalogDescriptions:
+        return cls.load(NYC_TAXI_DESCRIPTIONS_PATH)
 
 
 # ---------------------------------------------------------------------------------------------

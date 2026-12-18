@@ -1,0 +1,97 @@
+{
+  "dataset": "nyc_taxi",
+  "tables": {
+    "trips": {
+      "description": "One row per NYC yellow taxi trip in 2023 (about 38.3 million rows, 12 monthly Parquet partitions, 785 MB). Partitioned by year and month: filter on year and month to prune partitions, and avoid scanning all months when a question names one. Data quirks: negative fares and totals (refunds, disputes), zero-distance trips, zero or NULL passenger_count, trips with absurd distance or fare outliers, dropoff before pickup; exclude them with explicit filters (e.g. fare_amount > 0, trip_distance > 0) when they would distort an average, and say so.",
+      "primary_key": [],
+      "columns": {
+        "vendor_id": {
+          "type": "INT",
+          "description": "TPEP provider: 1 = Creative Mobile Technologies, 2 = VeriFone (older/other codes possible)"
+        },
+        "pickup_at": {
+          "type": "TIMESTAMP",
+          "description": "Pickup time (local New York time). Use for time buckets (HOUR, DAYOFWEEK, DATE); the partition columns year and month are derived from it"
+        },
+        "dropoff_at": {
+          "type": "TIMESTAMP",
+          "description": "Dropoff time; trip duration = dropoff_at - pickup_at. Can be before pickup_at or days later in bad rows"
+        },
+        "passenger_count": {
+          "type": "INT",
+          "description": "Passengers as entered by the driver; NULL or 0 in many rows, not reliable"
+        },
+        "trip_distance": {
+          "type": "DOUBLE",
+          "description": "Trip distance in miles from the taximeter; 0 for many cancelled or aborted trips, a few absurd outliers (thousands of miles)"
+        },
+        "rate_code_id": {
+          "type": "INT",
+          "description": "Rate code at the end of the trip: 1 standard, 2 JFK flat fare, 3 Newark, 4 Nassau or Westchester, 5 negotiated fare, 6 group ride, 99 unknown; NULL in some rows"
+        },
+        "store_and_fwd_flag": {
+          "type": "STRING",
+          "description": "'Y' if the trip record was held in vehicle memory before being sent to the vendor, 'N' otherwise"
+        },
+        "pu_location_id": {
+          "type": "INT",
+          "description": "Pickup TLC taxi zone id (1-265; 264 and 265 mean unknown). Zone names are not in this table; group by the id"
+        },
+        "do_location_id": {
+          "type": "INT",
+          "description": "Dropoff TLC taxi zone id (1-265; 264 and 265 mean unknown)"
+        },
+        "payment_type": {
+          "type": "INT",
+          "description": "How the passenger paid: 1 credit card, 2 cash, 3 no charge, 4 dispute, 5 unknown, 6 voided trip. Tips are only recorded for 1 (credit card)"
+        },
+        "fare_amount": {
+          "type": "DOUBLE",
+          "description": "Time-and-distance meter fare in USD, excluding extras, tax, tip and tolls; negative on refunds and disputes"
+        },
+        "extra": {
+          "type": "DOUBLE",
+          "description": "Extras in USD: rush hour and overnight surcharges (0.50 and 1.00)"
+        },
+        "mta_tax": {
+          "type": "DOUBLE",
+          "description": "MTA tax in USD, 0.50 automatically triggered by the metered rate"
+        },
+        "tip_amount": {
+          "type": "DOUBLE",
+          "description": "Tip in USD, populated automatically for credit-card trips (payment_type = 1) only; cash tips are not recorded (0)"
+        },
+        "tolls_amount": {
+          "type": "DOUBLE",
+          "description": "Total tolls paid in the trip, USD"
+        },
+        "improvement_surcharge": {
+          "type": "DOUBLE",
+          "description": "Improvement surcharge in USD, 0.30 on flagged trips"
+        },
+        "total_amount": {
+          "type": "DOUBLE",
+          "description": "Total charged to the passenger in USD: fare plus extras, taxes, surcharges, tolls and tip; cash tips are not included. Use as trip revenue"
+        },
+        "congestion_surcharge": {
+          "type": "DOUBLE",
+          "description": "NYC congestion surcharge in USD (2.50 on trips in Manhattan below 96th street); NULL in some rows"
+        },
+        "airport_fee": {
+          "type": "DOUBLE",
+          "description": "Airport pickup fee in USD (1.25); NULL in some rows"
+        },
+        "year": {
+          "type": "INT",
+          "description": "Partition column: pickup year of the file (2023). Filter on year and month to prune partitions"
+        },
+        "month": {
+          "type": "INT",
+          "description": "Partition column: pickup month 1-12 of the file. Filter on year and month to prune partitions; each month is one file"
+        }
+      },
+      "foreign_keys": []
+    }
+  },
+  "soft_joins": []
+}
