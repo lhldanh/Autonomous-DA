@@ -271,8 +271,8 @@ def test_record_finding_rejects_bad_evidence(ts: Toolset) -> None:
     e = err(ts.call("record_finding", {**base, "evidence_artifact_ids": ["art-nope"]}))
     assert e.code == "not_found" and e.repairable
     aid = ts.sql()
-    e = err(ts.call("record_finding", {**base, "evidence_artifact_ids": [aid, aid]}))
-    assert "duplicates" in e.message
+    dup = ts.ok("record_finding", {**base, "evidence_artifact_ids": [aid, aid]}).data
+    assert any("duplicate" in w for w in dup["warnings"])  # ignored with a note, not refused
     assert err(ts.call("record_finding", {**base, "evidence_artifact_ids": []})).code == (
         "invalid_arguments"
     )

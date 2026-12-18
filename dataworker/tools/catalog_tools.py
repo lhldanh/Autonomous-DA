@@ -34,7 +34,15 @@ from dataworker.orchestrator.phases import Phase
 from dataworker.sql import SchemaCatalog
 from dataworker.text2sql.linking import SchemaSlice
 from dataworker.text2sql.semantic import MetricDef, SemanticLayer
-from dataworker.tools.common import ColumnName, StrictArgs, TableName, clip, redact_values_event
+from dataworker.tools.common import (
+    ColumnName,
+    StrictArgs,
+    TableName,
+    clip,
+    fit_text,
+    free_text,
+    redact_values_event,
+)
 from dataworker.tools.masking import DEFAULT_MASKER, Masker
 from dataworker.tools.registry import ToolRegistry
 from dataworker.tools.results import ToolHandlerError
@@ -69,10 +77,10 @@ class MemoryRetriever(Protocol):
 
 
 class SearchSchemaArgs(StrictArgs):
-    query: str = Field(
+    query: str = free_text(
+        300,
+        "What you are looking for, in business words (a question or a few keywords)",
         min_length=3,
-        max_length=300,
-        description="What you are looking for, in business words (a question or a few keywords).",
     )
     max_tables: int = Field(default=4, ge=1, le=8, description="Most tables to return (1-8).")
 
@@ -154,10 +162,10 @@ class FindJoinsResult(BaseModel):
 
 
 class GetMetricArgs(StrictArgs):
-    term: str = Field(
+    term: str = free_text(
+        200,
+        "A metric name or business phrase, e.g. 'revenue' or 'late delivery rate'",
         min_length=2,
-        max_length=200,
-        description="A metric name or business phrase, e.g. 'revenue' or 'late delivery rate'.",
     )
 
 
@@ -182,12 +190,11 @@ class AmbiguityInfo(BaseModel):
 class GetMetricResult(BaseModel):
     metrics: list[MetricInfo]
     ambiguous: list[AmbiguityInfo] = Field(default_factory=list)
+    note: str | None = None
 
 
 class RecallMemoryArgs(StrictArgs):
-    query: str = Field(
-        min_length=3, max_length=200, description="Topic to look up, e.g. 'delivered orders'."
-    )
+    query: str = free_text(200, "Topic to look up, e.g. 'delivered orders'", min_length=3)
     kinds: list[MemoryKind] | None = Field(
         default=None, max_length=6, description="Only these memory kinds (default: all)."
     )
@@ -207,6 +214,7 @@ class RecallMemoryResult(BaseModel):
     untrusted: Literal[True] = True
     notice: str = MEMORY_NOTICE
     memories: list[RecalledMemory]
+    note: str | None = None
 
 
 # -- registration ------------------------------------------------------------------------------
@@ -240,7 +248,8 @@ def register_catalog_tools(
 
     # -- search_schema
     def search_schema(args: SearchSchemaArgs, ctx: ToolCallContext) -> SearchSchemaResult:
-        sl = searcher(args.query)
+        notes: list[str] = []
+        sl = searcher(fit_text(args.query, 300, "query", notes))
         hits: list[SchemaHit] = []
         for t in sl.tables:
             if not catalog.has_table(t.name):
@@ -269,13 +278,12 @@ def register_catalog_tools(
             for j in sl.joins
             if j.left.split(".")[0].lower() in kept and j.right.split(".")[0].lower() in kept
         ][:10]
-        note = None
         if not hits:
-            note = (
+            notes.append(
                 "Nothing matched. Try other words, or call list_tables to see all tables "
                 f"({len(catalog.table_names)})."
             )
-        return SearchSchemaResult(tables=hits, joins=joins, note=note)
+        return SearchSchemaResult(tables=hits, joins=joins, note="; ".join(notes) or None)
 
     # -- profile_table
     def profile_table(args: ProfileTableArgs, ctx: ToolCallContext) -> ProfileTableResult:
@@ -419,7 +427,8 @@ def register_catalog_tools(
     def get_metric_definition(args: GetMetricArgs, ctx: ToolCallContext) -> GetMetricResult:
         if semantic is None:
             raise ToolHandlerError("unavailable", "No metric definitions are configured.")
-        term = args.term.strip()
+        notes: list[str] = []
+        term = fit_text(args.term, 200, "term", notes)
         found: list[MetricDef] = []
         key = term.lower().replace(" ", "_")
         if key in semantic.metrics:
@@ -445,14 +454,17 @@ def register_catalog_tools(
                 )
                 for a in amb[:3]
             ],
+            note="; ".join(notes) or None,
         )
 
     # -- recall_memory
     def recall_memory(args: RecallMemoryArgs, ctx: ToolCallContext) -> RecallMemoryResult:
         ws = workspace_for_run(ctx.run_id) if workspace_for_run else None
+        notes: list[str] = []
+        query = fit_text(args.query, 200, "query", notes)
         if memory is None or ws is None:
-            return RecallMemoryResult(memories=[])
-        got = memory.retrieve(ws, args.query, kinds=args.kinds, k=args.k, budget_tokens=500)
+            return RecallMemoryResult(memories=[], note="; ".join(notes) or None)
+        got = memory.retrieve(ws, query, kinds=args.kinds, k=args.k, budget_tokens=500)
         out = []
         for r in got[: args.k]:
             m = r.memory
@@ -467,7 +479,7 @@ def register_catalog_tools(
                     version=m.version,
                 )
             )
-        return RecallMemoryResult(memories=out)
+        return RecallMemoryResult(memories=out, note="; ".join(notes) or None)
 
     schema_agents = frozenset({Agent.INVESTIGATOR, Agent.PLANNER})
 

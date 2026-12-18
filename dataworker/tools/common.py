@@ -189,6 +189,59 @@ def polars_predicate(df: pl.DataFrame, conds: list[Condition]) -> pl.Expr:
     return expr
 
 
+TEXT_ACCEPT_MAX = 1200  # free text the schema accepts; the model is told the (smaller) limit
+
+
+def free_text(
+    limit: int, description: str, *, accept: int = TEXT_ACCEPT_MAX, min_length: int = 1, **kw: Any
+) -> Any:
+    """A free-text argument: the model is told `limit`, but up to `accept` characters are
+    accepted and shortened by the handler (`fit_text`) instead of failing the call."""
+    return Field(
+        min_length=min_length,
+        max_length=accept,
+        description=f"{description} (at most {limit} characters).",
+        json_schema_extra={"maxLength": limit},
+        **kw,
+    )
+
+
+def shorten_text(text: str, limit: int) -> str:
+    """`text` with whitespace collapsed, cut to `limit` characters at a sentence end (else at a
+    word, with an ellipsis)."""
+    text = " ".join(text.split())
+    if len(text) <= limit:
+        return text
+    head = text[:limit]
+    ends = [m.end() for m in re.finditer(r"[.!?](?=\s|$)", head)]
+    if ends and ends[-1] >= limit // 3:
+        return head[: ends[-1]].rstrip()
+    cut = head[: limit - 1].rsplit(" ", 1)[0] if " " in head else head[: limit - 1]
+    return cut.rstrip(" ,;:-") + "\u2026"
+
+
+def fit_text(text: str, limit: int, label: str, notes: list[str]) -> str:
+    """`text` shortened to `limit`; when it was cut, a note on how to avoid it goes to `notes`."""
+    out = shorten_text(text, limit)
+    if out != " ".join(text.split()):
+        notes.append(
+            f"{label} shortened from {len(text)} to {len(out)} chars (limit {limit}): "
+            "put the key point first and keep it brief"
+        )
+    return out
+
+
+def fit_list(items: list[Any], limit: int, label: str, notes: list[str]) -> list[Any]:
+    """`items` without duplicates, at most `limit` of them; what was dropped is noted."""
+    unique = list(dict.fromkeys(items))
+    if len(unique) < len(items):
+        notes.append(f"{label}: {len(items) - len(unique)} duplicate(s) ignored")
+    if len(unique) > limit:
+        notes.append(f"{label}: kept the first {limit} of {len(unique)}; the rest were ignored")
+        unique = unique[:limit]
+    return unique
+
+
 def clip(value: Any, n: int = 80) -> Any:
     """JSON-safe scalar for model-facing output, long text cut."""
     if value is None or isinstance(value, bool | int):
