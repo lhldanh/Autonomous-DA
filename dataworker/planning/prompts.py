@@ -10,7 +10,7 @@ from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, System
 from dataworker.orchestrator.state import FindingRef
 from dataworker.planning.models import PlanTree, StepStatus, render_for_prompt
 
-PROMPT_VERSION = "plan-v3"
+PROMPT_VERSION = "plan-v4"
 
 MAX_OBJECTIVE_CHARS = 2_000
 MAX_METRICS_CHARS = 3_000
@@ -26,6 +26,7 @@ STATS_TOOLS: tuple[str, ...] = (
     "compare_groups",
     "chi_square",
     "proportion_test",
+    "compare_means_summary",
     "mann_whitney",
     "linear_regression",
     "logistic_regression",
@@ -34,9 +35,18 @@ STATS_TOOLS: tuple[str, ...] = (
 CAPABILITIES = (
     "a step may also use the statistics tools "
     + ", ".join(STATS_TOOLS)
-    + " (and a python sandbox when enabled). If the objective asks to fit or predict with a "
-    "model, which factors matter, or a significance test, write that step to use one, e.g. "
-    "'fit logistic_regression of low_review on delay, freight, price'. No SQL correlations "
+    + " (and a python sandbox when enabled). Use the simplest query that answers the question; "
+    "a plain SQL aggregate (average, share, count, difference of two averages) is enough for "
+    "'does X lower/raise Y', 'how much' and 'quantify the effect'. Reserve a fitted model "
+    "(logistic_regression, linear_regression) for an objective that asks to fit, predict, "
+    "control or adjust for other factors, or which factors matter, e.g. 'fit logistic_regression "
+    "of low_review on delay, freight, price'; linear_regression has ONE predictor and no "
+    "controls. 'Differs by <group>' means one SQL aggregate per group (count, average, standard "
+    "deviation, for the compared sub-groups) followed by a test on that aggregate: "
+    "compare_means_summary for averages or proportion_test for shares (adjust_p_values over "
+    "several groups). A step's statistics tool reads a capped sample of rows, so never ask the "
+    "investigator to build sufficient statistics (sums, cross-products) by hand or to fit a "
+    "regression on a large table: aggregate in SQL and test the aggregate. No SQL correlations "
     "instead of a requested model."
 )
 

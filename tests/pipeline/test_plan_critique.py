@@ -182,3 +182,13 @@ def test_critique_tokens_are_counted_by_the_plan_node(make_pipeline) -> None:
     pipe, _ = run(make_pipeline, model, ON)
     calls = [e for e in pipe.sink.list_events(RUN_ID) if e.event_type is EventType.LLM_CALL]
     assert {e.node for e in calls} >= {"plan", "plan_critic"}
+
+
+def test_critic_sees_every_table_not_a_clipped_ddl(make_pipeline) -> None:
+    """The critic once saw the first 4000 characters of the full DDL and reported a table that
+    was cut off as missing: it now gets the one-line-per-table list."""
+    model = new_model(plan=[GOOD], generate=sqls(), plan_critic=[OK])
+    run(make_pipeline, model, ON)
+    [user] = [p for r, p in model.prompts if r == "plan_critic"]
+    summary = user.split("<schema_summary>")[1].split("</schema_summary>")[0]
+    assert "orders(" in summary and "CREATE TABLE" not in summary

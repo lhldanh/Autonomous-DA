@@ -383,7 +383,9 @@ def register_stats_tools(registry: ToolRegistry, store: ArtifactStore) -> None:
             if store.read_provenance(artifact_id).truncated:
                 warnings.append(
                     "the artifact holds a capped subset of the query result; statistics describe "
-                    "that subset, not the full data"
+                    "that subset, not the full data. Aggregate in SQL instead (per group COUNT, "
+                    "AVG, STDDEV_SAMP, or successes and n) and test that with "
+                    "compare_means_summary or proportion_test"
                 )
         except (FileNotFoundError, ValueError, OSError):
             pass
@@ -943,7 +945,10 @@ def register_stats_tools(registry: ToolRegistry, store: ArtifactStore) -> None:
     )
     spec(
         "linear_regression",
-        "Simple linear regression y ~ x: slope, intercept, R^2, slope CI and p-value.",
+        "Simple linear regression y ~ x (one predictor, no controls): slope, intercept, R^2, "
+        "slope CI and p-value. Reads the rows of an artifact, which is capped, so it describes "
+        "a sample for a large table: to test a difference over many rows aggregate in SQL and "
+        "use compare_means_summary or proportion_test.",
         RegressionArgs,
         RegressionToolResult,
         linear_regression,
@@ -977,7 +982,9 @@ def register_stats_tools(registry: ToolRegistry, store: ArtifactStore) -> None:
         "Logistic regression: fit a model predicting whether a yes/no outcome happens from "
         "numeric predictors; odds ratios, p-values, AUC, which factors matter most or drive it. "
         "Use when: predict whether, classification, odds ratio. Not for: a numeric response or "
-        "one predictor. Example: outcome 'churned', predictors tenure, spend.",
+        "one predictor. Reads the rows of an artifact, which is capped (a sample for a large "
+        "table); to compare rates over many rows aggregate in SQL and use proportion_test. "
+        "Example: outcome 'churned', predictors tenure, spend.",
         LogisticArgs,
         LogisticToolResult,
         logistic_regression,

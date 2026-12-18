@@ -322,6 +322,13 @@ class SchemaIndex:
             if t in self._graph and rt in self._graph:
                 self._graph[t].add(rt)
                 self._graph[rt].add(t)
+        # a soft (undeclared) join is still how two tables connect: without it the category name
+        # table is not bridged to order_items through products and the slice loses `products`
+        for sj in descriptions.soft_joins:
+            lt, rt = sj.left.split(".")[0], sj.right.split(".")[0]
+            if lt in self._graph and rt in self._graph:
+                self._graph[lt].add(rt)
+                self._graph[rt].add(lt)
 
     # -- construction ---------------------------------------------------------------------
 

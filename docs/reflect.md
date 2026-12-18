@@ -96,7 +96,7 @@ repository when the graph is built (the node contract carries no run id). Withou
 `render_memory_block` runs the section through the `ContextBuilder`, so `budget_tokens` (heading
 included) is a hard limit; a block that cannot fit is empty. `memory_prompt_block` does both.
 
-The planner (`plan-v3`, a `<workspace_memory>` block before the schema slice, byte-identical when
+The planner (`plan-v4`, a `<workspace_memory>` block before the schema slice, byte-identical when
 empty) and the Text-to-SQL user prompt (block before the closing instruction) use it with
 `build_pipeline(memory=...)`: the query is the objective for the planner and the step description
 plus objective for SQL generation. System prompts are never changed.
