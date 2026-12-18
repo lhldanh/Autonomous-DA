@@ -17,6 +17,8 @@ Why each list is what it is:
 * verifier: the claim and its evidence, nothing else, so a verdict cannot lean on context the
   claim did not cite.
 * reporter: everything that appears in the final report.
+* synthesizer: the objective, the verified findings and the hypotheses with their status; never
+  raw rows, schema, tool results or memory.
 """
 
 from __future__ import annotations
@@ -30,6 +32,7 @@ from dataworker.context.layout import (
     CLAIM,
     EVIDENCE,
     FINDINGS,
+    HYPOTHESES,
     INSTRUCTION,
     MEMORY,
     METRICS,
@@ -51,6 +54,7 @@ class AgentType(enum.StrEnum):
     INVESTIGATOR = "investigator"
     VERIFIER = "verifier"
     REPORTER = "reporter"
+    SYNTHESIZER = "synthesizer"
 
 
 ALLOWED_SECTIONS: dict[AgentType, frozenset[str]] = {
@@ -86,6 +90,7 @@ ALLOWED_SECTIONS: dict[AgentType, frozenset[str]] = {
             INSTRUCTION,
         }
     ),
+    AgentType.SYNTHESIZER: frozenset({SYSTEM_RULES, OBJECTIVE, HYPOTHESES, FINDINGS, INSTRUCTION}),
 }
 
 

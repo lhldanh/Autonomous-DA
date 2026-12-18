@@ -29,6 +29,7 @@ _CALLER_TIER = {
     "investigator": "investigator",
     "reflect": "orchestrator",
     "reporter": "orchestrator",
+    "synthesizer": "orchestrator",
     "orchestrator": "orchestrator",
     "verifier": "verifier",
     "critic": "verifier",

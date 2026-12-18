@@ -17,6 +17,7 @@ from dataworker.context.layout import (
     CLAIM,
     EVIDENCE,
     FINDINGS,
+    HYPOTHESES,
     INSTRUCTION,
     METRICS,
     OBJECTIVE,
@@ -131,6 +132,38 @@ def build_report_context(
     ]
     return build_isolated(
         ContextBuilder(budgets.total, counter=counter), AgentType.REPORTER, sections
+    )
+
+
+def build_synthesizer_context(
+    *,
+    system_rules: str,
+    objective: str,
+    instruction: str,
+    findings: Sequence[Item] = (),
+    hypotheses: str = "",
+    budgets: ContextBudgets = DEFAULT_BUDGETS,
+    counter: TokenCounter = DEFAULT_COUNTER,
+) -> BuiltContext:
+    """The answer-synthesis prompt: objective, hypotheses with status and the verified findings
+    (pre-rendered items, shrunk oldest first). No schema, rows, tool results or memory."""
+    sections = [
+        _system(system_rules, budgets.system),
+        _text(OBJECTIVE, "Objective", objective, 95, budgets.objective, mandatory=True),
+        _text(HYPOTHESES, "Hypotheses and gaps", hypotheses, 60, budgets.plan),
+        Section(
+            FINDINGS,
+            items=tuple(findings),
+            title="Verified findings",
+            priority=90,
+            max_tokens=budgets.findings,
+            strategy=Strategy.SHRINK_OLDEST_FIRST,
+            omitted_noun="findings",
+        ),
+        Section(INSTRUCTION, text=instruction, priority=100, mandatory=True),
+    ]
+    return build_isolated(
+        ContextBuilder(budgets.total, counter=counter), AgentType.SYNTHESIZER, sections
     )
 
 
