@@ -393,8 +393,11 @@ class RunService:
         seen: dict[str, None] = {}
         for e in events:
             p = e.payload
-            if e.event_type is EventType.TOOL_RESULT and p.get("status") == "ok":
-                aid = p.get("artifact_id")
+            if e.event_type is not EventType.TOOL_RESULT or p.get("status", "ok") != "ok":
+                continue
+            # the tool gateway records `artifact_ids`; older events carry one `artifact_id`
+            ids = [p.get("artifact_id"), *(p.get("artifact_ids") or [])]
+            for aid in ids:
                 if isinstance(aid, str):
                     seen.setdefault(aid)
         return list(seen)

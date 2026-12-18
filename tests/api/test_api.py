@@ -528,3 +528,39 @@ def test_a_client_cannot_raise_the_operator_dollar_budget() -> None:
     assert "max_cost_usd" not in RunOptions().budget_kwargs(None)
     assert RunOptions(max_cost_usd=9_000).budget_kwargs(None)["max_cost_usd"] == 9_000
     assert "datasource_id" not in RunOptions(datasource_id="ds_0123456789ab").budget_kwargs()
+
+
+def test_artifacts_listed_from_gateway_artifact_ids(env: Env):
+    """The tool gateway records `artifact_ids` (a list) with no `status` key."""
+    import polars as pl
+
+    from dataworker.db.models import EventType
+    from dataworker.execution import Provenance
+
+    client = env.client()
+    run_id = post_run(client).json()["run_id"]
+    frame = pl.DataFrame({"x": [1, 2]})
+    prov = Provenance(
+        normalized_sql="SELECT 1",
+        original_sql_sha256="0" * 64,
+        connector_kind="other",
+        dialect="spark",
+        tables=["t"],
+        columns=frame.columns,
+        started_at="2026-01-01T00:00:00Z",
+        elapsed_ms=1,
+        row_count=2,
+        row_cap=1000,
+        truncated=False,
+        limit_enforced=None,
+        executor_version="t",
+        query_id="q-gw",
+    )
+    ref = env.artifacts.put(frame, prov)
+    env.sink.emit(run_id, EventType.TOOL_RESULT, payload={"artifact_ids": [ref.artifact_id]})
+    env.sink.emit(
+        run_id, EventType.TOOL_RESULT, payload={"status": "error", "artifact_ids": ["art-nope"]}
+    )
+    ids = artifact_ids(client, run_id)
+    assert ref.artifact_id in ids and "art-nope" not in ids
+    assert client.get(f"/runs/{run_id}").json()["artifact_count"] == len(ids)
