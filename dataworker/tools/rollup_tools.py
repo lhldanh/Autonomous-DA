@@ -16,6 +16,8 @@ so the rollup is computed again instead of serving stale rows.
 
 from __future__ import annotations
 
+import contextlib
+
 import sqlglot
 from pydantic import BaseModel, Field
 from sqlglot import exp
@@ -94,6 +96,22 @@ def is_aggregating(sql: str) -> bool:
     )
 
 
+def _no_aggregate_advice(sql: str) -> str:
+    """Which of GROUP BY / an aggregate the query lacks (it has neither)."""
+    cols: list[str] = []
+    with contextlib.suppress(SqlglotError):
+        tree = sqlglot.parse_one(sql, read="spark")
+        sel = tree if isinstance(tree, exp.Select) else tree.find(exp.Select)
+        if sel is not None:
+            cols = [e.alias_or_name for e in sel.expressions if e.alias_or_name][:4]
+    keys = ", ".join(cols) if cols else "the columns you select"
+    return (
+        "A rollup must aggregate, and this query has no GROUP BY and no aggregate function: "
+        f"add an aggregate (COUNT(*), SUM(x), AVG(x)) and GROUP BY {keys}, or SELECT DISTINCT. "
+        "To read raw rows use execute_sql instead."
+    )
+
+
 def register_rollup_tools(registry: ToolRegistry, executor: SafeExecutor) -> None:
     connector = executor.connector
     catalog = executor.catalog
@@ -104,7 +122,7 @@ def register_rollup_tools(registry: ToolRegistry, executor: SafeExecutor) -> Non
         if not is_aggregating(args.sql):
             raise ToolHandlerError(
                 "not_a_rollup",
-                "A rollup must aggregate: use GROUP BY, aggregate functions or SELECT DISTINCT.",
+                _no_aggregate_advice(args.sql),
                 repairable=True,
                 hint="For raw rows use execute_sql; for one table's size use count_rows_where.",
             )

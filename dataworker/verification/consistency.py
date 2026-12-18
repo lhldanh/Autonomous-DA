@@ -117,6 +117,12 @@ _GROWTH_WORDS = re.compile(
 )
 _BOUNDED_COL = re.compile(r"(share|rate|proportion|fraction)", re.IGNORECASE)
 _UNBOUNDED_COL = re.compile(r"(growth|change|delta|diff|per_|_per|avg|mean|ratio)", re.IGNORECASE)
+# A column that only mentions a rate ("min_rate_orders": the orders needed to rate a seller) but is
+# a count or a threshold is not itself a share.
+_COUNT_COL = re.compile(
+    r"((_|^)(orders|count|cnt|n|customers|sellers|items|total|threshold)$|^(min|max|n|num)_)",
+    re.IGNORECASE,
+)
 
 
 def check_ratio_bounds(ctx: CheckContext) -> list[CheckResult]:
@@ -134,7 +140,7 @@ def check_ratio_bounds(ctx: CheckContext) -> list[CheckResult]:
                 )
     for art in ctx.artifacts:
         for col in numeric_columns(art.table):
-            if not _BOUNDED_COL.search(col) or _UNBOUNDED_COL.search(col):
+            if not _BOUNDED_COL.search(col) or _UNBOUNDED_COL.search(col) or _COUNT_COL.search(col):
                 continue
             s = art.table[col].cast(pl.Float64, strict=False).drop_nulls().drop_nans()
             if s.len() and float(s.max()) > 100.0 + 1e-9:  # type: ignore[arg-type]
@@ -158,6 +164,24 @@ NEAR_MISS_REL = 0.15
 NEAR_MISS_MIN = 100.0
 
 
+def _is_entity_count(value: float, ctx: CheckContext) -> bool:
+    """The claimed figure equals an artifact's row count or a column's distinct count."""
+    target = abs(value)
+    if target != int(target):
+        return False
+    for art in ctx.artifacts:
+        df = art.table
+        if df.height == target:
+            return True
+        for col in df.columns:
+            try:
+                if df[col].n_unique() == target:
+                    return True
+            except Exception:  # an unhashable column type has no distinct count
+                continue
+    return False
+
+
 def check_near_miss(ctx: CheckContext) -> list[CheckResult]:
     """A figure that matches no cell but sits close to one that no other number accounts for:
     the signature of a nudged or misquoted value rather than a derived one."""
@@ -171,6 +195,8 @@ def check_near_miss(ctx: CheckContext) -> list[CheckResult]:
     for num in ctx.numbers:
         if id(num) in matched_numbers or num.is_percent or abs(num.value) < NEAR_MISS_MIN:
             continue
+        if _is_entity_count(num.value, ctx):
+            continue  # "429 sellers" is the row count (or distinct keys) of the artifact
         best: tuple[float, str, float, str] | None = None
         for art in ctx.artifacts:
             for col in numeric_columns(art.table):

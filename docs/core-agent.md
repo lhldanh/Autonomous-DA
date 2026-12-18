@@ -251,7 +251,7 @@ CLI trace (`python -m dataworker.cli trace <run_id>`) and as a "Tool result" row
 | `ambiguity_assumed` | `tool_result` | `pipeline/nodes.py` | notes |
 | `verified` | `tool_result` | `pipeline/nodes.py` | verdict, steps, rejected, empty_results, unreadable, critic, verifier, skipped_levels |
 | `verification_skipped` | `tool_result` | `pipeline/nodes.py` | level, reason |
-| `finding_deduplicated` | `tool_result` | `pipeline/nodes.py` | dropped, kept |
+| `finding_deduplicated` | `tool_result` | `pipeline/nodes.py` | dropped, kept, reason |
 | `final_report` | `tool_result` | `pipeline/nodes.py` | report_kind, markdown, markdown_truncated |
 | `cost_budget` | `tool_result` | `pipeline/cost_wiring.py` | phase, spent_usd, max_usd, remaining_usd, status, by_tier, unpriced_models |
 | `cost_unpriced` | `tool_result` | `pipeline/cost_wiring.py`, `llm/cost.py` | model, caller, enforcement, max_usd |

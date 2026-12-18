@@ -69,6 +69,9 @@ def test_non_aggregating_sql_is_rejected_with_a_hint(ts: Toolset) -> None:
     out = ts.call("materialize_rollup", {"sql": "SELECT * FROM orders", "name": "everything"})
     assert isinstance(out, ToolError) and out.code == "not_a_rollup"
     assert "execute_sql" in (out.hint or "")
+    # b1_2: the error names what to add (GROUP BY + an aggregate) and where raw rows go
+    assert "GROUP BY" in out.message and "aggregate" in out.message
+    assert "execute_sql" in out.message
 
 
 def test_writes_and_ddl_never_reach_the_connector(ts: Toolset) -> None:

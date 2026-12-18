@@ -39,7 +39,7 @@ from dataworker.investigator.ledger import (
     Finding,
     FindingsLedger,
     InMemoryFindingsLedger,
-    duplicate_findings,
+    superseded_findings,
 )
 from dataworker.memory import MemoryManager
 from dataworker.orchestrator import (
@@ -277,6 +277,7 @@ class PipelineNodes:
         self._feedback: dict[str, list[str]] = {}
         self._verifications: list[FindingVerification] = []
         self._verified: list[VerifiedFinding] = []  # verifier-agent results of this round
+        self._rejected_ids: set[str] = set()  # findings verification rejected, over all rounds
         self._rejected_now: dict[str, str] = {}  # step id -> reason, for this verify round
         finding_level = parts.verify_finding
         self._verify_node = make_verifier_node(
@@ -657,6 +658,10 @@ class PipelineNodes:
         by_artifact = {a: s for s in (tree.steps if tree else []) for a in s.artifact_ids}
 
         reasons: dict[str, str] = {}
+        self._rejected_ids.update(
+            v.finding_id for v in self._verifications if v.severity is Severity.FAIL
+        )
+        self._rejected_ids.update(vf.finding_id for vf in self._verified if vf.contradicted)
         for v in self._verifications:
             step = by_artifact.get(v.finding_id) or self._step_of_finding(v.finding_id, by_artifact)
             if step is None:
@@ -679,6 +684,16 @@ class PipelineNodes:
             if step is not None and vf.contradicted and vf.verifier is not None:
                 reasons.setdefault(
                     step.id, _clip("verifier: " + "; ".join(vf.verifier.reasons[:2]), 240)
+                )
+            elif (
+                step is not None
+                and vf.verifier is not None
+                and vf.verifier.verdict == "inconclusive"
+                and vf.severity is not Severity.FAIL
+            ):  # unverified, not wrong: a caveat, never a retry of a step that has a finding
+                why = "; ".join(vf.verifier.reasons[:1]) or vf.verifier.stop
+                self._note_warnings(
+                    step, [f"not independently re-derived ({vf.verifier.stop}): {why}"]
                 )
         if reasons and any(vf.contradicted for vf in self._verified):
             verdict = Verdict.REPLAN  # a contradicted claim means the approach needs revising
@@ -862,20 +877,25 @@ class PipelineNodes:
         return NodeResult(report=text)
 
     def _deduplicate(self, state: GraphState) -> set[str]:
-        """Ids of findings that restate a newer one (same claim, same evidence artifacts: a
-        replan round that recorded the answer again). They are left out of the report; each one
-        is logged as `finding_deduplicated`."""
+        """Ids of findings the report leaves out: one that restates a newer one (same claim, same
+        evidence), or an older/rejected one of a plan step that a later non-rejected finding
+        answers (a retry round). Each is logged as `finding_deduplicated` with its reason."""
         p = self.p
         with contextlib.suppress(Exception):
             ledger = [f for ref in state.findings if (f := p.ledger.get(p.run_id, ref.id))]
-            dupes = duplicate_findings(ledger)
-            for old, kept in dupes.items():
+            dupes = superseded_findings(ledger, self._rejected_ids)
+            for old, (kept, reason) in dupes.items():
                 emit(
                     p.sink,
                     p.run_id,
                     EventType.TOOL_RESULT,
                     PIPELINE_NODE,
-                    {"kind": EVENT_FINDING_DEDUPLICATED, "dropped": old, "kept": kept},
+                    {
+                        "kind": EVENT_FINDING_DEDUPLICATED,
+                        "dropped": old,
+                        "kept": kept,
+                        "reason": reason,
+                    },
                     key=f"{PIPELINE_NODE}:{EVENT_FINDING_DEDUPLICATED}:{old}",
                 )
             return set(dupes)

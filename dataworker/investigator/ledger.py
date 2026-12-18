@@ -10,7 +10,7 @@ from __future__ import annotations
 import hashlib
 import re
 import threading
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 from datetime import UTC, datetime
 from typing import Annotated, Literal, Protocol, runtime_checkable
 
@@ -111,6 +111,48 @@ def duplicate_findings(findings: Iterable[Finding]) -> dict[str, str]:
             continue
         newest = max(enumerate(group), key=lambda p: (p[1].created_at, p[0]))[1]
         out.update({f.id: newest.id for f in group if f.id != newest.id})
+    return out
+
+
+REASON_SAME_CLAIM = "same_claim"
+REASON_STEP_SUPERSEDED = "step_superseded"
+REASON_STEP_REJECTED = "step_rejected"
+
+
+def superseded_findings(
+    findings: Iterable[Finding], rejected: Collection[str] = ()
+) -> dict[str, tuple[str, str]]:
+    """What the report leaves out: maps the id of each dropped finding to (id of the finding that
+    stands for it, reason).
+
+    1. the same claim over the same evidence (`duplicate_findings`): reason `same_claim`;
+    2. per plan step only the newest finding that was not rejected stands (a retry round answers
+       the same step again, in other words): older ones are `step_superseded`, rejected ones
+       `step_rejected`. A step whose findings were all rejected keeps its newest one, so the
+       report never loses a step silently.
+
+    `inconclusive` findings and findings with no step are only ever merged by rule 1."""
+    items = list(findings)
+    out: dict[str, tuple[str, str]] = {
+        old: (kept, REASON_SAME_CLAIM) for old, kept in duplicate_findings(items).items()
+    }
+    by_step: dict[str, list[Finding]] = {}
+    for f in items:
+        if f.step_id and f.evidence_artifact_ids and f.status != "inconclusive":
+            by_step.setdefault(f.step_id, []).append(f)
+    for group in by_step.values():
+        live = [f for f in group if f.id not in out]
+        if len(live) < 2:
+            continue
+        pool_ids = {f.id for f in live if f.id not in rejected} or {f.id for f in live}
+        newest = max(
+            ((f, i) for i, f in enumerate(live) if f.id in pool_ids),
+            key=lambda p: (p[0].created_at, p[1]),
+        )[0]
+        for f in live:
+            if f.id != newest.id:
+                why = REASON_STEP_REJECTED if f.id in rejected else REASON_STEP_SUPERSEDED
+                out[f.id] = (newest.id, why)
     return out
 
 

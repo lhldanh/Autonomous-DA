@@ -431,10 +431,25 @@ _PCT = re.compile(r"(pct|percent|percentage|share|proportion|fraction)", re.I)
 # Only a share OF A TOTAL partitions it, so only such columns must sum to at most 100%. A rate per
 # group ("same_state_pct", "late_pct") has its own denominator in every row and may sum to far more.
 _PART_OF_WHOLE = re.compile(r"(share|proportion|fraction|of_total|pct_total|contribution)", re.I)
+# A column named like a per-row rate, a comparison pair or a gap is not a partition even if it
+# says "share" ("late_share", "share_a" / "share_b" of a pairwise table, "share_diff").
+_NOT_PARTITION = re.compile(
+    r"(late|rate|ratio|within|conversion|churn|retention|growth|diff|delta|gap|lift|vs|per_"
+    r"|(^|_)[ab]($|_)|(^|_)(a|b|first|second|before|after|old|new)_(share|pct|percent))",
+    re.I,
+)
 
 
 def _minmax(s: pl.Series) -> tuple[float, float]:
     return float(cast(Any, s.min())), float(cast(Any, s.max()))
+
+
+def _is_partition_table(df: pl.DataFrame, col: str) -> bool:
+    """One key column (or none) and `col` the only share-like column: rows split a single whole."""
+    others = [c for c in numeric_columns(df) if c != col]
+    if any(_PART_OF_WHOLE.search(c) or _PCT.search(c) for c in others):
+        return False
+    return len(df.columns) - len(numeric_columns(df)) <= 1
 
 
 def check_numeric_sanity(ctx: CheckContext) -> list[CheckResult]:
@@ -483,18 +498,28 @@ def check_numeric_sanity(ctx: CheckContext) -> list[CheckResult]:
                             evidence_refs=ref,
                         )
                     )
-                elif s.len() > 1 and df[col].null_count() == 0 and _PART_OF_WHOLE.search(col):
+                elif (
+                    s.len() > 1
+                    and df[col].null_count() == 0
+                    and _PART_OF_WHOLE.search(col)
+                    and not _NOT_PARTITION.search(col)
+                ):
                     total = float(s.sum())
                     limit = 1.0 + slack if hi <= 1.0 else 100.0 * (1.0 + slack)
                     if total > limit:
                         pct = total * (100.0 if hi <= 1.0 else 1.0)
+                        # Only a lone share column next to at most one key column is surely a
+                        # partition of one whole; any other layout is ambiguous: a caveat, not a
+                        # rejection.
+                        sure = _is_partition_table(df, col)
                         out.append(
                             CheckResult(
                                 name=CHECK_NUMERIC,
-                                severity=Severity.FAIL,
+                                severity=Severity.FAIL if sure else Severity.WARN,
                                 message=(
                                     f"shares in {col!r} ({art.artifact_id}) sum to {pct:.1f}%, "
                                     "above 100%"
+                                    + ("" if sure else " (not clearly a partition of one whole)")
                                 ),
                                 evidence_refs=ref,
                             )
@@ -551,8 +576,8 @@ def check_units(ctx: CheckContext) -> list[CheckResult]:
         by_number.setdefault(id(m.number), []).append(m)
     for num in ctx.numbers:
         ms = by_number.get(id(num), [])
-        if not num.is_percent or not ms:
-            continue
+        if not num.is_percent or not ms or num.value == 0:
+            continue  # 0% is 0 in either unit: nothing to confuse
         if any(m.kind is MatchKind.FRACTION for m in ms):
             continue  # consistent: 12.3% against 0.123
         for m in ms:
