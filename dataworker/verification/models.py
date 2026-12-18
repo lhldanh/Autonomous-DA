@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 import polars as pl
+import sqlglot
 from pydantic import BaseModel, ConfigDict, Field
 
 if TYPE_CHECKING:
@@ -66,6 +67,17 @@ class VerificationReport(BaseModel):
         return [r for r in self.results if r.severity is Severity.WARN]
 
 
+def _sql_dialect(name: str | None) -> str | None:
+    """A dialect sqlglot can read, else None: derived artifacts record ``polars`` (not SQL)."""
+    if not name:
+        return None
+    try:
+        sqlglot.Dialect.get_or_raise(name)
+    except ValueError:
+        return None
+    return name
+
+
 @dataclass(frozen=True)
 class EvidenceArtifact:
     """One evidence table plus what is known about how it was produced."""
@@ -86,7 +98,7 @@ class EvidenceArtifact:
             sql=prov.normalized_sql,
             truncated=prov.truncated,
             row_cap=prov.row_cap,
-            dialect=prov.dialect or None,
+            dialect=_sql_dialect(prov.dialect),
         )
 
 
