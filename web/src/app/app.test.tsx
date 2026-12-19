@@ -241,6 +241,14 @@ describe("run controls with a scripted client", () => {
     act(() => fake.state("polling"));
     await waitFor(() => expect(conn).toHaveTextContent("Polling"));
   });
+
+  test("a finished run no longer claims to be live", async () => {
+    const fake = fakeClient({ run: runView({ status: "succeeded", report: "# R\n\nok" }) });
+    go("#/run/run_t1");
+    render(<App search="" client={fake.client} />);
+    await screen.findByRole("tab", { name: /Report/ });
+    await waitFor(() => expect(document.getElementById("conn")).toHaveTextContent("Idle"));
+  });
 });
 
 describe("replay demo mode", () => {

@@ -65,7 +65,8 @@ export function RunPage({ id }: { id: string }) {
 
   const snap = useSyncExternalStore(ctl.subscribe, ctl.getSnapshot);
   const setConn = useSetConn();
-  useEffect(() => { setConn(snap.conn); }, [snap.conn, setConn]);
+  const settled = TERMINAL.includes(snap.status);
+  useEffect(() => { setConn(settled ? "idle" : snap.conn); }, [snap.conn, settled, setConn]);
   useEffect(() => () => setConn("idle"), [setConn]);
   const [tab, setTab] = useState<Tab>("activity");
   const [userTab, setUserTab] = useState(false);
