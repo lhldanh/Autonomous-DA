@@ -244,13 +244,10 @@ def test_missing_web_dir_does_not_break_the_app(tmp_path: Path):
     assert mount_web(app, tmp_path) is True
 
 
-def test_without_a_build_the_app_warns_and_still_starts(
+def test_without_a_build_the_api_warns_and_still_starts(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caplog: pytest.LogCaptureFixture
 ):
-    from dataworker.api import static
-
     monkeypatch.setenv("WEB_DIST_DIR", str(tmp_path / "no-dist"))
-    monkeypatch.setattr(static, "LEGACY_WEB_DIR", tmp_path / "no-legacy")
     app = FastAPI()
     with caplog.at_level("WARNING", logger="dataworker.api.static"):
         assert mount_web(app) is False
