@@ -105,10 +105,10 @@ export function SourcePicker({ onChange }: { onChange: (src: Datasource | null) 
   );
 
   return (
-    <section className="source" aria-labelledby="source-h">
+    <section className="source" aria-label="Data source selection">
       <div className="source__row">
         <label id="source-h" className="label" htmlFor="source-select">Data source</label>
-        <select id="source-select" className="field field--select" aria-label="Data source" disabled={needsToken} value={selected} onChange={(e) => setSelected(e.target.value)}>
+        <select id="source-select" className="field field--select" disabled={needsToken} value={selected} onChange={(e) => setSelected(e.target.value)}>
           <option value="">Built-in dataset (Olist)</option>
           {sources.map((s) => <option key={s.id} value={s.id}>{`${s.name} (${s.tables.length} table${s.tables.length === 1 ? "" : "s"})`}</option>)}
         </select>

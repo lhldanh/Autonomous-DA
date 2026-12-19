@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createClient } from "../api/client";
-import type { ConnState } from "../api/types";
+import type { Client, ConnState } from "../api/types";
 import { IconSlot } from "../components/Icon";
 import { RUN_STATUS } from "../components/ui";
 import { clip } from "../lib/format";
@@ -104,11 +104,12 @@ function Shell() {
   );
 }
 
-export function App({ search = window.location.search }: { search?: string }) {
+// `client` replaces the HTTP/mock client (tests drive the whole app with a scripted one).
+export function App({ search = window.location.search, client: injected }: { search?: string; client?: Client }) {
   const config: AppConfig = useMemo(() => parseConfig(search), [search]);
   const value = useMemo(() => {
-    const client = createClient({ base: config.api, mock: config.mock, speed: config.speed });
+    const client = injected ?? createClient({ base: config.api, mock: config.mock, speed: config.speed });
     return { client, store: new RecentStore(client.label, config.mock), config };
-  }, [config]);
+  }, [config, injected]);
   return <AppContext.Provider value={value}><Shell /></AppContext.Provider>;
 }

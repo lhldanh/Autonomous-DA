@@ -219,7 +219,9 @@ export class RunController {
     const s = this.snap;
     if (!this.opts.auto || this.autoSent || s.answering) return;
     const qs = this.questions();
-    const paused = PAUSED.includes(s.status) || (s.st.clarification != null && !TERMINAL.includes(s.status));
+    // The API refuses an answer until the run view itself says "paused" (the question event comes a
+    // moment earlier), so wait for the status; the poll scheduled by the event gets us here.
+    const paused = PAUSED.includes(s.status);
     if (!paused || !qs || !qs.every((q) => q.default)) return;
     this.autoSent = true;
     void this.answer(composeAnswer(qs, {}));
@@ -244,7 +246,9 @@ export class RunController {
       this.schedulePoll(300);
       return true;
     } catch (ex) {
-      this.publish({ answering: false, answerError: (ex as Error).message });
+      const notYet = (ex as { code?: string }).code === "not_waiting_for_answer";
+      if (notYet && this.opts.auto && !this.snap.answerError) this.autoSent = false; // raced the pause: try again on the next poll
+      this.publish({ answering: false, answerError: notYet && this.opts.auto ? "" : (ex as Error).message });
       return false;
     }
   }
