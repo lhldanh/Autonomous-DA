@@ -1,5 +1,15 @@
-# Two stages: dependencies are resolved in a builder that never ships; the runtime image carries the
-# virtualenv, Java 17 (Spark needs it) and the code, runs as a non-root user and has a health check.
+# Three stages: the web console is built in a Node stage and dependencies are resolved in a builder; neither
+# ships. The runtime image carries the virtualenv, Java 17 (Spark needs it), the code and `web/dist`, runs as a
+# non-root user and has a health check.
+# The run console (web/) is built in its own stage, so the runtime image carries only `web/dist`
+# (static files served by the API) and no Node. `--ignore-scripts`: no package runs code on install.
+FROM node:24-bookworm-slim AS web
+WORKDIR /web
+COPY web/package.json web/package-lock.json ./
+RUN npm ci --ignore-scripts --no-audit --no-fund
+COPY web ./
+RUN npm run build
+
 FROM python:3.12-slim-bookworm AS builder
 COPY --from=ghcr.io/astral-sh/uv:latest /uv /usr/local/bin/uv
 WORKDIR /app
@@ -24,6 +34,7 @@ ENV JAVA_HOME=/opt/java \
     DATASOURCES_DIR=/data/datasources
 WORKDIR /app
 COPY --from=builder --chown=dw:dw /app /app
+COPY --from=web --chown=dw:dw /web/dist /app/web/dist
 USER dw
 VOLUME ["/data"]
 EXPOSE 7860
