@@ -71,7 +71,7 @@ Columns:
 | Capability | Implemented | Default in runtimes | Offline tests | Real-LLM evidence |
 |---|---|---|---|---|
 | HTTP API, data source upload | yes | on | `tests/api`, `tests/datasources` | No record |
-| Web console | yes | served at `/` | JS tests under `dataworker/web/test` | n/a |
+| Web console | yes | served at `/` from `web/dist` (build it first) | Vitest under `web/src` (the `web` CI job), `tests/api/test_web_contract.py` | n/a |
 | Replay demo, `export-fixture` | yes | separate mode, `DEMO_REPLAY_ONLY=1` | `tests/replay` | n/a (no engine); `demo/fixtures` holds two scripted samples, not real runs |
 | Eval harness, gold suite v1 (43 tasks), LLM judge | yes | n/a | `tests/eval` | naive solver on the v0 set only (42 of 45, `benchmarks/results/baseline_v0.md`); no pipeline-solver result committed |
 

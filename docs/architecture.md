@@ -162,8 +162,9 @@ Each entry names the code and the document with the details.
 - **API and SSE** (`dataworker/api/`): run lifecycle, an SSE event stream with resume by
   `Last-Event-ID`, artifacts and agents endpoints, the `/memory` review API, rate limits and a
   replay-only mode. [api.md](api.md), [run-events.md](run-events.md).
-- **Web console** (`dataworker/web/`): static HTML and ES modules served at `/`; submit, trace
-  tree, report, charts, evidence links; `?mock=1` runs without a backend. [web-ui.md](web-ui.md).
+- **Web console** (`web/`): a Vite + React + TypeScript app; the API serves its build (`web/dist`)
+  at `/`. Submit, trace tree, report, charts, evidence links, memory review; `?mock=1` runs
+  without a backend. [web-ui.md](web-ui.md).
 - **Replay** (`dataworker/replay/`): validated recorded runs (exported by `cli export-fixture`)
   replayed with timing and guardrails; no engine is involved. [replay.md](replay.md).
 - **Eval harness** (`dataworker/eval/`, `benchmarks/`): gold tasks with reference SQL, naive and

@@ -11,10 +11,12 @@ time; those are created when the first run starts.
 `rate_limiter`, `runner` and `agents` (an `AgentRunRepository`, for `/runs/{id}/agents`). Tests use fakes (`InMemoryRunManager`, `InMemoryEventSink`, sqlite
 connector, scripted model); see `tests/api/conftest.py`.
 
-The static run console (`dataworker/web/`, see [web-ui.md](web-ui.md)) is served at `/` after the
-API routes. Only an allowlist of web assets is served (`index.html`, `app.css`, root `*.js`
-modules, `assets/**` images/fonts/json): never `package.json`, `contract.json`, `test/`, dotfiles or
-source maps (`api/static.py::is_public_asset`). Every response carries a Content-Security-Policy
+The run console (the Vite build of `web/`, see [web-ui.md](web-ui.md)) is served from `web/dist`
+(or `$WEB_DIST_DIR`) at `/` after the API routes. Only an allowlist of web assets is served
+(`index.html` in the root, `assets/**` for the hashed bundle, images, fonts and json): never
+`package.json`, `contract.json`, sources, dotfiles or source maps
+(`api/static.py::is_public_asset`). Without a build the API starts, logs a warning and `/` is the
+JSON 404. The app routes with `#/` fragments, so there is no history fallback. Every response carries a Content-Security-Policy
 (`default-src 'self'`, `script-src 'self'`, no inline script or style attribute, `frame-ancestors
 'none'`; Google Fonts is the only third party), `Referrer-Policy: no-referrer` and a
 `Permissions-Policy`; `/docs` and `/redoc` are exempt (they use a CDN). `python -m dataworker.api --demo-fake` serves the app over offline scripted fakes.
