@@ -48,7 +48,8 @@ def test_context_excludes_secrets_and_data() -> None:
         "datasources/x.csv",
         "artifacts/run1/table.parquet",
         ".git/config",
-        "dataworker/web/node_modules/x/index.js",
+        "web/node_modules/x/index.js",
+        "web/dist/index.html",
         "benchmarks/reports/r.json",
         "tests/replay/test_deploy.py",
         "docs/replay.md",
@@ -65,6 +66,9 @@ def test_context_includes_everything_the_dockerfile_copies() -> None:
         "apps/api/main.py",
         "dataworker/api/server.py",
         "demo/fixtures/catalog.json",
+        "web/package.json",
+        "web/package-lock.json",
+        "web/src/main.tsx",
     ):
         assert in_context(path), path
     for line in DOCKERFILE.read_text().splitlines():
@@ -74,6 +78,14 @@ def test_context_includes_everything_the_dockerfile_copies() -> None:
         for src in srcs:
             assert (ROOT / src).exists(), src
             assert in_context(src + "/x" if (ROOT / src).is_dir() else src), src
+
+
+def test_console_is_built_in_a_node_stage_that_does_not_ship() -> None:
+    text = DOCKERFILE.read_text()
+    assert "AS web" in text and "npm ci --ignore-scripts" in text and "npm run build" in text
+    runtime = text.split("AS runtime")[1]
+    assert "COPY --from=web" in runtime and "/web/dist" in runtime
+    assert "node" not in runtime.lower().replace("node_modules", "")  # no Node in the runtime image
 
 
 def test_dockerfile_is_slim_and_unprivileged() -> None:

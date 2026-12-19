@@ -90,11 +90,13 @@ def test_every_trace_renderer_is_a_documented_kind():
 
 
 def test_web_console_labels_every_trace_renderer_kind():
-    js = (fd.PACKAGE / "web" / "render.js").read_text()
-    result_kinds = re.search(r"export const RESULT_KINDS = \[(.*?)\];", js, re.S)
+    ts = (fd.ROOT / "web" / "src" / "lib" / "events.ts").read_text()
+    result_kinds = re.search(r"export const RESULT_KINDS = \[(.*?)\] as const;", ts, re.S)
     assert result_kinds is not None
     known = set(re.findall(r'"([a-z_]+)"', result_kinds.group(1)))
-    assert not sorted(set(_KIND_RENDERERS) - known), "kinds the CLI renders but render.js lacks"
+    assert not sorted(set(_KIND_RENDERERS) - known), (
+        "kinds the CLI renders but web/src/lib/events.ts lacks"
+    )
 
 
 def test_page_has_both_diagrams_and_is_linked(doc_text: str):

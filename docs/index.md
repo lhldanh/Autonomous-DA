@@ -56,7 +56,7 @@ is really wired and measured). The project overview is the [README](../README.md
 ## Interfaces and demo
 
 - [api.md](api.md): HTTP API, SSE, memory review API, configuration
-- [web-ui.md](web-ui.md): static run console, trace tab, charts, mock mode
+- [web-ui.md](web-ui.md): Vite + React run console, trace tab, charts, memory review, mock and replay modes
 - [replay.md](replay.md): replay-only public demo and its guardrails
 - [deploy-replay.md](deploy-replay.md): slim replay image, Hugging Face Space deploy, free-tier limits
 

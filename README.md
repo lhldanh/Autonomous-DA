@@ -20,11 +20,13 @@ uv sync --all-groups
 uv run python -m dataworker.api --demo-fake
 ```
 
-Then open <http://127.0.0.1:7860/>, ask "What was the total revenue in 2017?", answer the
+(The console is a Vite + React app, served from `web/dist`: build it once with
+`npm --prefix web ci && npm --prefix web run build`; without a build the API still runs and logs a
+warning.) Then open <http://127.0.0.1:7860/>, ask "What was the total revenue in 2017?", answer the
 clarification and read the report. Health check: `curl http://127.0.0.1:7860/healthz`.
 
-Static mode with nothing to start (a scripted fake backend inside the page):
-`python -m http.server -d dataworker/web 8000`, then open <http://localhost:8000/?mock=1>
+Console development with nothing to start (a scripted fake backend inside the page):
+`npm --prefix web run dev`, then open <http://localhost:5173/?mock=1>
 (`&seed=fanout` shows the parallel-investigator Trace tab and charts). Details:
 [docs/web-ui.md](docs/web-ui.md).
 
@@ -131,9 +133,9 @@ dataworker/
   tools/          registry, PolicyGateway          sandbox/   Python sandbox backends
   stats/ catalog/ statistics tools, profiling, Olist loader
   events/ runs/ db/  event sink, run manager, checkpoints, ORM
-  api/ cli/ web/  FastAPI + SSE, CLI, static console (no build step)
+  api/ cli/       FastAPI + SSE, CLI
   replay/         replay-only demo engine         eval/      harness, solvers, statistics
-apps/api          container entrypoint            apps/web   placeholder (console is in dataworker/web)
+apps/api          container entrypoint            web/       run console (Vite + React + TypeScript)
 benchmarks/       gold tasks and committed results   demo/fixtures/  recorded runs
 infra/            Compose, Dockerfile, SQL roles and schema
 migrations/       Alembic                          tests/     mirrors dataworker/

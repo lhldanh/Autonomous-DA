@@ -307,7 +307,7 @@ line: `orchestrator_started`, `orchestrator_decision`, `orchestrator_stopped`,
 used of budget, number of truncated sections), `cost_budget`, `plan_critique`, `replan_triggered`
 (with its trigger), `verification_skipped`, `memory_used`, `sql_cache_hit` (marked when coalesced
 with an in-flight query), `tool_narrowing` and `scratchpad_note`. The web console labels the same
-kinds in `dataworker/web/render.js`.
+kinds in `web/src/lib/events.ts`.
 
 ## Keeping this page current
 

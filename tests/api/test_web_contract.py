@@ -1,7 +1,8 @@
-"""The console's contract (`dataworker/web/contract.json`) against the real app, offline.
+"""The console's contract (`web/contract.json`) against the real app, offline.
 
-The same file is checked against the mock backend by `dataworker/web/test/render.test.mjs`, so
-the mock cannot drift from the real shapes and `api.js` can rely on them.
+The same file is checked against the mock backend by `web/src/mock/mock.test.ts` and generates the
+client's types (`web/src/api/contract.gen.ts`, checked by `web/src/api/contract.test.ts`), so the
+mock and the client cannot drift from the real shapes.
 """
 
 from __future__ import annotations
@@ -15,17 +16,19 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from dataworker.api.static import WEB_DIR, mount_web
+from dataworker.api.static import mount_web
 from tests.api.conftest import AMBIGUOUS, COUNT_SQL, ONE_STEP, Env
 from tests.api.test_api import post_run
 from tests.pipeline.fakes import new_model, sql_reply
 
-CONTRACT = json.loads((WEB_DIR / "contract.json").read_text())
+ROOT = Path(__file__).resolve().parents[2]
+WEB = ROOT / "web"
+CONTRACT = json.loads((WEB / "contract.json").read_text())
 SHAPES: dict[str, Any] = CONTRACT["shapes"]
 
 
 def validate(value: Any, spec: Any, path: str = "$") -> list[str]:
-    """The tiny spec language documented in contract.json (mirrors test/contract.mjs)."""
+    """The tiny spec language documented in contract.json (mirrors web/src/test/contract.ts)."""
     if isinstance(spec, str):
         token = spec
         if token.endswith("?"):
@@ -179,14 +182,17 @@ def test_statuses_and_errors_match_the_contract(env: Env):
         check(r.json(), "error_body")
 
 
-def test_api_js_uses_the_contract_names():
-    api_js = (WEB_DIR / "api.js").read_text()
+def test_client_uses_the_contract_names():
+    client = (WEB / "src" / "api" / "client.ts").read_text()
+    generated = (WEB / "src" / "api" / "contract.gen.ts").read_text()
     sse_cfg = CONTRACT["sse"]
-    assert f'"{sse_cfg["event_name"]}"' in api_js and f'"{sse_cfg["end_event_name"]}"' in api_js
+    assert f'SSE_EVENT_NAME = "{sse_cfg["event_name"]}"' in generated
+    assert f'SSE_END_EVENT_NAME = "{sse_cfg["end_event_name"]}"' in generated
+    assert "SSE_EVENT_NAME" in client and "SSE_END_EVENT_NAME" in client
     # `?after=` makes the API answer JSON, so the EventSource URL must not carry it
-    assert "new EventSource(url)" in api_js
+    assert "new EventSource(url)" in client
     for stale in ("non_interactive", "clarification_requested", "awaiting_"):
-        assert stale not in api_js
+        assert stale not in client
 
 
 @pytest.fixture
@@ -199,9 +205,8 @@ def test_console_is_served_after_the_api_routes(raw_client: TestClient):
     assert r.status_code == 200 and r.headers["content-type"].startswith("text/html")
     assert "<title>" in r.text
     for path, mime in (
-        ("/app.js", "javascript"),
-        ("/app.css", "text/css"),
-        ("/api.js", "javascript"),
+        ("/assets/index-abc12345.js", "javascript"),
+        ("/assets/style-abc12345.css", "text/css"),
     ):
         r = raw_client.get(path)
         assert r.status_code == 200 and mime in r.headers["content-type"], path
@@ -224,10 +229,26 @@ def test_console_is_served_after_the_api_routes(raw_client: TestClient):
         assert "Index of" not in r.text and "dependencies" not in r.text
     r = raw_client.get("/nope.js")
     check(r.json(), "error_body")
-    assert raw_client.post("/app.js").status_code == 405
+    assert raw_client.post("/assets/index-abc12345.js").status_code == 405
+    # hash routes are client-side: the server has no history fallback, a path is a 404
+    r = raw_client.get("/run/run_abc")
+    assert r.status_code == 404
+    check(r.json(), "error_body")
 
 
 def test_missing_web_dir_does_not_break_the_app(tmp_path: Path):
     app = FastAPI()
     assert mount_web(app, tmp_path / "missing") is False
-    assert mount_web(app) is True
+    assert mount_web(app, tmp_path) is False  # an empty folder is not a build
+    (tmp_path / "index.html").write_text("<title>x</title>")
+    assert mount_web(app, tmp_path) is True
+
+
+def test_without_a_build_the_api_warns_and_still_starts(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caplog: pytest.LogCaptureFixture
+):
+    monkeypatch.setenv("WEB_DIST_DIR", str(tmp_path / "no-dist"))
+    app = FastAPI()
+    with caplog.at_level("WARNING", logger="dataworker.api.static"):
+        assert mount_web(app) is False
+    assert "not built" in caplog.text and "npm --prefix web" in caplog.text

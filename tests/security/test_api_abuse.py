@@ -342,10 +342,11 @@ def test_dev_and_test_files_are_not_published_with_the_console(env: Env) -> None
     assert c.get("/test/render.test.mjs").status_code == 404
     assert c.get("/contract.json").status_code == 404
     assert c.get("/test/").status_code == 404
+    assert c.get("/assets/index-abc12345.js.map").status_code == 404
 
 
 @pytest.mark.parametrize(
-    "path", ["/index.html", "/app.js", "/app.css", "/mock.js", "/fixture.js", "/api.js", "/"]
+    "path", ["/index.html", "/", "/assets/index-abc12345.js", "/assets/style-abc12345.css"]
 )
 def test_console_assets_are_still_served(env: Env, path: str) -> None:
     assert env.client().get(path).status_code == 200
@@ -354,34 +355,39 @@ def test_console_assets_are_still_served(env: Env, path: str) -> None:
 @pytest.mark.parametrize(
     "path",
     [
-        "/app.js.map",
+        "/assets/index-abc12345.js.map",
         "/.hidden.js",
         "/assets/.env",
         "/assets/icons/../../package.json",
         "/test/contract.mjs",
-        "/assets/icons/evil.js",
+        "/assets/icons/evil.exe",
         "/package-lock.json",
         "/app.test.js",
         "/%70ackage.json",
+        "/app.js",  # the legacy root modules are not part of the build's allowlist
+        "/src/main.tsx",
     ],
 )
 def test_static_allowlist_rejects_everything_else(env: Env, path: str) -> None:
     assert env.client().get(path).status_code in (400, 404)
 
 
-def test_every_file_shipped_with_the_console_is_classified() -> None:
-    """A new file in dataworker/web/ is either served on purpose or not served on purpose."""
-    from dataworker.api.static import WEB_DIR, is_public_asset
+def test_every_file_shipped_with_the_console_is_classified(fake_dist_dir: Path) -> None:
+    """A new file in the build is either served on purpose or not served on purpose. Checked on the
+    stand-in build, and on `web/dist` when a real build is present."""
+    from dataworker.api.static import DIST_DIR, is_public_asset
 
-    not_served = {"package.json", "contract.json"}
-    for f in WEB_DIR.rglob("*"):
-        if not f.is_file() or "__pycache__" in f.parts:
-            continue
-        rel = f.relative_to(WEB_DIR).as_posix()
-        if rel.startswith("test/") or rel in not_served:
-            assert not is_public_asset(rel), rel
-        else:
-            assert is_public_asset(rel), rel
+    not_served = {"package.json", "contract.json", ".env"}
+    roots = [fake_dist_dir] + ([DIST_DIR] if (DIST_DIR / "index.html").is_file() else [])
+    for root in roots:
+        for f in root.rglob("*"):
+            if not f.is_file():
+                continue
+            rel = f.relative_to(root).as_posix()
+            if rel.endswith(".map") or rel in not_served:
+                assert not is_public_asset(rel), rel
+            else:
+                assert is_public_asset(rel), rel
 
 
 # -- response headers -------------------------------------------------------------------------
@@ -422,13 +428,18 @@ def test_api_docs_are_not_broken_by_the_console_csp(env: Env) -> None:
 
 
 def test_console_html_has_no_inline_script_handler_or_style() -> None:
+    """The source page and, when a build is present, the built page (Vite must not inline)."""
     import re
 
-    from dataworker.api.static import WEB_DIR
+    from dataworker.api.static import DIST_DIR
 
-    html = (WEB_DIR / "index.html").read_text()
-    assert not re.search(r"<script(?![^>]*\ssrc=)", html)  # every script is external
-    assert not re.search(r"\s(on[a-z]+|style)=", html) and "<style" not in html
+    pages = [Path(__file__).resolve().parents[2] / "web" / "index.html"]
+    if (DIST_DIR / "index.html").is_file():
+        pages.append(DIST_DIR / "index.html")
+    for page in pages:
+        html = page.read_text()
+        assert not re.search(r"<script(?![^>]*\ssrc=)", html), page  # every script is external
+        assert not re.search(r"\s(on[a-z]+|style)=", html) and "<style" not in html, page
 
 
 def test_error_bodies_do_not_leak_internals(env: Env, tmp_path: Path) -> None:

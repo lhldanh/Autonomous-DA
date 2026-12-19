@@ -7,8 +7,11 @@
 !LICENSE
 !apps
 !dataworker
+!web
 !demo/fixtures
 **/__pycache__
 **/.env
 **/.env.*
 **/node_modules
+web/dist
+**/*.tsbuildinfo

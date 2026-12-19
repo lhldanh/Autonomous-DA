@@ -1,6 +1,15 @@
 # Replay-only demo image (DEMO_REPLAY_ONLY=1, docs/deploy-replay.md): no JVM, no pyspark, no model
 # client, no S3. Only the base dependencies are installed (base dependencies only), plus the code and the
-# curated fixtures. Build from the repository root: docker build -f infra/Dockerfile.replay .
+# curated fixtures; the run console is built in a Node stage that does not ship. Build from the repository root: docker build -f infra/Dockerfile.replay .
+# The run console (web/) is built in its own stage, so the runtime image carries only `web/dist`
+# (static files served by the API) and no Node. `--ignore-scripts`: no package runs code on install.
+FROM node:24-bookworm-slim AS web
+WORKDIR /web
+COPY web/package.json web/package-lock.json ./
+RUN npm ci --ignore-scripts --no-audit --no-fund
+COPY web ./
+RUN npm run build
+
 FROM python:3.12-slim-bookworm AS builder
 COPY --from=ghcr.io/astral-sh/uv:latest /uv /usr/local/bin/uv
 WORKDIR /app
@@ -22,6 +31,7 @@ COPY --from=builder --chown=dw:dw /app/.venv /app/.venv
 COPY --chown=dw:dw apps ./apps
 COPY --chown=dw:dw dataworker ./dataworker
 COPY --chown=dw:dw demo/fixtures ./demo/fixtures
+COPY --from=web --chown=dw:dw /web/dist ./web/dist
 USER dw
 EXPOSE 7860
 HEALTHCHECK --interval=15s --timeout=5s --start-period=20s --retries=5 \
