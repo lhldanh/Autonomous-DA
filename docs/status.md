@@ -1,8 +1,7 @@
 # Status
 
-What exists, what the real runtimes switch on by default, and what has been seen working with a
-real model. Derived from the code on `master` (December 2026); where a note and the code disagree,
-the code wins. Flag tables and defaults: [core-agent.md](core-agent.md).
+This page maps [runtime defaults](core-agent.md) to tests, [Olist benchmark results](eval.md#reported-results)
+and [open-ended analyses](real-runs.md).
 
 Columns:
 
@@ -16,8 +15,8 @@ Columns:
   Olist (PostgreSQL), 14 on Olist with synthesis, 4 on NYC taxi 2023 (38.3M rows). Flags
   ("all core flags on"): `fanout`, `orchestrator_tools`, `verifier_agent`, `critic`, `plan_critique`,
   `stuck_detection`, `scratchpad`, `tool_retrieval`, Docker sandbox, CLI `python -m dataworker.cli run -y`;
-  `synthesis` from batch b4; `memory`, `reflect`, `brief_memory` in b5 and b6. No eval suite was
-  run on the real model with this pipeline. "No record" means nothing in the repo shows it.
+  `synthesis` from batch b4; `memory`, `reflect`, `brief_memory` in b5 and b6. These 41 analyses were checked separately from the Olist benchmark.
+  “No record” means the run notes do not document that feature.
 
 ## Core run
 
@@ -73,12 +72,12 @@ Columns:
 | HTTP API, data source upload | yes | on | `tests/api`, `tests/datasources` | No record |
 | Web console | yes | served at `/` from `web/dist` (build it first) | Vitest under `web/src` (the `web` CI job), `tests/api/test_web_contract.py` | n/a |
 | Replay demo, `export-fixture` | yes | separate mode, `DEMO_REPLAY_ONLY=1` | `tests/replay` | n/a (no engine); `demo/fixtures` holds two scripted samples, not real runs |
-| Eval harness, gold suite v1 (43 tasks), LLM judge | yes | n/a | `tests/eval` | naive solver on the v0 set only (42 of 45, `benchmarks/results/baseline_v0.md`); no pipeline-solver result committed |
+| Eval harness, gold suite v1 (43 tasks), LLM judge | yes | n/a | `tests/eval` | [Olist comparison](eval.md#reported-results) with three trials per task. Pipeline 121/129, single prompt 113/129. The judge is separate. |
 
-## Known gaps
+## Interpreting the evidence
 
-- Real runs were checked by hand against direct SQL (4 spot checks: 3 equal to direct SQL, 1 differs
-  because of a different population, 7,826 vs 7,661); there is no real-model benchmark of the pipeline.
+- The [open-ended analyses](real-runs.md) include four manual SQL spot checks. Three matched.
+  One counted a different population of orders (7,826 vs 7,661).
 - Repeats of one question gave the same numbers but not the same confidence label.
 - Retrieval, linking and few-shot are Olist-specific; the taxi runs rely on its descriptions file.
 - Artifacts are local files; resuming on another machine will not find them.

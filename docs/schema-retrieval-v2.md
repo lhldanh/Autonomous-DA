@@ -273,14 +273,14 @@ the test suite reports them but sets **no floor**. Reading them:
 - **Smaller K** only caps seeds; v2 usually stops earlier than K because of the coverage rule, so
   its results barely move with K (`tests` assert only monotonicity).
 
-### Tuning bias, honestly
+### Tuning sets and held-out evaluation
 
 - **Recall work (this change):** the 28 gold tasks t16..t43 were the tuning set for the entity /
   metric / low-signal layers. Design choices made with them in view: plural-only entity names, the
   alias lists in `ENTITY_ALIASES`, the identifier cue words, `low_signal_terms=3`,
   `low_signal_margin=0.15` and `max_extra_tables=3`. Their numbers (table recall 1.00) are
   therefore optimistic. The 12 fresh Olist and 8 fresh toy questions were written first and
-  evaluated once; they are the honest figure. The metric layer uses only the registry that already
+  evaluated once. Their scores estimate performance on fresh questions. The metric layer uses only the registry that already
   existed (no metric was added for these questions), but its aliases were written for the earlier
   gold tasks, so Olist benefits from a registry richer than a new schema's would be (a schema
   without `semantic=` gets only the entity layer and the neighbour fallback).

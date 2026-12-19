@@ -1,5 +1,7 @@
 # Why the pipeline scored below the naive solver (baseline_v1)
 
+This analysis covers the first v1 runs, before the [three-trial comparison](eval.md#reported-results).
+
 Data: `baseline_v1_pipeline` (60.5%, 26/43, 1 run, Wilson 95% CI [45.6%, 73.6%]) against
 `baseline_v1_naive` (79.8%, 103/129, 3 runs). The per-run records (question, SQL, answer, report)
 were read from the JSONL dumps of both runs. One run per task is noisy: a difference of a few
@@ -44,7 +46,7 @@ model was shown (schema), what verification rejected, and what the planner could
 | t30_states_with_most_sla_breaches | G | `DATEDIFF(delivered, estimated) > 5` counts whole days, the gold compares the timestamp with estimated + 5 days (CE 10.24 vs 11.10) | 1/3 |
 | t43_delay_mentions_in_review_comments | G | model deduplicated reviews to "latest per order" because the table description advises it for per-order analysis; the question counts review rows (479 vs 481) | 3/3 |
 
-Notes on honesty:
+### Interpretation of the initial results
 
 * t24's root cause is inferred, not observed: the eval record only keeps the exception text.
   The 300-character limit is real and descriptions in the same run were up to 294 characters, but

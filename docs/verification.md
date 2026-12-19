@@ -1,13 +1,13 @@
 # Verification
 
 `dataworker/verification/` implements the three verification levels of the plan (ADA-116, ADA-120,
-ADA-124) and the adapter that plugs them into the orchestrator's Verify phase. Everything except
-the critic's model call is pure Python/Polars/sqlglot and unit-tested without an LLM.
+ADA-124) and the adapter that plugs them into the orchestrator's Verify phase. L1 and L3 use Python, Polars and sqlglot. The optional L2 critic and verifier use model calls.
 
 | Level | Module | Input | Output |
 |---|---|---|---|
 | L1 deterministic | `checks.py`, `deterministic.py` | finding + its evidence artifacts | `VerificationReport` of typed `CheckResult(name, severity, message, evidence_refs)` |
 | L2 LLM critic | `critic.py`, `prompts.py` | `CriticInput` (question, scope, claim, SQL, preview, artifact stats) | `CriticResult` (supported / unsupported / uncertain + reasons) |
+| L2 independent verifier | `agent.py` | claim, verification brief, schema and evidence IDs | Recomputed values and a verdict of confirmed, contradicted or inconclusive |
 | L3 report audit | `report_audit.py` | markdown draft + findings (+ artifacts) | `ReportAudit` (claim-to-evidence mapping, coverage) |
 | Adapter | `node.py` | `GraphState` | `NodeResult(verdict=...)` + events |
 
@@ -250,10 +250,12 @@ of an unmatched cell), `direction_consistency` ("fell 12%" beside a positive gro
 `distinct_claim` ("unique" claim, COUNT without DISTINCT) and `duplicate_rows` (repeated rows and
 ids behind a counted claim). A test asserts the benign false-positive count does not rise.
 
-## Not done / follow-ups
+## Verification behavior
 
-- A verifier that contradicts a claim resting on a workspace memory does not yet feed memory
-  staleness automatically from the pipeline (the manager has the hook, the verifier has no memory).
+- The verifier receives no memory in its prompt. If an independent calculation contradicts a
+  memory-backed finding, [the veto logic](../dataworker/verification/memory_veto.py) proposes
+  deprecation and records negative feedback through the memory manager. An inconclusive
+  verification leaves the memory unchanged.
 - Static fan-out detection is syntactic; it cannot tell a join on a unique key from a one-to-many
   one. A catalog-aware version (known keys per table) would remove those warnings.
 - Ablation hooks: the `verify_step` / `verify_finding` / `verify_report` flags above; `critic=None` gives L1-only; passing `checks=[...]` to `verify_deterministic`

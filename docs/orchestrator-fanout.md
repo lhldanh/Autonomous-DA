@@ -306,7 +306,7 @@ steps still `pending` run, by a new orchestrator session (new spawn cap, same ru
 - One investigation per plan step per pass; a retry is a new pass (verify's `retry_execute`).
 - Settling happens on the loop thread, so a timeout is noticed when the loop next runs `reap()`
   (at the latest after one model call plus `poll_interval_s`).
-- The prompts and the rules text are not tuned against a real model; no eval has been run.
+- [Open-ended analyses](real-runs.md) exercised the orchestrator. The [Olist comparison](eval.md#reported-results) does not measure the effect of its scheduling policy in isolation.
 
 ## Replan
 
@@ -340,10 +340,10 @@ sees lists the refuted hypotheses of the previous plan as settled results (with 
 ids), and the investigator brief's `do_not` names them; the report lists them as
 `Refuted: <hypothesis> (evidence f-...)`.
 
-Known gap: the pipeline's own plan node supplies the replan reason through
-`PipelineNodes.replan_decision`, which does not read `FanOut.replan_decision`, so in the wired
-pipeline the planner sees its generic reason for `hypothesis_refuted` and
-`schema_assumption_invalid` (the trigger is still evaluated, logged and routes to Plan).
+`build_pipeline` sets `parts.replan_source` to `FanOut.replan_decision`. The Plan node consults
+that source before its local checks so the planner receives the trigger, reason and affected
+steps. [Regression tests](../tests/pipeline/test_replan_wiring.py) cover both hypothesis and
+schema triggers.
 
 ## Events
 

@@ -11,7 +11,7 @@ backend does and does not protect against. Code: `dataworker/sandbox/`,
 |---------|--------|-----------|
 | `FakeSandbox` | unit tests; runs no code, replays scripted responses | n/a |
 | `LocalSubprocessSandbox` | development only | **No.** Best-effort guard rails in a same-user subprocess. |
-| `DockerSandbox` (ADA-102) | implemented | The real boundary: one container per run, non-root, no network, read-only root FS, all capabilities dropped, `no-new-privileges`, no host mounts or Docker socket, PID/RAM/CPU/time limits, empty environment. |
+| `DockerSandbox` (ADA-102) | implemented | The real boundary: one container per run, non-root, no network, read-only root FS, all capabilities dropped, `no-new-privileges`, only staged input, metadata and output mounts, no Docker socket, PID/RAM/CPU/time limits, empty environment. |
 
 ## Docker backend
 
@@ -29,7 +29,7 @@ every case. A missing daemon or image is `backend_unavailable` with the build co
 message. It passes the shared contract suite and `tests/sandbox/test_docker.py` adds checks that
 run plain Python in the container without the runner's in-process hooks: no network, read-only
 root, no Docker socket or host paths, no capabilities, fork bomb stopped by the PID cap, memory
-bomb killed by the cgroup. Not wired into `execute_python` yet: the caller constructs the backend.
+bomb killed by the cgroup. Set `SANDBOX_BACKEND=docker` to enable the backend for `execute_python` in the CLI or API.
 
 ## The `Sandbox` interface
 

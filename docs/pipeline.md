@@ -5,7 +5,7 @@
 fixture. Everything external is injected, so the whole path runs offline with fakes
 (`tests/pipeline`, `tests/cli`).
 
-## What each phase does (first version)
+## Default execution path
 
 | Phase | Implementation |
 |---|---|
@@ -14,7 +14,7 @@ fixture. Everything external is injected, so the whole path runs offline with fa
 | explore | records the tables the connector exposes |
 | plan | `Planner` through `make_plan_node` (`docs/planning.md`): first plan and replans, revisions in the `PlanRepository`, schema slice and metric definitions in the prompt; with clarification it gets the clarified objective and the pinned definitions |
 | execute | for every ready plan step, until none is ready: schema link (`SchemaLinker`, else the whole connector schema as DDL) -> Text-to-SQL prompt with metric definitions and few-shot examples -> `RepairLoop` (`docs/repair-loop.md`) -> `SafeExecutor` -> artifact. Each step ends `done` (artifact id, caveat) or `failed` (reason). Each `done` step records a finding (`FindingRef` in state, `Finding` in the ledger) whose claim is `<description>: <compact result>`: row count, column names and up to 5 rows with formatted numbers (see "Findings and numbers"). |
-| verify | `make_verify_node` (`docs/verification.md`): L1 deterministic checks on every new finding, L2 critic only if one is injected. Verdict `pass` (warnings become step caveats); a fixable failure (empty or truncated result, wrong period, claimed number missing, ...) -> `retry_execute`: the rejected step goes back to `pending` and the next Execute re-runs it with the reason in the SQL prompt; a refuted/fan-out finding -> `replan` (step `rejected`, the planner is told why). No finding at all, or nothing left to re-run -> `replan`. All bounded by the orchestrator's retry budget, then a partial report. |
+| verify | `make_verify_node` (`docs/verification.md`): L1 deterministic checks on every new finding, optional L2 critic and independent verifier. Verdict `pass` (warnings become step caveats); a fixable failure (empty or truncated result, wrong period, claimed number missing, ...) -> `retry_execute`: the rejected step goes back to `pending` and the next Execute re-runs it with the reason in the SQL prompt; a refuted/fan-out finding -> `replan` (step `rejected`, the planner is told why). No finding at all, or nothing left to re-run -> `replan`. All bounded by the orchestrator's retry budget, then a partial report. |
 | report | deterministic markdown from the plan tree and the stored artifacts: findings with a "Key results" table per step (head of the artifact), hypotheses and step status, the SQL that ran (as normalized and executed by `SafeExecutor`), caveats, run info. Then `audit_report` (L3) over the findings: unsupported figures are appended as caveats and a `claim coverage` line goes in the Run section. |
 | partial | the orchestrator's partial report plus the SQL section |
 
@@ -74,15 +74,15 @@ wires `dataworker.clarify.ClarificationFlow` (`docs/clarification.md`) over the 
 understand node and the graph's pause node. Interactive (`interactive=True`): an ambiguous term
 (for example "revenue") pauses the run with structured options, `pipe.answer(text)` resumes it
 (the CLI asks on a terminal and exits with code 3 otherwise). Non-interactive
-(`interactive=False`, what `--yes` should map to): it never pauses; each term's default is applied
+(`interactive=False`, the CLI setting with `--yes`): it never pauses; each term's default is applied
 and reported as a caveat ("Assumed revenue = revenue_incl_freight because the question was not
 answered."). The default of a term is, in order: `clarify_defaults[term]`, the `default` field of
 the term in `dataworker/text2sql/data/metrics.json` (revenue -> `revenue_incl_freight`, which is
 what gold task t12 counts), the first candidate. The resolved `ClarifiedObjective` (objective plus
 a "Clarifications" block, and the pinned metric definitions) replaces the raw objective in the
 planner prompt and in every Text-to-SQL prompt. The lower-level `understand` / `clarify`
-injection points still work and take precedence over the flow. The CLI runtime does not enable the
-flow yet. With `clarification=True, interactive=True` and `orchestrator_tools`, a question the
+injection points still work and take precedence over the flow. Both CLI and API enable clarification.
+With `clarification=True, interactive=True` and `orchestrator_tools`, a question the
 orchestrator agent asks during Execute pauses the graph the same way (after its running
 investigators settle) and `pipe.answer(text)` resumes Execute with the answer in the `Clarifications`
 section, without re-running done steps; a non-interactive run records the question as an
@@ -158,7 +158,7 @@ What the config switches on, and what stays a separate decision:
 | Per-tool call budgets | `toolset.TOOL_CALL_LIMITS` apply per investigator (own `RunContext`) and across the run's investigators (`RunCallBudgetHook`) |
 | Fan-out (ADA-183/187/191) | **opt-in** (`fanout`); single-agent stays the default |
 | Orchestrator agent | **opt-in** (`orchestrator_tools`, needs `fanout`); the deterministic wave scheduler stays the default |
-| Toolset registry (ADA-150) | used by fan-out investigators (`build_registry` per investigator, `record_finding` into the investigator's private ledger). `execute_python` answers "unavailable" unless `sandbox=` is passed; neither runtime passes one |
+| Toolset registry (ADA-150) | used by fan-out investigators (`build_registry` per investigator, `record_finding` into the investigator's private ledger). both runtimes support `execute_python` with `SANDBOX_BACKEND=docker` |
 | Memory, Reflect | **opt-in** (`memory`, `reflect`) |
 | Verification | L1, L3 on by default, L2 only with `critic=` / `critic`; each level has an ablation flag; the verifier agent is opt-in (`verifier_agent`) |
 
@@ -295,13 +295,14 @@ replaced by offsets from the first event and idempotency keys are dropped. `load
 unknown versions. SQL result heads are real dataset rows: review a fixture before publishing it
 (Olist is CC BY-NC-SA 4.0, see `docs/olist.md`).
 
-## Limits of this first version
+## Reading the output
 
-- The report is assembled, not written by a model: findings are result summaries, not narrative.
-- Verification is L1 (deterministic) plus an optional L2 critic that nothing enables by default; the L3 audit checks that quoted figures exist in the stored results, not that the interpretation is right. A claim built from a step description with a number and a text-only result can fail L1 ("no claimed number appears").
-- The Run section lists the latency of every LLM call. In the first real run the planner call took ~129 s: the factory's `LLM_TIMEOUT_S` is 60 s and a timeout is retried by `ManagedChatModel`, so a slow model costs one timeout plus a backoff before the successful attempt; raise `LLM_TIMEOUT_S` (or lower the model's reasoning effort) rather than the prompt, which is already capped (schema 6,000 chars, metrics 3,000).
-- By default steps run one at a time. Fan-out (`PipelineConfig.fanout`) runs them as parallel
-  ReAct investigators (`docs/investigator.md`); it is opt-in and, like the real LLM and Spark
-  paths, has only been exercised offline with scripted models.
-- Explore only lists tables; profiling and value probes are not wired.
-- Artifacts are local files; a resumed run on another machine would not find them.
+- The default report uses stored results. Enable [synthesis](synthesis.md) for a direct answer
+  with checked figures and a template fallback.
+- L1 checks each finding. The optional critic reviews the claim and the verifier recomputes it.
+  L3 traces figures in a full report to evidence. A matching number can still refer to the
+  wrong population. See [verification examples](verification-gaps.md).
+- The Run section lists model latency. Retries can make elapsed time exceed a single call timeout.
+- Explore lists the available tables. Investigators can request details through catalog tools.
+  See [parallel execution](orchestrator-fanout.md) and [recorded runs](real-runs.md).
+- Resume requires access to the original artifact store. See [persistence](persistence.md).

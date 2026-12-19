@@ -1,9 +1,7 @@
 # Architecture
 
-This page describes the system as documented at the time of writing, including parts that are not
-wired into the default run. What is wired and what has been run on a real model is in
-[status.md](status.md). Dashed edges and the "Opt-in" box in the diagram are modules that exist but are not connected to
-the default pipeline.
+The CLI and API share `build_pipeline`. Solid edges show the main execution path. Dashed edges
+show optional features. See [runtime defaults](status.md) and the [phase graph](core-agent.md).
 
 ## End-to-end data flow
 
@@ -29,8 +27,9 @@ flowchart TB
 
     subgraph ORCH["Orchestrator (LangGraph, deterministic phases)"]
         direction LR
-        UND[understand] --> CLA[clarify]
-        CLA --> EXP[explore]
+        UND[understand] -.-> CLA[clarify]
+        CLA --> UND
+        UND --> EXP[explore]
         EXP --> PLAN[plan]
         PLAN --> EXE[execute]
         EXE --> VER[verify]
@@ -44,7 +43,7 @@ flowchart TB
 
     subgraph T2S["Execute step (default)"]
         LINK["schema linking, semantic layer, few-shot"] --> GEN[Text-to-SQL prompt]
-        GEN --> LLM["LLM wrapper: retry, usage, timeout"]
+        GEN --> LLM["LLM wrapper: shared queue, retry, usage, timeout"]
         LLM --> REPAIR[repair loop]
         REPAIR --> GUARD["SQL guard: AST validator, deny list"]
         GUARD --> SAFE["SafeExecutor: timeout, row cap, optional cost gate"]
@@ -60,12 +59,13 @@ flowchart TB
 
     subgraph VERIF[Verification]
         L1[L1 deterministic checks]
-        L2[L2 LLM critic]
+        L2[L2 critic and independent verifier]
         L3[L3 report audit]
     end
     VER --> L1
     VER -.-> L2
     REP --> L3
+    REP -.-> SYN[Grounded answer synthesis]
     L1 --> ART
     L3 --> ART
 
@@ -74,7 +74,6 @@ flowchart TB
         INV["Investigator ReAct subgraph"]
         GW["PolicyGateway + tool registry"]
         SBX["Python sandbox"]
-        Q["LLM call queue"]
         SCAN["Scan budget hook"]
         MEM["Workspace memory + MemoryManager"]
     end
@@ -84,7 +83,6 @@ flowchart TB
     GW -.-> SAFE
     GW -.-> SBX
     GW -.-> SCAN
-    LLM -.-> Q
     PLAN -.-> MEM
     GEN -.-> MEM
     REF -.-> MEM
@@ -126,7 +124,7 @@ Each entry names the code and the document with the details.
   (single SELECT, catalog tables and columns only, no path reads) plus a function deny list.
   Layer 2 and 3 of four; the DB role is the real boundary. [sql-safety.md](sql-safety.md).
 - **SafeExecutor and artifacts** (`dataworker/execution/`): validates, applies an optional EXPLAIN
-  cost gate, runs with timeout and cancel, caps rows, writes the full result as a Parquet artifact
+  cost gate, runs with timeout and cancel, caps rows, writes the capped result as a Parquet artifact
   and returns an id, a summary and a short head. The model never sees more than that.
 - **LLM wrapper** (`dataworker/llm/`): one `ManagedChatModel` over an OpenAI-compatible endpoint
   with retry, timeouts, usage recording and an optional shared call queue.
@@ -157,8 +155,8 @@ Each entry names the code and the document with the details.
 - **Tools and PolicyGateway** (`dataworker/tools/`): typed tool specs, per-phase and per-agent
   allowlists, budgets and hooks enforced in code, below the prompt. [tools.md](tools.md),
   [stats-and-catalog.md](stats-and-catalog.md).
-- **Sandbox** (`dataworker/sandbox/`): contract and backends for model-written Python; today a
-  local-process backend and a fake, Docker planned. [sandbox.md](sandbox.md).
+- **Sandbox** (`dataworker/sandbox/`) runs model-written Python in a disposable Docker container
+  when `SANDBOX_BACKEND=docker`. The CLI and API disable Python execution by default. [Sandbox guide](sandbox.md).
 - **API and SSE** (`dataworker/api/`): run lifecycle, an SSE event stream with resume by
   `Last-Event-ID`, artifacts and agents endpoints, the `/memory` review API, rate limits and a
   replay-only mode. [api.md](api.md), [run-events.md](run-events.md).

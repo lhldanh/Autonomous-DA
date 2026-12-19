@@ -1,6 +1,6 @@
 # Real runs
 
-Runs with the real model (`gpt-6-luna` through the OpenAI API) on the Olist PostgreSQL schema and the NYC taxi Parquet table (2023, 38.3M rows). All core flags on (`fanout`, `orchestrator_tools`, `verifier_agent`, `critic`, `plan_critique`, `stuck_detection`, `scratchpad`, `tool_retrieval`; `synthesis` from the b4 batch; `memory`, `reflect`, `brief_memory` in b5 and b6), Docker sandbox, CLI `python -m dataworker.cli run -y`. No eval suite was run; these are open questions checked by hand against direct SQL.
+Runs with the real model (`gpt-6-luna` through the OpenAI API) on the Olist PostgreSQL schema and the NYC taxi Parquet table (2023, 38.3M rows). All core flags on (`fanout`, `orchestrator_tools`, `verifier_agent`, `critic`, `plan_critique`, `stuck_detection`, `scratchpad`, `tool_retrieval`; `synthesis` from the b4 batch; `memory`, `reflect`, `brief_memory` in b5 and b6), Docker sandbox, CLI `python -m dataworker.cli run -y`. These open-ended runs use manual SQL spot checks. The [43-task benchmark](eval.md#reported-results) measures execution accuracy separately.
 
 | batch | runs | complete | partial | median seconds | median tokens |
 |---|---|---|---|---|---|

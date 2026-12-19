@@ -47,7 +47,7 @@ column) come back as repairable `ToolError`s with hints, not exceptions.
 or a threshold spec such as `review_score <= 2`) on 1 to 12 numeric predictors by Newton-Raphson
 (pure Python, standardized internally). It returns coefficients, SEs, Wald z/p, odds ratios with
 95% CI, AUC (rank based), McFadden R^2, convergence info and `standardized_effect`: predictors
-ranked by log-odds per 1 SD, the honest answer to "which factors matter most". It warns on
+ranked by log-odds per standard deviation so predictors on different scales can be compared. It warns on
 separation, fewer than 10 events per predictor, correlated predictors and dropped rows; above
 100,000 usable rows it fits a seeded random sample. `proportion_test` is the pooled two-sample
 z-test with a Newcombe hybrid-score CI for the difference (counts, or a 0/1 outcome by group).

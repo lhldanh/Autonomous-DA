@@ -89,7 +89,7 @@ What happens in each phase (see [pipeline.md](pipeline.md) for the first-version
   `replan_blocked` is emitted. At most `max_replans` (2 by default) per policy
   ([planning.md](planning.md)).
 - **Report**: deterministic markdown from the plan tree and stored artifacts, then the level 3
-  audit. It makes no model call.
+  audit. With `synthesis` enabled, a model generates an additional [grounded answer](synthesis.md).
 - **Reflect**: with `reflect` on, one LLM call proposes candidate memories for human review
   ([reflect.md](reflect.md)).
 

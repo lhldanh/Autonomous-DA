@@ -33,8 +33,8 @@ the in-memory ledger does not implement it, so CLI and test behaviour is unchang
 
 ## Resume
 
-Investigator subgraphs are compiled with `checkpointer=False`, so a half-finished investigator
-cannot be continued; resume is made idempotent by step id instead:
+With `PIPELINE_INVESTIGATOR_RESUME=1`, each investigator has a separate checkpoint thread and can
+continue from its last saved node. By default, recovery uses the plan step ID and stored findings.
 
 1. Fan-out merges an investigator's private findings into the run ledger with `add_for_step`
    before it marks the step `done`.
