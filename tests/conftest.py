@@ -26,7 +26,7 @@ INDEX_HTML = """<!doctype html>
 
 
 def write_fake_dist(root: Path) -> Path:
-    """A built-console look-alike: index.html, hashed assets, and files that must never be served."""
+    """A built-console look-alike: index.html, hashed assets and files that must not be served."""
     (root / "assets" / "icons").mkdir(parents=True)
     (root / "index.html").write_text(INDEX_HTML)
     (root / "assets" / "index-abc12345.js").write_text("console.log('console');\n")
