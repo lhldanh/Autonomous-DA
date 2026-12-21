@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 260 54" preserveAspectRatio="none">
+  <defs>
+    <linearGradient id="bars" x2="0" y2="1">
+      <stop stop-color="#9571ff" stop-opacity=".82"/><stop offset="1" stop-color="#ac8aff" stop-opacity=".24"/>
+    </linearGradient>
+  </defs>
+  <g stroke="url(#bars)" stroke-width="10" stroke-linecap="round">
+    <path d="M2 50v10M18 47v13M34 42v18M50 35v25M66 41v19M82 29v31M98 20v40M114 32v28M130 38v22M146 32v28M162 23v37M178 14v46M194 22v38M210 30v30M226 20v40M242 12v48M258 7v53"/>
+  </g>
+</svg>

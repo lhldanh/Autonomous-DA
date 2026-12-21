@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 260 54" preserveAspectRatio="none">
+  <defs>
+    <linearGradient id="wash" x2="0" y2="1">
+      <stop stop-color="#598bff" stop-opacity=".32"/><stop offset="1" stop-color="#598bff" stop-opacity=".03"/>
+    </linearGradient>
+    <path id="trend" d="M-2 39 Q12 38 22 32 T45 32 T72 28 T97 26 T124 22 T151 19 T180 16 T208 12 T233 10 T262 4"/>
+  </defs>
+  <path d="M-2 39 Q12 38 22 32 T45 32 T72 28 T97 26 T124 22 T151 19 T180 16 T208 12 T233 10 T262 4 V55H-2Z" fill="url(#wash)"/>
+  <use href="#trend" stroke="#608bff" stroke-width="2" fill="none"/>
+</svg>

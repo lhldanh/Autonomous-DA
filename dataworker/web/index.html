@@ -8,7 +8,7 @@
   <meta name="site-kind" content="software">
   <title>DataWorker run console</title>
   <meta name="description" content="Start an analysis run, watch the agent work and read its report.">
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%231f6b3a'/%3E%3Cpath d='M9 21l5-6 4 4 5-8' fill='none' stroke='white' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+  <link rel="icon" href="assets/mark.svg">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400..700&family=Geist+Mono:wght@400..500&display=swap" rel="stylesheet">
@@ -19,23 +19,42 @@
   <div class="shell">
     <aside class="side" aria-label="Console navigation">
       <a class="brand" href="#/" aria-label="DataWorker, new run">
-        <span class="mark" aria-hidden="true"></span>
-        <span class="brand__text"><b>DataWorker</b><small>Run console</small></span>
+        <img src="assets/mark.svg" alt="" width="32" height="32">
+        <b>DataWorker</b>
       </a>
       <nav class="side__nav" aria-label="Primary">
-        <a class="nav-item" href="#/" data-nav="new"><span data-ic="play"></span><span>New run</span></a>
-        <a class="nav-item" href="#/runs" data-nav="runs"><span data-ic="list-checks"></span><span>Runs</span></a>
+        <a class="nav-item" href="#/" data-nav="new"><span data-ic="plus"></span><span>New run</span></a>
+        <a class="nav-item" href="#/runs" data-nav="runs"><span data-ic="history"></span><span>Run history</span></a>
       </nav>
       <section class="side__recent" aria-labelledby="recent-h">
-        <h2 id="recent-h" class="label">Recent</h2>
+        <h2 id="recent-h" class="label">Recent runs</h2>
         <ul id="recent" class="recent"></ul>
       </section>
       <div class="side__foot">
+        <button class="nav-item" id="guide"><span data-ic="book"></span><span>Quick guide</span></button>
         <div id="conn" class="conn" role="status" aria-live="polite"></div>
       </div>
     </aside>
-    <main id="main" class="main" tabindex="-1"></main>
+    <div class="workspace">
+      <header class="bar">
+        <button type="button" class="tool" id="sidebar" aria-label="Toggle sidebar" aria-expanded="true" title="Toggle sidebar"><span data-ic="panel"></span></button>
+        <div class="crumb"><a href="#/">Workspace</a><span data-ic="right"></span><b id="view"></b></div>
+        <span id="demo" hidden><span data-ic="flask-conical"></span>Demo mode</span>
+        <button type="button" class="tool" id="theme"></button>
+      </header>
+      <main id="main" class="main" tabindex="-1"></main>
+    </div>
   </div>
+  <dialog aria-labelledby="guide-title" id="guide-dialog">
+    <form method="dialog"><button class="tool" aria-label="Close guide"><span data-ic="x"></span></button></form>
+    <h2 id="guide-title">Quick guide</h2>
+    <h3>Ask a question</h3>
+    <p>Include a metric and a time range. Pick an example to edit it, then press Ctrl or ⌘ + Enter to start a run.</p>
+    <h3>Follow the analysis</h3>
+    <p>Check Activity for progress and questions. Turn on auto-answer before starting to accept suggested answers automatically. Open Trace to see individual agents at work.</p>
+    <h3>Check the results</h3>
+    <p>Open Report and select a citation to inspect the data and SQL behind it. Return to earlier runs from Run history.</p>
+  </dialog>
   <script type="module" src="app.js"></script>
   <noscript><p class="noscript">The run console needs JavaScript.</p></noscript>
 </body>

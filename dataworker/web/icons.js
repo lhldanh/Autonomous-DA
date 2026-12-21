@@ -1,5 +1,16 @@
 // Interface glyphs: lucide ("tree" is drawn locally) (ISC) via taste-skill icons.mjs; see assets/icons/icons-credits.json.
 const P = {
+  "plus": '<path d="M5 12h14M12 5v14"/>',
+  "history": '<path d="M3 11a9 9 0 1 1 2 7M3 4v7h7m2-4v5l3 2"/>',
+  "book": '<path d="M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14"/>',
+  "panel": '<rect x="2" y="4" width="20" height="16" rx="3"/><path d="M9 4v16"/>',
+  "right": '<path d="m9 6 6 6-6 6"/>',
+  "moon": '<path d="M20.8 13A9 9 0 1 1 11 3.2 7.5 7.5 0 0 0 20.8 13Z"/>',
+  "sun": '<circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/>',
+  "arrow": '<path d="M4 12h16m-7-7 7 7-7 7"/>',
+  "diagonal": '<path d="M6 18 18 6M6 6h12v12"/>',
+  "refresh": '<path d="M20 4v6h-6M4 20v-6h6M4.5 9a8 8 0 0 1 15.3 1m-15.6 4a8 8 0 0 0 15.3 1"/>',
+  "server": '<rect x="3" y="3" width="18" height="7" rx="2"/><rect x="3" y="14" width="18" height="7" rx="2"/><path d="M7 6.5h.1M7 17.5h.1"/>',
   "check": "<path d=\"M20 6L9 17l-5-5\"/>",
   "chevron-down": "<path d=\"m6 9l6 6l6-6\"/>",
   "circle-alert": "<g><circle cx=\"12\" cy=\"12\" r=\"10\"/><path d=\"M12 8v4m0 4h.01\"/></g>",

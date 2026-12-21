@@ -1,6 +1,7 @@
 // Run console: one shell, three views (composer, run, runs list). All text goes through
 // textContent; the only innerHTML is the static icon table in icons.js.
 import { createClient } from "./api.js";
+import { dataWave } from "./wave.js";
 import { icon } from "./icons.js";
 import {
   PHASES, TERMINAL, PAUSED, newState, applyEvent, phaseStates, fmtDuration, fmtNumber, fmtTokens,
@@ -125,16 +126,16 @@ function renderRecent() {
   const list = store.all().slice(0, 6);
   ul.replaceChildren(...(list.length ? list.map((r) => h("li", {}, h("a", { href: `#/run/${encodeURIComponent(r.id)}`, class: "recent__item", title: r.objective },
     h("i", { class: `dot dot--${(RUN_STATUS[r.status] ?? ["plain"])[0]}`, "aria-hidden": "true" }),
-    h("span", { text: clip(r.objective, 60) })))) : [h("li", { class: "recent__empty", text: "No runs yet." })]));
+    h("span", { text: clip(r.objective, 60) })))) : [h("li", { class: "recent__empty", text: "No runs yet" })]));
 }
 
 function setConn(state) {
   const el = $("#conn");
   const label = { live: "Live", polling: "Polling", reconnecting: "Reconnecting", disconnected: "Disconnected", idle: "Idle" }[state] ?? state;
-  const kind = MOCK ? "Mock backend" : client.label.replace(/^https?:\/\//, "");
+  const kind = MOCK ? "Demo workspace" : client.label.replace(/^https?:\/\//, "");
   el.replaceChildren(
-    h("i", { class: `dot dot--${state === "live" ? "ok" : state === "idle" ? "plain" : state === "disconnected" ? "error" : "retry"}`, "aria-hidden": "true" }),
-    h("span", { class: "conn__text" }, h("b", { text: kind }), h("small", { text: MOCK ? `Scripted sample data · ${label}` : label })),
+    h("span", { class: "conn__icon" }, ic("server", 18), h("i", { class: `dot dot--${state === "live" ? "ok" : state === "idle" ? "plain" : state === "disconnected" ? "error" : "retry"}`, "aria-hidden": "true" })),
+    h("span", { class: "conn__text" }, h("b", { text: kind }), h("small", { text: MOCK ? `Sample data · ${label}` : label })),
   );
 }
 
@@ -158,18 +159,39 @@ function route() {
     $('[data-nav="new"]').setAttribute("aria-current", "page");
     viewComposer();
   }
+  $("#view").textContent = parts[0] === "run" && parts[1] ? "Run details" : parts[0] === "runs" ? "Run history" : "New run";
   main.focus({ preventScroll: true });
 }
 
 // ---------- composer ----------
 
 const EXAMPLES = [
-  "What was the total revenue in 2017?",
-  "Do orders delivered later than estimated get lower review scores?",
-  "Which product categories had the highest revenue in 2017?",
-  "Which order statuses are most common?",
-  "How did monthly order volume develop in 2017, and which categories drove it?",
+  { title: "Revenue", chart: "trend", question: "What was the total revenue in 2017?" },
+  { title: "Order volume", chart: "bars", question: "How did monthly order volume change in 2017?" },
+  { title: "Delivery impact", chart: "curves", question: "Do late deliveries lead to lower review scores?" },
+  { title: "Top categories", chart: "bars", question: "Which product categories had the highest revenue in 2017?" },
+  { title: "Order status", chart: "curves", question: "Which order statuses are most common?" },
+  { title: "Growth drivers", chart: "trend", question: "Which categories drove monthly order growth in 2017?" },
 ];
+
+function suggestions(ta) {
+  const grid = h("div", { class: "examples__grid", "aria-live": "polite" });
+  let start = 0;
+  function showExamples() {
+    grid.replaceChildren(...EXAMPLES.slice(start, start + 3).map(({ title, chart, question }) =>
+      h("button", { type: "button", class: `example example--${chart}`, onclick: () => {
+        ta.value = question;
+        ta.dispatchEvent(new Event("input"));
+        ta.focus();
+      } }, h("span", { class: "example__title" }, title, ic("diagonal", 16)), question)));
+    start = (start + 3) % EXAMPLES.length;
+  }
+  showExamples();
+  return h("section", { class: "section examples", "aria-labelledby": "examples-h" },
+    h("div", { class: "section__head" }, h("h2", { id: "examples-h", text: "Try an example" }),
+      h("button", { class: "btn btn--ghost", type: "button", onclick: showExamples }, ic("refresh", 14), "More examples")),
+    grid);
+}
 
 // Data source picker: the built-in dataset or an uploaded file. Hidden when the server has the
 // feature off (404) or on a mock backend; asks for the token when the server wants one (403).
@@ -177,17 +199,18 @@ function sourcePicker(onChange) {
   const ds = client.datasources;
   const root = h("section", { class: "source", "aria-labelledby": "source-h", hidden: true });
   if (!ds) return { root, value: () => null };
-  const select = h("select", { id: "source-select", class: "field field--select", "aria-label": "Data source" });
+  const select = h("select", { id: "source-select", class: "field field--select", "aria-label": "Data source" },
+    h("option", { value: "", text: "Olist dataset" }));
   const info = h("div", { class: "source__tables muted small", "aria-live": "polite" });
   const msg = h("p", { class: "form-error", role: "alert", hidden: true });
-  const file = h("input", { type: "file", id: "source-file", class: "sr-only", accept: ".sqlite,.sqlite3,.db,.csv,.tsv,.xlsx" });
-  const del = h("button", { type: "button", class: "btn btn--ghost", text: "Remove" });
+  const file = h("input", { type: "file", id: "source-file", hidden: true, accept: ".sqlite,.sqlite3,.db,.csv,.tsv,.xlsx" });
+  const del = h("button", { hidden: true, type: "button", class: "btn btn--ghost", text: "Remove" });
   const token = h("input", { type: "password", class: "field", placeholder: "Data source token", autocomplete: "off", "aria-label": "Data source token" });
   const tokenRow = h("form", { class: "source__token", hidden: true }, token, h("button", { class: "btn btn--secondary btn--sm", type: "submit", text: "Unlock" }));
   let sources = [];
   const fail = (ex) => { msg.hidden = false; msg.textContent = ex.message; };
   const draw = (selected = select.value) => {
-    select.replaceChildren(h("option", { value: "", text: "Built-in dataset (Olist)" }),
+    select.replaceChildren(h("option", { value: "", text: "Olist dataset" }),
       ...sources.map((s) => h("option", { value: s.id, text: `${s.name} (${s.tables.length} table${s.tables.length === 1 ? "" : "s"})` })));
     select.value = sources.some((s) => s.id === selected) ? selected : "";
     const cur = sources.find((s) => s.id === select.value);
@@ -196,13 +219,26 @@ function sourcePicker(onChange) {
     onChange(cur ?? null);
   };
   const load = async () => {
-    try { sources = await ds.list(); tokenRow.hidden = true; root.hidden = false; draw(); }
+    try {
+      sources = await ds.list();
+      tokenRow.hidden = true;
+      root.hidden = false;
+      select.disabled = upload.disabled = false;
+      msg.hidden = true;
+      draw();
+    }
     catch (ex) {
-      if (ex.status === 403) { root.hidden = false; tokenRow.hidden = false; select.disabled = true; msg.hidden = true; }
+      if (ex.status === 403) {
+        root.hidden = false;
+        select.disabled = true;
+        upload.disabled = true;
+        if (!tokenRow.hidden) fail(ex);
+        tokenRow.hidden = false;
+      }
       else if (ex.status !== 404) { root.hidden = false; fail(ex); }
     }
   };
-  tokenRow.addEventListener("submit", (e) => { e.preventDefault(); ds.setToken(token.value.trim()); select.disabled = false; load(); });
+  tokenRow.addEventListener("submit", (e) => { e.preventDefault(); e.stopPropagation(); ds.setToken(token.value.trim()); load(); });
   select.addEventListener("change", () => draw());
   file.addEventListener("change", async () => {
     const f = file.files?.[0]; file.value = "";
@@ -215,11 +251,12 @@ function sourcePicker(onChange) {
     const id = select.value; if (!id) return;
     try { await ds.remove(id); sources = sources.filter((s) => s.id !== id); draw(""); } catch (ex) { fail(ex); }
   });
-  const upload = h("button", { type: "button", class: "btn btn--secondary btn--sm", onclick: () => file.click() }, h("span", { text: "Upload file" }), ic("upload", 16));
+  const upload = h("button", { type: "button", class: "btn btn--ghost", title: "Upload SQLite, CSV, TSV or Excel data", onclick: () => file.click() }, ic("upload", 16), "Upload file");
   root.append(
     h("div", { class: "source__row" },
-      h("label", { id: "source-h", class: "label", for: "source-select", text: "Data source" }), select, upload, del, file),
-    h("p", { class: "muted small", text: "Upload a .sqlite/.db, .csv or .xlsx file. It is read as data only; SQL scripts are refused and nothing in the file is executed." }),
+      h("label", { id: "source-h", for: "source-select" }, ic("database", 16),
+        h("span", { class: "sr-only", text: "Data source" }), select, ic("chevron-down", 14)),
+      upload, del, file),
     info, tokenRow, msg);
   load();
   return { root, value: () => select.value || null };
@@ -227,16 +264,17 @@ function sourcePicker(onChange) {
 
 function viewComposer() {
   document.title = "New run · DataWorker";
-  let chips = null;
-  const picker = sourcePicker((src) => {
-    if (chips) chips.hidden = Boolean(src); // the example questions are about the built-in dataset
-  });
-  const ta = h("textarea", { id: "objective", class: "field field--area", rows: "4", maxlength: "2000", placeholder: "Ask a question about the data, for example: Which sellers have the slowest deliveries?", "aria-describedby": "objective-hint", required: true });
+  const ta = h("textarea", { id: "objective", class: "field field--area", rows: "3", maxlength: "2000", placeholder: "Ask a question about your data…", "aria-describedby": "objective-hint", required: true });
+  const examples = suggestions(ta);
+  const picker = sourcePicker((src) => { examples.hidden = Boolean(src); });
+  const source = h("div", { class: "composer__source" }, picker.root,
+    h("span", { class: "dataset" }, ic("database", 16), MOCK ? "Sample dataset" : "Default dataset"));
   const auto = h("input", { type: "checkbox", id: "opt-auto", role: "switch" });
   const err = h("p", { class: "form-error", role: "alert", hidden: true });
-  const go = h("button", { type: "submit", class: "btn btn--primary" }, h("span", { text: "Start run" }), ic("play", 16));
+  const go = h("button", { type: "submit", form: "run-form", class: "btn btn--primary" }, h("span", { text: "Start run" }), ic("arrow", 17));
   const submit = async (e) => {
     e.preventDefault();
+    if (go.disabled) return;
     const objective = ta.value.trim();
     if (!objective) { err.hidden = false; err.textContent = "Write a question first."; ta.focus(); return; }
     err.hidden = true; go.disabled = true; go.setAttribute("aria-busy", "true");
@@ -250,29 +288,30 @@ function viewComposer() {
     }
   };
   ta.addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) submit(e); });
+  ta.addEventListener("input", () => { err.hidden = true; });
   const recent = store.all().slice(0, 3);
+  const shortcut = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘" : "Ctrl";
   main.replaceChildren(h("div", { class: "page page--compose" },
-    MOCK ? h("div", { class: "banner banner--info", role: "note" }, ic("flask-conical", 16), h("p", {}, h("b", { text: "Mock backend. " }), "Scripted sample runs in this tab. Nothing is sent to a server and the numbers are not real data.")) : null,
-    h("header", { class: "hero" },
-      h("p", { class: "label", text: "Autonomous data analyst" }),
-      h("h1", { text: "What do you want to find out?" }),
-      h("p", { class: "lead", text: "DataWorker plans the analysis, runs read-only SQL, checks its own numbers and writes a report you can trace step by step." })),
-    h("form", { class: "card composer", onsubmit: submit, novalidate: true },
-      h("label", { class: "sr-only", for: "objective", text: "Objective" }), ta,
-      h("p", { id: "objective-hint", class: "muted small", text: "Press Ctrl or Cmd + Enter to start. A run spends model tokens." }),
-      picker.root,
-      (chips = h("div", { class: "chips", role: "group", "aria-label": "Example questions" },
-        EXAMPLES.map((t) => h("button", { type: "button", class: "chip-btn", text: t, onclick: () => { ta.value = t; ta.focus(); } })))),
-      h("div", { class: "composer__foot" },
-        h("label", { class: "switch", for: "opt-auto" }, auto, h("i", { class: "switch__ui", "aria-hidden": "true" }),
-          h("span", {}, h("b", { text: "Auto-answer clarifications" }), h("small", { text: "When the run asks, this page replies with the suggested option for you." }))),
+    h("header", { class: "hero" }, dataWave(),
+      h("h1", { text: "What would you like to analyze?" }),
+      h("p", { class: "lead", text: "Ask a question and get a report with the results and the SQL behind them." })),
+    h("div", { class: "composer" },
+      h("form", { id: "run-form", onsubmit: submit, novalidate: true },
+        h("label", { class: "sr-only", for: "objective", text: "Objective" }), ta),
+      h("div", { class: "composer__foot" }, source,
+        h("label", { class: "switch", for: "opt-auto", title: "Automatically accept the suggested answer when DataWorker asks for clarification." },
+          auto, h("i", { class: "switch__ui", "aria-hidden": "true" }), "Auto-answer",
+          h("span", { class: "sr-only", text: " clarifications with the suggested option" })),
         go),
       err),
+    h("div", { class: "composer__hint", id: "objective-hint" },
+      h("span", {}, ic(MOCK ? "flask-conical" : "shield-check", 14),
+        MOCK ? "Scripted examples only. Nothing is sent to a server." : "Read-only SQL. Runs use model tokens."),
+      h("span", {}, h("kbd", { text: shortcut }), h("kbd", { text: "Enter" }), "to start")),
+    examples,
     recent.length ? h("section", { "aria-labelledby": "rc-h", class: "section" },
       h("div", { class: "section__head" }, h("h2", { id: "rc-h", text: "Recent runs" }), h("a", { class: "link", href: "#/runs", text: "All runs" })),
       runList(recent)) : null));
-  hydrateIcons(main);
-  ta.focus({ preventScroll: true });
 }
 
 function runList(list) {
@@ -287,7 +326,7 @@ function viewRuns() {
   document.title = "Runs · DataWorker";
   const list = store.all();
   main.replaceChildren(h("div", { class: "page" },
-    h("header", { class: "page__head" }, h("h1", { text: "Runs" }),
+    h("header", { class: "page__head" }, h("h1", { text: "Run history" }),
       list.length ? h("button", { type: "button", class: "btn btn--secondary btn--sm", text: "Clear list", onclick: () => { store.clear(); viewRuns(); } }) : null),
     list.length ? runList(list) : emptyState("No runs yet", MOCK ? "Runs you start in this tab show up here until you reload." : "Runs you start from this browser show up here.", h("a", { class: "btn btn--primary", href: "#/" }, "New run")),
     list.length ? h("p", { class: "muted small", text: MOCK ? "Mock runs are kept in memory only." : "Stored in this browser only (localStorage). Open one to reload it from the API." }) : null));
@@ -536,7 +575,8 @@ function viewRun(id) {
   }
 
   function renderClarification() {
-    const qs = paused() ? clarification() : null;
+    // The checkpoint can arrive before the API is ready to accept an answer.
+    const qs = PAUSED.includes(S.status) ? clarification() : null;
     if (!qs) { ui.clar.replaceChildren(); ui.clar.dataset.sig = ""; return; }
     if (S.auto && !S.autoSent && !S.answering && qs.every((qn) => qn.default)) { S.autoSent = true; sendAnswer(composeAnswer(qs, {})); return; }
     const sig = JSON.stringify(qs) + S.answering + S.answerError;
@@ -806,7 +846,8 @@ function viewRun(id) {
         h("dl", { class: "stats" },
           stat("SQL queries", String(S.st.sqlCount)), stat("Model calls", String(S.st.llmCalls)),
           stat("Tokens", fmtNumber(S.st.tokens.in + S.st.tokens.out)), stat("Elapsed", elapsed() || "n/a"),
-          ...budgets.filter(([k]) => !/token/i.test(k)).slice(0, 4).map(([k, v]) => stat(k.replace(/_/g, " "), typeof v === "number" ? fmtNumber(v) : String(v)))),
+          ...budgets.filter(([k]) => !/token|^elapsed_s$/i.test(k)).slice(0, 4).map(([k, v]) =>
+            stat(k === "retries_total" ? "Retries" : k[0].toUpperCase() + k.slice(1).replace(/_/g, " "), typeof v === "number" ? fmtNumber(v) : String(v)))),
         h("article", { class: "card report__body" }, md),
         chartsView(),
         h("section", { class: "section", "aria-labelledby": "art-h" },
@@ -933,13 +974,37 @@ function skeleton() {
 
 // ---------- boot ----------
 
+const theme = $("#theme");
+const systemDark = matchMedia("(prefers-color-scheme: dark)");
+function updateTheme(mode) {
+  try { mode ??= localStorage.getItem("dw.theme"); } catch { /* storage blocked */ }
+  const dark = mode ? mode === "dark" : systemDark.matches;
+  document.documentElement.dataset.theme = dark ? "dark" : "light";
+  theme.replaceChildren(ic(dark ? "sun" : "moon", 18));
+  theme.title = dark ? "Use light mode" : "Use dark mode";
+  theme.setAttribute("aria-label", theme.title);
+}
+theme.onclick = () => {
+  const mode = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+  try { localStorage.setItem("dw.theme", mode); } catch { /* storage blocked */ }
+  updateTheme(mode);
+};
+updateTheme();
+systemDark.addEventListener("change", () => updateTheme());
+$("#guide").onclick = () => $("#guide-dialog").showModal();
+$("#sidebar").onclick = () => {
+  const closed = $(".shell").classList.toggle("compact");
+  $("#sidebar").setAttribute("aria-expanded", String(!closed));
+  window.dispatchEvent(new Event("resize"));
+};
+$("#demo").hidden = !MOCK;
 window.addEventListener("hashchange", route);
 renderRecent();
 hydrateIcons();
 // Mock only: `?mock=1&seed=late|revenue` starts that scripted run on load, handy for demos.
 const seed = MOCK ? q.get("seed") : null;
 if (seed && !location.hash) {
-  const objective = seed === "revenue" ? EXAMPLES[0] : seed === "fanout" ? EXAMPLES[4] : EXAMPLES[1];
+  const objective = EXAMPLES[seed === "revenue" ? 0 : seed === "fanout" ? 1 : 2].question;
   client.createRun(objective).then(({ run_id: id }) => {
     store.upsert({ id, objective, ts: Date.now(), status: "running", auto: q.get("auto") === "1" });
     location.hash = `#/run/${encodeURIComponent(id)}`;
