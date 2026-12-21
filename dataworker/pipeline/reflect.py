@@ -34,8 +34,10 @@ from dataworker.memory.reflect import (
     RepairFact,
     VerificationFact,
 )
+from dataworker.memory.signals import SignalFacts
 from dataworker.orchestrator import GraphState, Node, NodeResult
 from dataworker.pipeline.events import emit
+from dataworker.pipeline.memory import collect_signal_facts
 from dataworker.pipeline.nodes import PipelineParts
 from dataworker.planning import PlanRepository
 
@@ -148,27 +150,51 @@ def collect_reflect_input(
     dataset_hash: str | None = None,
 ) -> ReflectInput:
     events = sink.list_events(run_id)
+    found = ledger.list(run_id)
     findings = tuple(
         FindingFact(
             id=f.id,
             claim=f.claim,
             evidence_artifact_ids=tuple(f.evidence_artifact_ids),
             caveat=f.caveat,
+            step_id=f.step_id,
+            status=f.status,
+            memory_suggestions=tuple(f.memory_suggestions),
         )
-        for f in ledger.list(run_id)
+        for f in found
     )
+    verifications = _verifications(events)
+    verified = {
+        v.finding_id: v.severity != "fail" and not v.critic_unsupported for v in verifications
+    }
     return ReflectInput(
         run_id=run_id,
         workspace_id=workspace_id,
         objective=state.objective,
         plan_outcome=_plan_outcome(state, repo, run_id),
         findings=findings,
-        verifications=_verifications(events),
+        verifications=verifications,
         repairs=_repairs(events),
         clarifications=_clarifications(sink, run_id),
         errors=tuple(state.errors[-_MAX_ERRORS:]),
         dataset_hash=dataset_hash,
+        signals=_signals(state, events, found, repo, run_id, verified),
     )
+
+
+def _signals(
+    state: GraphState,
+    events: list[Any],
+    found: list[Any],
+    repo: PlanRepository,
+    run_id: str,
+    verified: dict[str, bool],
+) -> SignalFacts:
+    """Facts of the newer run signals; empty (and Reflect unchanged) when there are none."""
+    try:
+        return collect_signal_facts(state, events, found, repo.get_current(run_id), verified)
+    except Exception:  # an aid: never lose the rest of the reflection
+        return SignalFacts()
 
 
 class RunEvidenceChecker:

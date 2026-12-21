@@ -249,3 +249,20 @@ def test_normalized_sql_revalidates_and_is_idempotent() -> None:
     second = validate_sql(first.normalized_sql, CATALOG, enforce_limit=10)
     assert second.normalized_sql == first.normalized_sql
     assert not second.limit_added_or_lowered
+
+
+@pytest.mark.parametrize(
+    ("sql", "code"),
+    [
+        ("SHOW TABLES", IssueCode.NOT_SELECT),
+        ("DESCRIBE orders", IssueCode.NOT_SELECT),
+        ("SELECT * FROM information_schema.tables", IssueCode.QUALIFIED_TABLE),
+        ("SELECT * FROM product_category_name_translation", IssueCode.UNKNOWN_TABLE),
+    ],
+)
+def test_rejections_name_the_tables_and_describe_schema(sql: str, code: IssueCode) -> None:
+    res = validate_sql(sql, CATALOG)
+    assert not res.ok and res.errors[0].code is code
+    text = res.error_text()
+    assert "customers" in text and "orders" in text, text
+    assert "describe_schema" in text or code is IssueCode.UNKNOWN_TABLE, text

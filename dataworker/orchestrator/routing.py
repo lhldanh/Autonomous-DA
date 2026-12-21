@@ -53,6 +53,9 @@ def decide_next(phase: Phase, state: GraphState, tracker: BudgetTracker) -> Deci
     if phase is Phase.PLAN:
         return _go(phase, Phase.EXECUTE, usage, None, rounds)
     if phase is Phase.EXECUTE:
+        if state.needs_clarification and rounds < tracker.config.max_clarifications:
+            # the orchestrator asked the user something: pause, then run Execute again
+            return _go(phase, Phase.EXECUTE, usage, None, rounds + 1)
         return _go(phase, Phase.VERIFY, usage, None, rounds)
 
     # VERIFY

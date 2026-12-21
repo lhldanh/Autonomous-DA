@@ -1,0 +1,149 @@
+# Self-hosted Langfuse v3 for local trace inspection (ADA-351). Opt-in overlay; combine with the main file:
+#   docker compose -f infra/compose.yaml -f infra/compose.langfuse.yaml up -d --build
+# UI: http://localhost:${LANGFUSE_PORT:-3000}  (sign in with the LANGFUSE_INIT_USER_* values below)
+#
+# Every credential in this file is a fake local-dev default (no real secrets). Override each one
+# with an env var or an --env-file for anything reachable from outside your machine. Ports are
+# bound to 127.0.0.1; Langfuse's own Postgres, ClickHouse, Redis and S3 are not published, so they
+# cannot clash with infra/compose.yaml (Postgres 5433, API 7860) or the S3 overlay (8333).
+# The blob store is SeaweedFS (as in compose.s3.yaml): MinIO no longer publishes public images.
+x-langfuse-env: &langfuse-env
+  DATABASE_URL: postgresql://langfuse:${LANGFUSE_DB_PASSWORD:-langfuse-local-dev}@langfuse-postgres:5432/langfuse
+  SALT: ${LANGFUSE_SALT:-local-dev-salt-not-a-secret}
+  # 64 hex chars (256 bit). This all-zero value is for local dev only.
+  ENCRYPTION_KEY: ${LANGFUSE_ENCRYPTION_KEY:-0000000000000000000000000000000000000000000000000000000000000000}
+  TELEMETRY_ENABLED: "false"
+  LANGFUSE_ENABLE_EXPERIMENTAL_FEATURES: "false"
+  CLICKHOUSE_MIGRATION_URL: clickhouse://langfuse-clickhouse:9000
+  CLICKHOUSE_URL: http://langfuse-clickhouse:8123
+  CLICKHOUSE_USER: clickhouse
+  CLICKHOUSE_PASSWORD: ${LANGFUSE_CLICKHOUSE_PASSWORD:-clickhouse-local-dev}
+  CLICKHOUSE_CLUSTER_ENABLED: "false"
+  REDIS_HOST: langfuse-redis
+  REDIS_PORT: "6379"
+  REDIS_AUTH: ${LANGFUSE_REDIS_PASSWORD:-redis-local-dev}
+  LANGFUSE_S3_EVENT_UPLOAD_BUCKET: langfuse
+  LANGFUSE_S3_EVENT_UPLOAD_REGION: us-east-1
+  LANGFUSE_S3_EVENT_UPLOAD_ENDPOINT: http://langfuse-s3:8333
+  LANGFUSE_S3_EVENT_UPLOAD_ACCESS_KEY_ID: ${LANGFUSE_S3_ACCESS_KEY:-langfuse-local-dev}
+  LANGFUSE_S3_EVENT_UPLOAD_SECRET_ACCESS_KEY: ${LANGFUSE_S3_SECRET_KEY:-langfuse-local-dev-secret}
+  LANGFUSE_S3_EVENT_UPLOAD_FORCE_PATH_STYLE: "true"
+  LANGFUSE_S3_EVENT_UPLOAD_PREFIX: events/
+services:
+  langfuse-web:
+    image: langfuse/langfuse:3.227.1
+    environment:
+      <<: *langfuse-env
+      NEXTAUTH_URL: http://localhost:${LANGFUSE_PORT:-3000}
+      NEXTAUTH_SECRET: ${LANGFUSE_NEXTAUTH_SECRET:-local-dev-nextauth-secret}
+      # headless init: one org, project and user, so a run can be traced with no clicking
+      LANGFUSE_INIT_ORG_ID: dataworker-local
+      LANGFUSE_INIT_ORG_NAME: DataWorker local
+      LANGFUSE_INIT_PROJECT_ID: ${LANGFUSE_PROJECT_ID:-dataworker-local}
+      LANGFUSE_INIT_PROJECT_NAME: DataWorker
+      LANGFUSE_INIT_PROJECT_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:-pk-lf-local-dev}
+      LANGFUSE_INIT_PROJECT_SECRET_KEY: ${LANGFUSE_SECRET_KEY:-sk-lf-local-dev}
+      LANGFUSE_INIT_USER_EMAIL: ${LANGFUSE_INIT_USER_EMAIL:-dev@dataworker.local}
+      LANGFUSE_INIT_USER_NAME: Local Dev
+      LANGFUSE_INIT_USER_PASSWORD: ${LANGFUSE_INIT_USER_PASSWORD:-local-dev-only-change-me}
+    ports:
+      - "127.0.0.1:${LANGFUSE_PORT:-3000}:3000"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1:3000/api/public/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 30s
+    depends_on: &langfuse-deps
+      langfuse-postgres:
+        condition: service_healthy
+      langfuse-clickhouse:
+        condition: service_healthy
+      langfuse-redis:
+        condition: service_healthy
+      langfuse-s3-init:
+        condition: service_completed_successfully
+  langfuse-worker:
+    image: langfuse/langfuse-worker:3.227.1
+    environment: *langfuse-env
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1:3030/api/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 30s
+    depends_on: *langfuse-deps
+  langfuse-postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: langfuse
+      POSTGRES_PASSWORD: ${LANGFUSE_DB_PASSWORD:-langfuse-local-dev}
+      POSTGRES_DB: langfuse
+    volumes:
+      - langfuse_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U langfuse"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+  langfuse-clickhouse:
+    image: clickhouse/clickhouse-server:26.3.79-alpine
+    user: "101:101"
+    environment:
+      CLICKHOUSE_DB: default
+      CLICKHOUSE_USER: clickhouse
+      CLICKHOUSE_PASSWORD: ${LANGFUSE_CLICKHOUSE_PASSWORD:-clickhouse-local-dev}
+    volumes:
+      - langfuse_clickhouse_data:/var/lib/clickhouse
+      - langfuse_clickhouse_logs:/var/log/clickhouse-server
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1:8123/ping || exit 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+  langfuse-redis:
+    image: redis:8.6.10-alpine
+    command: ["sh", "-c", "exec redis-server --requirepass \"$$REDIS_AUTH\" --maxmemory-policy noeviction"]
+    environment:
+      REDIS_AUTH: ${LANGFUSE_REDIS_PASSWORD:-redis-local-dev}
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -a \"$$REDIS_AUTH\" --no-auth-warning ping | grep -q PONG"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+  langfuse-s3:
+    image: chrislusf/seaweedfs:4.58
+    command: server -s3 -dir=/data
+    volumes:
+      - langfuse_s3data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1:8333/ || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+  # one-shot: Langfuse does not create its bucket, so make it (idempotent)
+  langfuse-s3-init:
+    image: chrislusf/seaweedfs:4.58
+    entrypoint: ["sh", "-c", "echo 's3.bucket.create -name langfuse' | weed shell -master=langfuse-s3:9333"]
+    restart: "no"
+    depends_on:
+      langfuse-s3:
+        condition: service_healthy
+  # wire the API to export its spans to Langfuse (dataworker.observability.tracing)
+  api:
+    environment:
+      OTEL_ENABLED: "1"
+      LANGFUSE_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:-pk-lf-local-dev}
+      LANGFUSE_SECRET_KEY: ${LANGFUSE_SECRET_KEY:-sk-lf-local-dev}
+      # the exporter reaches Langfuse by service name; the browser link uses the published port
+      LANGFUSE_OTEL_BASE_URL: http://langfuse-web:3000
+      LANGFUSE_BASE_URL: http://localhost:${LANGFUSE_PORT:-3000}
+      LANGFUSE_PROJECT_ID: ${LANGFUSE_PROJECT_ID:-dataworker-local}
+    depends_on:
+      langfuse-web:
+        condition: service_healthy
+volumes:
+  langfuse_pgdata:
+  langfuse_clickhouse_data:
+  langfuse_clickhouse_logs:
+  langfuse_s3data:

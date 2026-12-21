@@ -60,6 +60,8 @@ from dataworker.catalog.relationships import (
     Relationships,
     discover_relationships,
 )
+from dataworker.retrieval.hybrid import reciprocal_rank_fusion
+from dataworker.retrieval.schema import SchemaVectorRanker
 from dataworker.sql.catalog import SchemaCatalog
 from dataworker.text2sql.linking import (
     DEFAULT_SYNONYMS,
@@ -821,8 +823,10 @@ class SchemaLinkerV2:
         config: V2Config | None = None,
         synonyms: Mapping[str, str] | None = None,
         semantic: SemanticLayer | None = None,
+        hybrid: SchemaVectorRanker | None = None,
     ) -> None:
         self.index = index
+        self.hybrid = hybrid  # None: keyword evidence only, the default
         self.config = config or V2Config()
         self._synonyms = dict(GENERIC_SYNONYMS if synonyms is None else synonyms)
         self.semantic = semantic
@@ -852,6 +856,11 @@ class SchemaLinkerV2:
         seeds, scores, gains = self._select(plan, ev, cfg)
         self._forced = {}
         reasons: dict[str, str] = {}
+        if self.hybrid is not None:
+            for n in self._hybrid_tables(question, seeds, scores, cfg):
+                seeds.append(n)
+                gains[n] = 0.0
+                reasons[n] = "hybrid: vector similarity"
         if seeds or cfg.use_entities or cfg.use_metrics:
             extra = self._augment(question, plan, ev, seeds, scores, cfg)
             for n, why in extra.items():
@@ -877,6 +886,36 @@ class SchemaLinkerV2:
 
     def link_many(self, sub_questions: Sequence[str]) -> list[SchemaSlice]:
         return [self.link(q) for q in sub_questions]
+
+    def _hybrid_tables(
+        self, question: str, seeds: list[str], scores: dict[str, float], cfg: V2Config
+    ) -> list[str]:
+        """Tables the vector side adds to the keyword seeds: reciprocal-rank fusion of the
+        keyword ranking (seeds first, then every other table with evidence) and the vector
+        ranking; fused winners that are not seeds yet fill the seed slots left up to k_tables."""
+        assert self.hybrid is not None
+        idx = self.index
+        room = cfg.k_tables - len(seeds)
+        if room <= 0:
+            return []
+        docs = {
+            n: f"table {n}: {idx.table_desc[n]} columns: "
+            + ", ".join(c.name for c in idx.tables[n])
+            for n in idx.names
+        }
+        vector = self.hybrid.rank("table", docs, question)
+        if not vector:
+            return []
+        rest = sorted(
+            (n for n in idx.names if n not in seeds and scores.get(n, 0.0) > 0),
+            key=lambda n: (-scores[n], n),
+        )
+        c = self.hybrid.config
+        fused = reciprocal_rank_fusion(
+            [[*seeds, *rest], vector], k=c.rrf_k, weights=[c.keyword_weight, c.vector_weight]
+        )
+        top = [n for n, _s in fused[: cfg.k_tables]]
+        return [n for n in top if n not in seeds][:room]
 
     # -- config -----------------------------------------------------------------------------
 
@@ -1474,6 +1513,7 @@ def make_linker(
     config: LinkerConfig | V2Config | None = None,
     retriever_factory: RetrieverFactory | None = None,
     semantic: SemanticLayer | None = None,
+    hybrid: SchemaVectorRanker | None = None,
 ) -> SchemaLinker | SchemaLinkerV2:
     """``version="v1"`` -> the BM25 ``SchemaLinker``; ``"v2"`` -> :class:`SchemaLinkerV2`.
 
@@ -1490,7 +1530,7 @@ def make_linker(
     if version == "v1":
         if isinstance(config, V2Config):
             raise ValueError("a V2Config cannot configure the v1 linker")
-        return SchemaLinker(SchemaIndex(d, catalog), config, synonyms)
+        return SchemaLinker(SchemaIndex(d, catalog), config, synonyms, hybrid)
     if version != "v2":
         raise ValueError(f"unknown linker version: {version!r}")
     if isinstance(config, LinkerConfig):
@@ -1505,7 +1545,7 @@ def make_linker(
     )
     if semantic is None and descriptions is None:
         semantic = default_layer()  # the Olist metric registry; other schemas pass their own
-    return SchemaLinkerV2(index, config, synonyms, semantic)
+    return SchemaLinkerV2(index, config, synonyms, semantic, hybrid)
 
 
 __all__ = [

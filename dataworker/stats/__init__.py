@@ -1,5 +1,6 @@
 """Statistics as pure functions (standard library only; no scipy). See docs/stats-and-catalog.md."""
 
+from dataworker.stats import descriptive, models
 from dataworker.stats.association import (
     average_ranks,
     chi_square_independence,
@@ -8,10 +9,18 @@ from dataworker.stats.association import (
 )
 from dataworker.stats.compare import cohens_d, compare_groups, mann_whitney_u, welch_t_test
 from dataworker.stats.descriptive import bootstrap_ci, describe, detect_outliers
+from dataworker.stats.heterogeneity import (
+    MeanArms,
+    ProportionArms,
+    heterogeneity_test,
+    pool_effects,
+)
+from dataworker.stats.models import logistic_regression, two_proportion_z_test
 from dataworker.stats.multiple import (
     adjust_p_values,
     benjamini_hochberg,
     bonferroni,
+    holm,
     multiple_comparison_warning,
 )
 from dataworker.stats.results import (
@@ -20,12 +29,26 @@ from dataworker.stats.results import (
     CorrelationResult,
     DescriptiveResult,
     GroupComparison,
+    HeterogeneityResult,
+    LogisticResult,
+    LogisticTerm,
     MannWhitneyResult,
+    MeansSummaryResult,
     OutlierResult,
     PAdjustResult,
+    ProportionHomogeneityResult,
+    ProportionTestResult,
     RegressionResult,
+    StandardizedEffect,
     StatsError,
     WelchResult,
+)
+from dataworker.stats.summary import (
+    GroupSummary,
+    compare_means_summary,
+    proportions_homogeneity,
+    welch_anova,
+    welch_from_summary,
 )
 
 __all__ = [
@@ -34,10 +57,20 @@ __all__ = [
     "CorrelationResult",
     "DescriptiveResult",
     "GroupComparison",
+    "GroupSummary",
+    "HeterogeneityResult",
+    "LogisticResult",
+    "LogisticTerm",
     "MannWhitneyResult",
+    "MeanArms",
+    "MeansSummaryResult",
     "OutlierResult",
     "PAdjustResult",
+    "ProportionArms",
+    "ProportionHomogeneityResult",
+    "ProportionTestResult",
     "RegressionResult",
+    "StandardizedEffect",
     "StatsError",
     "WelchResult",
     "adjust_p_values",
@@ -48,11 +81,22 @@ __all__ = [
     "chi_square_independence",
     "cohens_d",
     "compare_groups",
+    "compare_means_summary",
     "correlation",
     "describe",
+    "descriptive",
     "detect_outliers",
+    "heterogeneity_test",
+    "holm",
     "linear_regression",
+    "logistic_regression",
     "mann_whitney_u",
+    "models",
     "multiple_comparison_warning",
+    "pool_effects",
+    "proportions_homogeneity",
+    "two_proportion_z_test",
+    "welch_anova",
+    "welch_from_summary",
     "welch_t_test",
 ]

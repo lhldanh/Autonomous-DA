@@ -5,7 +5,7 @@
 fixture. Everything external is injected, so the whole path runs offline with fakes
 (`tests/pipeline`, `tests/cli`).
 
-## What each phase does (first version)
+## Default execution path
 
 | Phase | Implementation |
 |---|---|
@@ -14,7 +14,7 @@ fixture. Everything external is injected, so the whole path runs offline with fa
 | explore | records the tables the connector exposes |
 | plan | `Planner` through `make_plan_node` (`docs/planning.md`): first plan and replans, revisions in the `PlanRepository`, schema slice and metric definitions in the prompt; with clarification it gets the clarified objective and the pinned definitions |
 | execute | for every ready plan step, until none is ready: schema link (`SchemaLinker`, else the whole connector schema as DDL) -> Text-to-SQL prompt with metric definitions and few-shot examples -> `RepairLoop` (`docs/repair-loop.md`) -> `SafeExecutor` -> artifact. Each step ends `done` (artifact id, caveat) or `failed` (reason). Each `done` step records a finding (`FindingRef` in state, `Finding` in the ledger) whose claim is `<description>: <compact result>`: row count, column names and up to 5 rows with formatted numbers (see "Findings and numbers"). |
-| verify | `make_verify_node` (`docs/verification.md`): L1 deterministic checks on every new finding, L2 critic only if one is injected. Verdict `pass` (warnings become step caveats); a fixable failure (empty or truncated result, wrong period, claimed number missing, ...) -> `retry_execute`: the rejected step goes back to `pending` and the next Execute re-runs it with the reason in the SQL prompt; a refuted/fan-out finding -> `replan` (step `rejected`, the planner is told why). No finding at all, or nothing left to re-run -> `replan`. All bounded by the orchestrator's retry budget, then a partial report. |
+| verify | `make_verify_node` (`docs/verification.md`): L1 deterministic checks on every new finding, optional L2 critic and independent verifier. Verdict `pass` (warnings become step caveats); a fixable failure (empty or truncated result, wrong period, claimed number missing, ...) -> `retry_execute`: the rejected step goes back to `pending` and the next Execute re-runs it with the reason in the SQL prompt; a refuted/fan-out finding -> `replan` (step `rejected`, the planner is told why). No finding at all, or nothing left to re-run -> `replan`. All bounded by the orchestrator's retry budget, then a partial report. |
 | report | deterministic markdown from the plan tree and the stored artifacts: findings with a "Key results" table per step (head of the artifact), hypotheses and step status, the SQL that ran (as normalized and executed by `SafeExecutor`), caveats, run info. Then `audit_report` (L3) over the findings: unsupported figures are appended as caveats and a `claim coverage` line goes in the Run section. |
 | partial | the orchestrator's partial report plus the SQL section |
 
@@ -74,15 +74,19 @@ wires `dataworker.clarify.ClarificationFlow` (`docs/clarification.md`) over the 
 understand node and the graph's pause node. Interactive (`interactive=True`): an ambiguous term
 (for example "revenue") pauses the run with structured options, `pipe.answer(text)` resumes it
 (the CLI asks on a terminal and exits with code 3 otherwise). Non-interactive
-(`interactive=False`, what `--yes` should map to): it never pauses; each term's default is applied
+(`interactive=False`, the CLI setting with `--yes`): it never pauses; each term's default is applied
 and reported as a caveat ("Assumed revenue = revenue_incl_freight because the question was not
 answered."). The default of a term is, in order: `clarify_defaults[term]`, the `default` field of
 the term in `dataworker/text2sql/data/metrics.json` (revenue -> `revenue_incl_freight`, which is
 what gold task t12 counts), the first candidate. The resolved `ClarifiedObjective` (objective plus
 a "Clarifications" block, and the pinned metric definitions) replaces the raw objective in the
 planner prompt and in every Text-to-SQL prompt. The lower-level `understand` / `clarify`
-injection points still work and take precedence over the flow. The CLI runtime does not enable the
-flow yet.
+injection points still work and take precedence over the flow. Both CLI and API enable clarification.
+With `clarification=True, interactive=True` and `orchestrator_tools`, a question the
+orchestrator agent asks during Execute pauses the graph the same way (after its running
+investigators settle) and `pipe.answer(text)` resumes Execute with the answer in the `Clarifications`
+section, without re-running done steps; a non-interactive run records the question as an
+assumption and goes on (`docs/orchestrator-fanout.md`, "Clarification during Execute").
 
 **Verification.** L1 always runs. Pass `critic=LlmCritic(model)` to add the L2 critic. Findings
 are written to the `ledger` by Execute with the artifact id as finding id and evidence, which is
@@ -119,14 +123,25 @@ that calls tools is off.
 |---|---|---|---|
 | `fanout` | **off** | `--fanout` / `--no-fanout` | Execute phase runs one investigator per ready plan step instead of the sequential SQL loop |
 | `max_parallel_investigators` | 3 | `--max-parallel N` | thread-pool size of the fan-out (also `max_investigators_per_wave`, `investigator_timeout_s`) |
+| `orchestrator_tools` / `orchestrator_max_turns` | **off** / 12 | env only (`PIPELINE_ORCHESTRATOR_TOOLS`, `PIPELINE_ORCHESTRATOR_MAX_TURNS`) | with `fanout`, an orchestrator agent (caller `orchestrator`) spawns, collects and cancels investigators through four dispatch tools instead of the fixed waves; a failed or capped loop falls back to the waves (`docs/orchestrator-fanout.md`) |
+| `investigator_resume` | **off** | env only (`PIPELINE_INVESTIGATOR_RESUME`) | with `fanout`, investigators are compiled with the run's checkpointer on a thread per agent run, so a resumed Execute continues an interrupted investigator from its last node (step / token counters included) instead of restarting it (`docs/orchestrator-fanout.md`, Resume) |
 | `max_sql_calls` | 12 (on) | `--max-sql-calls N` | data queries (`execute_sql`, `sample_table`, `count_rows_where`, `distinct_values`) per investigator; 0 = no cap |
 | `shared_cache` | on (fan-out only) | `--cache` / `--no-cache` | identical SQL of one run runs and is stored once (below) |
+| `tool_retrieval` / `tool_retrieval_k` | off / 8 | env only (`PIPELINE_TOOL_RETRIEVAL`, `PIPELINE_TOOL_RETRIEVAL_K`) | investigators see allowlist ∩ top-K tools for their task plus `record_finding` (see docs/tools.md) |
+| `stuck_detection` | **off** | env only (`PIPELINE_STUCK_DETECTION`) | investigators that repeat a call, repeat an error class, oscillate or make no progress get a corrective hint, then lose the repeating tool for a turn, then stop as `stuck` (`budget_exhausted`, an inconclusive finding with the pattern as caveat); the orchestrator status block counts stuck investigators (`docs/investigator.md`) |
+| `scratchpad` | **off** | env only (`PIPELINE_SCRATCHPAD`) | investigators get a `note` tool (Execute only) and a bounded scratchpad of typed working notes, pinned into their context and never digested by history compaction; not memory, dropped with the agent run (`docs/investigator.md`) |
 | `toolset` | on (fan-out only) | `--toolset` / `--no-toolset` | investigators get `build_registry`'s 27 tools and per-tool call budgets; off: the 5-tool minimal registry |
 | `scan_budget_bytes` | 50 GiB (on) | `--scan-budget-gib G` | estimated scan per run for investigator SQL (`ScanBudgetHook`; per query at most 10 GiB); 0 = off |
+| `max_cost_usd` | none (off) | `--max-cost-usd USD`, `PIPELINE_MAX_COST_USD` | dollar budget for the run, priced per model with the `PriceTable`; `BudgetConfig.max_cost_usd` (API `options.max_cost_usd`) wins over it. Exhaustion ends in the partial report, reason `cost_budget_exhausted`. A model with no price makes the cost unknown and only tokens are enforced (`cost_unpriced` event). See docs/llm-queue-and-cost.md |
 | `llm_max_concurrency` | 4 (on) | `--llm-concurrency N` | in-flight provider requests through one shared `LlmCallQueue`; 0 = no queue (also `llm_requests_per_minute`, `llm_tokens_per_minute`, `llm_queue_max_wait_s`) |
 | `memory` | **off** | `--memory` / `--no-memory` | builds a default in-memory `MemoryManager` when `memory=` is not passed |
+| `brief_memory` / `brief_memory_tokens` / `brief_schema_tokens` | off / 600 / 2000 | env only (`PIPELINE_BRIEF_MEMORY`, ...) | approved memories in each investigator brief (needs `memory`); such an investigator loses `recall_memory`; schema slice budget of the brief (docs/agent-runs.md) |
 | `reflect` | **off** | `--reflect` / `--no-reflect` | builds a `Reflector` (one LLM call, caller label `reflect`) when `reflect=` is not passed |
-| `verifier_agent` | off | `--verifier-agent` | reserved placeholder; logs a warning, no effect until the verifier agent is merged |
+| `synthesis` | **off** | `--synthesis` / `--no-synthesis` | a grounded `## Answer` (answer, key points with finding ids, limits, confidence) on top of the final and partial reports: one LLM call after the final verify (caller `synthesizer`, orchestrator tier), every number checked against the findings, a template summary from the findings' claims on any failure (docs/synthesis.md) |
+| `verifier_agent` | off | `--verifier-agent` | builds the isolated verifier agent (model caller `verifier`); a contradicted claim triggers a replan (docs/verification.md) |
+| `plan_critique` / `plan_critique_rounds` | **off** / 1 | env only (`PIPELINE_PLAN_CRITIQUE`, `PIPELINE_PLAN_CRITIQUE_ROUNDS`) | critiques the first plan between Plan and Execute: deterministic checks, then an LLM critic (caller `plan_critic`, planner tier); `revise` sends the issues back to the planner (trigger `plan_critique`, a new plan revision), at most ROUNDS times, outside the replan budget; a failing critic never stops the run (docs/planning.md) |
+| `critic` | off | `--critic` | builds the L2 `LlmCritic` (caller `critic`) when `critic=` is not passed |
+| `verify_step` / `verify_finding` / `verify_report` | on | `--no-verify-step` ... | verification levels for ablation: L1 checks, critic + verifier, L3 report audit; a skipped level emits a `verification_skipped` event |
 
 Objects passed to `build_pipeline` (`memory=`, `reflect=`, `ledger=`, ...) always win; the flags only
 decide whether to build a default one. The CLI and API runtimes pass a Postgres-backed manager
@@ -142,9 +157,10 @@ What the config switches on, and what stays a separate decision:
 | `max_sql_calls` (ADA-191) | enforced in the investigator (`InvestigatorConfig.max_sql_calls`, a gateway hook), so it also holds outside the fan-out; `InvestigatorResult.sql_calls` and `agent_run.usage.sql_calls` report it |
 | Per-tool call budgets | `toolset.TOOL_CALL_LIMITS` apply per investigator (own `RunContext`) and across the run's investigators (`RunCallBudgetHook`) |
 | Fan-out (ADA-183/187/191) | **opt-in** (`fanout`); single-agent stays the default |
-| Toolset registry (ADA-150) | used by fan-out investigators (`build_registry` per investigator, `record_finding` into the investigator's private ledger). `execute_python` answers "unavailable" unless `sandbox=` is passed; neither runtime passes one |
+| Orchestrator agent | **opt-in** (`orchestrator_tools`, needs `fanout`); the deterministic wave scheduler stays the default |
+| Toolset registry (ADA-150) | used by fan-out investigators (`build_registry` per investigator, `record_finding` into the investigator's private ledger). both runtimes support `execute_python` with `SANDBOX_BACKEND=docker` |
 | Memory, Reflect | **opt-in** (`memory`, `reflect`) |
-| Verification | unchanged: L1 and L3 always, L2 only with `critic=`. No config flag; the verifier agent is a placeholder |
+| Verification | L1, L3 on by default, L2 only with `critic=` / `critic`; each level has an ablation flag; the verifier agent is opt-in (`verifier_agent`) |
 
 ### Fan-out in the pipeline (ADA-191)
 
@@ -178,8 +194,14 @@ investigator findings and the report's step table built from the plan and the st
 normalized SQL and the effective row cap and head size, so two spellings of one query share an
 entry and a preview or a different cap does not. Identical concurrent queries are single-flight:
 the connector runs the query once and the artifact store writes it once; the others wait and get
-the same `ExecutionResult` (same artifact id). A failed query is not cached and a waiter retries
-it. The cache belongs to one run of one workspace and its scope is part of every key, so it never
+the same `ExecutionResult` (same artifact id). A failed or cancelled query is not cached and a
+waiter retries it as the new leader (the error is not shared). A waiter never waits longer than
+`wait_timeout_s` (60 s): then it runs its own copy. A waiter whose cancel token is set stops waiting
+(`Cancelled`) and the leader is not affected. The data fingerprint is part of the key, so a query
+asked after the source files changed never joins a flight on the old data, and a flight is removed
+the moment it ends (no per-key state leaks). Every answer taken from the cache emits a
+`sql_cache_hit` event with `coalesced` (true: it waited for a concurrent identical query). The
+cache belongs to one run of one workspace and its scope is part of every key, so it never
 serves another run or workspace; at most 256 entries (LRU). It is off on the single-agent path: a
 cache hit would give two plan steps the same artifact id, which that path uses as the finding id.
 Two steps with identical SQL in a fan-out run share an artifact; verification feedback for it goes
@@ -207,6 +229,8 @@ first real run below and costs tokens; it has not been run in CI or by the autho
 python -m dataworker.cli run "<objective>" [--yes] [--run-id ID] [--json] [--trace] [--artifacts-dir DIR]
     [--fanout] [--max-parallel N] [--max-sql-calls N] [--no-cache] [--no-toolset]
     [--scan-budget-gib G] [--llm-concurrency N] [--memory] [--reflect]   # see the config table
+    [--dataset {olist,nyc_taxi}] [--data-root PATH]                       # data source, below
+python -m dataworker.cli answer <run-id> <text> [--dataset ...] [--data-root PATH]
 python -m dataworker.cli trace <run-id> [-v] [--json]
 python -m dataworker.cli trace --fixture demo.json
 python -m dataworker.cli export-fixture <run-id> --out demo.json
@@ -232,6 +256,15 @@ uv run python -m dataworker.cli trace <run-id>
 The real runtime (`dataworker/cli/runtime.py`) uses `PostgresEventSink`, `PostgresPlanRepository`,
 the Postgres checkpointer, `RunManager`, the read-only Olist JDBC connector (`EVAL_JDBC_*`
 overrides as in `docs/eval.md`) and `get_chat_model`. Result artifacts go to `.dataworker/artifacts`.
+
+### Data source: `--dataset` and `--data-root`
+
+`--dataset {olist,nyc_taxi}` (env `DATAWORKER_DATASET`, default `olist`) picks the connector,
+catalog descriptions, semantic layer, few-shot examples and memory workspace for `run` and
+`answer` (use the same dataset when answering a paused run). `--data-root PATH` (env
+`NYC_TAXI_ROOT`, default `data/nyc_taxi/trips`) is the prepared taxi table. With `nyc_taxi` the
+scan budget defaults to 8 GiB instead of 50 GiB unless `--scan-budget-gib` or
+`PIPELINE_SCAN_BUDGET_BYTES` is given; see `docs/nyc-taxi.md`, Running the agent on it.
 
 ### Trace
 
@@ -262,13 +295,14 @@ replaced by offsets from the first event and idempotency keys are dropped. `load
 unknown versions. SQL result heads are real dataset rows: review a fixture before publishing it
 (Olist is CC BY-NC-SA 4.0, see `docs/olist.md`).
 
-## Limits of this first version
+## Reading the output
 
-- The report is assembled, not written by a model: findings are result summaries, not narrative.
-- Verification is L1 (deterministic) plus an optional L2 critic that nothing enables by default; the L3 audit checks that quoted figures exist in the stored results, not that the interpretation is right. A claim built from a step description with a number and a text-only result can fail L1 ("no claimed number appears").
-- The Run section lists the latency of every LLM call. In the first real run the planner call took ~129 s: the factory's `LLM_TIMEOUT_S` is 60 s and a timeout is retried by `ManagedChatModel`, so a slow model costs one timeout plus a backoff before the successful attempt; raise `LLM_TIMEOUT_S` (or lower the model's reasoning effort) rather than the prompt, which is already capped (schema 6,000 chars, metrics 3,000).
-- By default steps run one at a time. Fan-out (`PipelineConfig.fanout`) runs them as parallel
-  ReAct investigators (`docs/investigator.md`); it is opt-in and, like the real LLM and Spark
-  paths, has only been exercised offline with scripted models.
-- Explore only lists tables; profiling and value probes are not wired.
-- Artifacts are local files; a resumed run on another machine would not find them.
+- The default report uses stored results. Enable [synthesis](synthesis.md) for a direct answer
+  with checked figures and a template fallback.
+- L1 checks each finding. The optional critic reviews the claim and the verifier recomputes it.
+  L3 traces figures in a full report to evidence. A matching number can still refer to the
+  wrong population. See [verification examples](verification-gaps.md).
+- The Run section lists model latency. Retries can make elapsed time exceed a single call timeout.
+- Explore lists the available tables. Investigators can request details through catalog tools.
+  See [parallel execution](orchestrator-fanout.md) and [recorded runs](real-runs.md).
+- Resume requires access to the original artifact store. See [persistence](persistence.md).

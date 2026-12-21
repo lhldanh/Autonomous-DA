@@ -1,5 +1,7 @@
 # Why the pipeline scored below the naive solver (baseline_v1)
 
+This analysis covers the first v1 runs, before the [three-trial comparison](eval.md#reported-results).
+
 Data: `baseline_v1_pipeline` (60.5%, 26/43, 1 run, Wilson 95% CI [45.6%, 73.6%]) against
 `baseline_v1_naive` (79.8%, 103/129, 3 runs). The per-run records (question, SQL, answer, report)
 were read from the JSONL dumps of both runs. One run per task is noisy: a difference of a few
@@ -44,7 +46,7 @@ model was shown (schema), what verification rejected, and what the planner could
 | t30_states_with_most_sla_breaches | G | `DATEDIFF(delivered, estimated) > 5` counts whole days, the gold compares the timestamp with estimated + 5 days (CE 10.24 vs 11.10) | 1/3 |
 | t43_delay_mentions_in_review_comments | G | model deduplicated reviews to "latest per order" because the table description advises it for per-order analysis; the question counts review rows (479 vs 481) | 3/3 |
 
-Notes on honesty:
+### Interpretation of the initial results
 
 * t24's root cause is inferred, not observed: the eval record only keeps the exception text.
   The 300-character limit is real and descriptions in the same run were up to 294 characters, but
@@ -63,7 +65,7 @@ Notes on honesty:
 |---|---|---|
 | A | `SchemaLinker.link_for_prompt(step, objective)` links the step **and** the objective and keeps the whole schema (all tables and columns, with descriptions, relevance-ordered) when it has at most `full_schema_max_columns` (150) columns; bigger schemas get the union of the slices. `PipelineParts.schema_for` uses it. Planner and repair prompt schema caps raised 6,000 -> 10,000 characters so the whole schema is not cut | `test_link_for_prompt_*` (tests/text2sql), `test_sql_and_planner_prompts_see_the_whole_small_schema_not_a_pruned_slice` (tests/pipeline) |
 | B | `numeric_sanity`: signed percent columns (growth, change, delta, ...) are exempt from the 0..100 range; the "must sum to at most 100%" rule only applies to share-of-total columns (share, proportion, fraction, of_total), not per-group rates. `time_window`: an ISO day named as an exclusive bound (`< d`, `before d`, `d (exclusive)`, including the clipped `(e...`) ends the period without belonging to it | `growth-pct-signed`, `per-group-rate-sums-past-100`, `rate-over-100-still-fails`, `window-*` cases in tests/verification |
-| C | Planner prompt (`plan-v2`) states the 300-character limit of description/statement/evidence and the repair turn repeats it | `test_prompts_state_the_text_length_limit_the_validator_enforces` |
+| C | Planner prompt (`plan-v3`) states the 300-character limit of description/statement/evidence and the repair turn repeats it | `test_prompts_state_the_text_length_limit_the_validator_enforces` |
 | E | Text-to-SQL prompt (`t2s-spark-v2`): "select exactly the columns the question asks for, no helper columns" | golden prompt files |
 
 The comparator, gold answers and answer extraction were not changed. The pipeline still plans,

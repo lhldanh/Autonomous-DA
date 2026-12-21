@@ -94,3 +94,7 @@ budget.
 
 Wiring into the real Execute node and the text2sql schema-slice builder; a concrete
 `ValueProbe`; year-function and `BETWEEN` date checks.
+
+## Python and statistics tools
+
+`execute_python` and the statistics tools have their own repair path, off by default (`PIPELINE_PYTHON_REPAIR`). It is described in `docs/sandbox.md` (section "Python repair loop").

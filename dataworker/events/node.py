@@ -21,9 +21,16 @@ class RunCancelled(Exception):
         self.run_id = run_id
 
 
+RUN_ID_KEY = "run_id"
+
+
 def run_id_from_config(config: RunnableConfig) -> str:
-    """The run id is the LangGraph thread_id (see RunManager)."""
-    thread_id = (config.get("configurable") or {}).get("thread_id")
+    """The run id is the LangGraph thread_id (see RunManager), unless the graph runs on a thread
+    of its own (an investigator that checkpoints) and names the run in `configurable.run_id`."""
+    configurable = config.get("configurable") or {}
+    if configurable.get(RUN_ID_KEY) is not None:
+        return str(configurable[RUN_ID_KEY])
+    thread_id = configurable.get("thread_id")
     if thread_id is None:
         raise ValueError("graph must be invoked with configurable.thread_id = run_id")
     return str(thread_id)

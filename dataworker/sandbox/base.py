@@ -37,6 +37,7 @@ class ErrorKind(StrEnum):
     POLICY_VIOLATION = "policy_violation"  # tried something the sandbox forbids
     RUNTIME_ERROR = "runtime_error"  # the code itself raised or exited non-zero
     BACKEND_UNAVAILABLE = "backend_unavailable"  # the sandbox could not run (not the code's fault)
+    CANCELLED = "cancelled"  # the investigator's cancel token was set; the process tree was killed
 
 
 class SandboxLimits(BaseModel):

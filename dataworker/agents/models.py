@@ -51,6 +51,8 @@ class AgentBudget(BaseModel):
     max_tokens: int | None = Field(default=None, gt=0)
     max_steps: int | None = Field(default=None, gt=0)
     max_sql_calls: int | None = Field(default=None, gt=0)
+    # This agent's share of the run's dollar budget (see `llm.cost.CostMeter`); None: no share.
+    max_cost_usd: float | None = Field(default=None, gt=0)
 
 
 class AgentUsage(BaseModel):

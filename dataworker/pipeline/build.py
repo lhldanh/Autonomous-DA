@@ -30,11 +30,12 @@ from langgraph.checkpoint.base import BaseCheckpointSaver
 from dataworker.agents import AgentRunRepository, InMemoryAgentRunRepository
 from dataworker.clarify import AmbiguityDetector, ClarificationFlow
 from dataworker.connectors import Connector
+from dataworker.context.events import emit_context_built
 from dataworker.db.models import AgentStatus, EventType
 from dataworker.events import EventCallbackHandler, EventSink, InMemoryEventSink
 from dataworker.execution import ArtifactStore, ExecutionLimits, SafeExecutor, SqlResultCache
 from dataworker.investigator.ledger import FindingsLedger, InMemoryFindingsLedger
-from dataworker.llm import LlmCallQueue
+from dataworker.llm import LlmCallQueue, PriceTable, cost_scope
 from dataworker.memory import InMemoryMemoryStore, MemoryManager, Reflector
 from dataworker.orchestrator import (
     BudgetConfig,
@@ -45,8 +46,19 @@ from dataworker.orchestrator import (
     get_graph_state,
     resume_input,
 )
+from dataworker.orchestrator.agent import (
+    ORCHESTRATOR_CALLER,
+    OrchestratorAgent,
+    OrchestratorAgentConfig,
+)
 from dataworker.orchestrator.fanout import FanOut
 from dataworker.pipeline.config import PipelineConfig
+from dataworker.pipeline.cost_wiring import (
+    effective_budgets,
+    guard_nodes,
+    make_meter,
+    with_cost_meter,
+)
 from dataworker.pipeline.events import (
     EVENT_PIPELINE_CONFIGURED,
     EVENT_RUN_STARTED,
@@ -58,10 +70,15 @@ from dataworker.pipeline.fanout_wiring import build_fanout, queue_for, with_queu
 from dataworker.pipeline.memory import MemoryPlanner
 from dataworker.pipeline.nodes import PipelineParts, make_nodes
 from dataworker.pipeline.reflect import RunEvidenceChecker, reflect_factory
+from dataworker.pipeline.verifier_wiring import CRITIC_CALLER, build_verifier
 from dataworker.planning import InMemoryPlanRepository, Planner, PlanRepository
+from dataworker.planning.critique import PLAN_CRITIC_CALLER, LlmPlanCritic, PlanCritiquer
+from dataworker.retrieval import HybridRetrieval, make_hybrid
+from dataworker.retrieval.schema import datasource_fingerprint
 from dataworker.runs import RunManager, memory_checkpointer
 from dataworker.sandbox.base import Sandbox
 from dataworker.sql import SchemaCatalog
+from dataworker.synthesis import SYNTHESIZER_CALLER, Synthesizer
 from dataworker.text2sql import FewShotStore, SchemaLinker, SemanticLayer
 from dataworker.verification import CheckConfig, LlmCritic
 
@@ -248,6 +265,8 @@ def build_pipeline(
     agent_repo: AgentRunRepository | None = None,
     sandbox: Sandbox | None = None,
     llm_queue: LlmCallQueue | None = None,
+    retrieval: HybridRetrieval | None = None,
+    prices: PriceTable | None = None,
 ) -> Pipeline:
     """Wire understand -> (clarify) -> explore -> plan -> execute -> verify -> report.
 
@@ -278,31 +297,62 @@ def build_pipeline(
                     `chat_model_factory("investigator")`, which must support tool calls. Their
                     agent runs go to `agent_repo` (in memory by default), `sandbox` backs
                     `execute_python` (without one the tool answers "unavailable").
+      orchestrator_tools  with fanout, an orchestrator agent (caller `orchestrator`, so model
+                    tiering applies) spawns, collects and cancels investigators through four
+                    dispatch tools instead of the fixed waves; a failed or capped loop falls back
+                    to the waves (`dataworker.orchestrator.agent`)
+      investigator_resume  with fanout, each investigator is compiled with the run's checkpointer
+                    on a thread of its own, so a resumed Execute continues an interrupted one
+                    from its last node (default off: it restarts, as before)
       toolset       investigators get the 27-tool registry (`build_registry`), per-tool call
                     budgets and, with `scan_budget_bytes`, the `ScanBudgetHook`
       shared_cache  identical SQL of the run's investigators runs and is stored once
       llm_max_concurrency  every `ManagedChatModel` shares one `LlmCallQueue` (`llm_queue`
                     overrides the process-wide one)
+      synthesis     a grounded `## Answer` section on top of the final and partial reports
+                    (caller `synthesizer`; docs/synthesis.md)
       memory/reflect  build a default in-memory `MemoryManager` / `Reflector` when none is given
     """
     cfg = config if config is not None else PipelineConfig()
+    saver = checkpointer if checkpointer is not None else memory_checkpointer()
     sink = sink if sink is not None else InMemoryEventSink()
     repo = plan_repo if plan_repo is not None else InMemoryPlanRepository()
     queue = llm_queue if llm_queue is not None else queue_for(cfg)
+    budgets = effective_budgets(budgets, cfg)
+    meter = make_meter(budgets, prices, sink, run_id)  # None without a dollar budget
 
     def model_factory(caller: str) -> BaseChatModel:
-        return with_queue(chat_model_factory(caller), queue)  # a no-op without a queue
+        model = with_queue(chat_model_factory(caller), queue)  # a no-op without a queue
+        return with_cost_meter(model, meter)  # likewise without a dollar budget
 
     ledger = ledger if ledger is not None else InMemoryFindingsLedger()
+    agents = agent_repo if agent_repo is not None else InMemoryAgentRunRepository()
+    if retrieval is None and cfg.retrieval_mode == "hybrid":
+        retrieval = make_hybrid()  # EMBEDDING_* / VECTOR_STORE settings
     if memory is None and (cfg.memory or (cfg.reflect and reflect is None)):
         memory = MemoryManager(
-            InMemoryMemoryStore(), evidence=RunEvidenceChecker(ledger, sink), sink=sink
+            InMemoryMemoryStore(),
+            evidence=RunEvidenceChecker(ledger, sink),
+            sink=sink,
+            hybrid=retrieval.memory if retrieval is not None else None,
         )
+    if retrieval is not None and linker is not None and linker.hybrid is None:
+        # one vector scope per datasource: runs on different datasources never share rows
+        linker.hybrid = retrieval.schema.for_datasource(datasource_fingerprint(connector))
+        # (an explicit linker.hybrid wins)
     if reflect is None and cfg.reflect and memory is not None:
-        reflector = Reflector(memory, model=model_factory(REFLECT_CALLER), sink=sink)
+        reflector = Reflector(
+            memory, model=_with_events(model_factory, REFLECT_CALLER, sink, run_id), sink=sink
+        )
         reflect = reflect_factory(reflector, memory_workspace_id)
-    if cfg.verifier_agent:
-        log.warning("PIPELINE_VERIFIER_AGENT is set but the verifier agent is not available")
+    if critic is None and cfg.critic and cfg.verify_finding:
+        critic = LlmCritic(
+            _with_events(model_factory, CRITIC_CALLER, sink, run_id),
+            budgets=cfg.context_budgets(),
+            on_context=lambda built: emit_context_built(
+                sink, run_id, built, node="verify", agent="critic"
+            ),
+        )
     plan_model = _with_events(model_factory, PLAN_CALLER, sink, run_id)
     sql_model = _with_events(model_factory, SQL_CALLER, sink, run_id)
     cache: SqlResultCache | None = None
@@ -316,9 +366,11 @@ def build_pipeline(
         artifact_store,
         limits,
         result_cache=cache,
+        event_sink=sink,
     )
+    ctx_budgets = (config or PipelineConfig()).context_budgets()
     planner = (
-        Planner(plan_model, max_steps=max_plan_steps)
+        Planner(plan_model, max_steps=max_plan_steps, budgets=ctx_budgets)
         if memory is None
         else MemoryPlanner(
             plan_model,
@@ -326,6 +378,8 @@ def build_pipeline(
             manager=memory,
             workspace_id=memory_workspace_id,
             budget_tokens=memory_budget_tokens,
+            run_id=run_id,
+            budgets=ctx_budgets,
         )
     )
     parts = PipelineParts(
@@ -348,7 +402,38 @@ def build_pipeline(
         memory=memory,
         memory_workspace_id=memory_workspace_id if memory is not None else None,
         memory_budget_tokens=memory_budget_tokens,
+        verify_step=cfg.verify_step,
+        verify_finding=cfg.verify_finding,
+        verify_report=cfg.verify_report,
+        agents=agents,
+        context_budgets=ctx_budgets,
     )
+    if cfg.plan_critique:
+        parts.plan_critiquer = PlanCritiquer(
+            planner,
+            repo,
+            run_id,
+            rounds=cfg.plan_critique_rounds,
+            critic=LlmPlanCritic(_with_events(model_factory, PLAN_CRITIC_CALLER, sink, run_id)),
+            max_fan_in=min(max_plan_steps, cfg.max_investigators_per_wave),
+            sink=sink,
+            on_context=lambda built: emit_context_built(
+                sink, run_id, built, node="plan", agent="planner"
+            ),
+        )
+    if cfg.synthesis:
+        parts.synthesizer = Synthesizer(
+            _with_events(model_factory, SYNTHESIZER_CALLER, sink, run_id),
+            budgets=ctx_budgets,
+            on_context=lambda built: emit_context_built(
+                sink, run_id, built, node="report", agent="synthesizer"
+            ),
+        )
+        parts.cancel_check = cancel_check
+    if cfg.verifier_agent and cfg.verify_finding:
+        parts.verifier, parts.verifier_ctx = build_verifier(
+            parts, cfg, chat_model_factory=model_factory, sandbox=sandbox
+        )
     nodes: OrchestratorNodes = make_nodes(
         parts,
         understand=understand,
@@ -362,8 +447,9 @@ def build_pipeline(
             queue.cancel_run(rid)  # wake this run's calls waiting for a provider slot
         return hit
 
+    if cfg.orchestrator_tools and not cfg.fanout:
+        log.warning("orchestrator_tools needs fanout=True; the flag is ignored")
     fan: FanOut | None = None
-    agents = agent_repo if agent_repo is not None else InMemoryAgentRunRepository()
     if cfg.fanout:
         fan = build_fanout(
             parts,
@@ -374,7 +460,18 @@ def build_pipeline(
             cancel_check=cancelled if cancel_check is not None else None,
             queue=queue,
             sandbox=sandbox,
+            cost_meter=meter,
+            checkpointer=saver,
         )
+        parts.replan_source = fan.replan_decision  # the fan-out's replan trigger and reason
+        # A question of the orchestrator agent pauses the graph only where the run can ask.
+        fan.interactive = interactive and clarification
+        if cfg.orchestrator_tools:
+            fan.orchestrator_loop = OrchestratorAgent(
+                _with_events(model_factory, ORCHESTRATOR_CALLER, sink, run_id),
+                config=OrchestratorAgentConfig(max_turns=cfg.orchestrator_max_turns),
+                budgets=ctx_budgets,
+            )
         nodes = fan.nodes(nodes)
     flow: ClarificationFlow | None = None
     if clarification and understand is None and clarify is None:
@@ -385,14 +482,17 @@ def build_pipeline(
             layer=semantic,
         )
         nodes = flow.nodes(nodes)
-    graph = build_graph(
-        nodes,
-        budgets,
-        checkpointer if checkpointer is not None else memory_checkpointer(),
-        sink=sink,
-        cancel_check=cancelled if cancel_check is not None else None,
-        clarification_payload=flow.pause_payload if flow is not None else None,
-    )
+    if meter is not None:
+        nodes = guard_nodes(nodes, meter, sink, run_id)
+    with cost_scope(meter):  # the graph's budget tracker charges the meter's dollars
+        graph = build_graph(
+            nodes,
+            budgets,
+            saver,
+            sink=sink,
+            cancel_check=cancelled if cancel_check is not None else None,
+            clarification_payload=flow.pause_payload if flow is not None else None,
+        )
     return Pipeline(
         run_id=run_id,
         graph=graph,
@@ -401,7 +501,7 @@ def build_pipeline(
         artifact_store=artifact_store,
         config=config,
         fanout=fan,
-        agents=agents if fan is not None else None,
+        agents=agents if fan is not None or parts.verifier is not None else None,
         cache=cache,
         queue=queue,
         ledger=ledger,

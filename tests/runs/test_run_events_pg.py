@@ -169,9 +169,16 @@ def test_cancel_stops_at_next_node(session_factory, pg_url):
 
 
 def test_cancel_pending_run_and_status_not_clobbered(session_factory):
-    mgr, _ = _mgr(session_factory)
+    mgr, sink = _mgr(session_factory)
     mgr.start_run("never started", run_id="pend")
     assert mgr.request_cancel("pend") is RunStatus.CANCELLED
+    # the run row is already `cancelled` when the events are written: the sink must still take them
+    assert [e.event_type.value for e in sink.list_events("pend")] == [
+        "cancel_requested",
+        "cancelled",
+    ]
+    assert mgr.request_cancel("pend") is RunStatus.CANCELLED
+    assert len(sink.list_events("pend")) == 2
 
 
 async def test_async_checkpointer_setup(pg_url):
@@ -208,3 +215,21 @@ def _assert_no_duplicates(sf: sessionmaker[Session], rid: str) -> None:
         assert (
             s.execute(select(AnalysisRun.last_seq).where(AnalysisRun.id == rid)).scalar_one() == n
         )
+
+
+def test_event_of_a_worker_finishing_after_cancel_is_not_written(session_factory, pg_url):
+    mgr, sink = _mgr(session_factory)
+    mgr.start_run("late", run_id="late1")
+
+    def on_node(name: str) -> None:
+        if name == "a":
+            mgr.request_cancel("late1")
+
+    with postgres_checkpointer(pg_url) as saver:
+        graph = build_graph(sink, saver, cancel_check=mgr.is_cancel_requested, on_node=on_node)
+        assert mgr.run_graph("late1", graph, {"log": []}) is RunStatus.CANCELLED
+    n = len(sink.list_events("late1"))
+    sink.emit("late1", EventType.LLM_CALL, node="investigator", duration_ms=5000)  # a worker
+    sink.emit("late1", EventType.NODE_END, node="investigator")
+    events = sink.list_events("late1")
+    assert len(events) == n and events[-1].event_type is EventType.CANCELLED

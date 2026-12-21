@@ -1,13 +1,13 @@
 # Verification
 
 `dataworker/verification/` implements the three verification levels of the plan (ADA-116, ADA-120,
-ADA-124) and the adapter that plugs them into the orchestrator's Verify phase. Everything except
-the critic's model call is pure Python/Polars/sqlglot and unit-tested without an LLM.
+ADA-124) and the adapter that plugs them into the orchestrator's Verify phase. L1 and L3 use Python, Polars and sqlglot. The optional L2 critic and verifier use model calls.
 
 | Level | Module | Input | Output |
 |---|---|---|---|
 | L1 deterministic | `checks.py`, `deterministic.py` | finding + its evidence artifacts | `VerificationReport` of typed `CheckResult(name, severity, message, evidence_refs)` |
-| L2 LLM critic | `critic.py`, `prompts.py` | `CriticInput` (question, claim, SQL, preview) | `CriticResult` (supported / unsupported / uncertain + reasons) |
+| L2 LLM critic | `critic.py`, `prompts.py` | `CriticInput` (question, scope, claim, SQL, preview, artifact stats) | `CriticResult` (supported / unsupported / uncertain + reasons) |
+| L2 independent verifier | `agent.py` | claim, verification brief, schema and evidence IDs | Recomputed values and a verdict of confirmed, contradicted or inconclusive |
 | L3 report audit | `report_audit.py` | markdown draft + findings (+ artifacts) | `ReportAudit` (claim-to-evidence mapping, coverage) |
 | Adapter | `node.py` | `GraphState` | `NodeResult(verdict=...)` + events |
 
@@ -50,11 +50,12 @@ know; the critic and the reference comparison decide those.
 
 ## L2: LLM critic
 
-`CriticInput` has exactly four fields (`question`, `claim`, `sql`, `artifact_preview`), forbids
+`CriticInput` has exactly six fields (`question`, `scope`, `claim`, `sql`, `artifact_preview`, `artifact_stats`), forbids
 extras, and is the only argument of `LlmCritic.review`; planner reasoning, other findings, the
 ledger and chat history have no path into the prompt (tested). `build_critic_input` builds it
-from a claim and artifacts (`build_preview`: shape, dtypes, first rows, truncation flag, capped).
-The prompt is versioned (`CRITIC_PROMPT_VERSION = "critic-v1"`) and asks for one JSON object:
+from a claim and artifacts (`build_preview`: shape, dtypes, first rows, truncation flag, capped; `build_artifact_stats`:
+exact per-column aggregates over the whole artifact, computed by the pipeline).
+The prompt is versioned (`CRITIC_PROMPT_VERSION = "critic-v3"`) and asks for one JSON object:
 `{"verdict": "supported|unsupported|uncertain", "reasons": [...], "alternative_explanations": [...]}`.
 Parsing is strict Pydantic (unknown keys or values are errors) with ONE repair turn that shows the
 errors; if that fails too the result is `uncertain` with `valid=False` (a broken critic neither
@@ -113,6 +114,33 @@ with severity, non-info L1 results and the critic verdict), idempotency key
 `verification:<finding>:<step>`; the same convention as `plan_saved`. No new `EventType` was added
 (that would need a migration).
 
+## In the real pipeline (`PipelineConfig`, docs/pipeline.md)
+
+`build_pipeline` wires the verify node; the levels map to flags, all defaulting to today's
+behavior:
+
+| Flag (`PIPELINE_*`) | Default | Level |
+|---|---|---|
+| `VERIFY_STEP` | on | step: L1 deterministic checks of each finding (off: findings pass L1 unchecked) |
+| `VERIFY_FINDING` | on | finding: the L2 critic and the verifier agent, when built (off: neither runs) |
+| `VERIFY_REPORT` | on | report: L3 audit of the report's figures against the evidence (off: no audit, no coverage line) |
+| `CRITIC` | off | build an `LlmCritic` (caller `critic`) when `critic=` is not passed. Off by default: a default critic would add one LLM call per finding to every run |
+| `VERIFIER_AGENT` | off | build the isolated verifier agent (below) |
+
+Each skipped level is recorded: one `tool_result` event (`kind="verification_skipped"`,
+`level`, `reason`) from the verify (or report) node, and `skipped_levels` in the `verified`
+event. An explicit `critic=` argument always wins over the flag, but not over `VERIFY_FINDING=0`.
+
+With `VERIFIER_AGENT=true` the pipeline builds `VerifierAgent` on the `verifier` model caller
+(`LLM_MODEL_VERIFIER`, else `LLM_MODEL`; `dataworker/llm/tiers.py`). Its gateway is separate from
+the investigators': the registry's `verifier` allowlist (read-only SQL via `execute_sql`, stats,
+artifact reads, `execute_python`), the run's scan budget, a private findings ledger (it cannot
+write findings) and no memory. Every finding that passed L1/L2 gets one verification with its own
+`agent_run` (role `verifier`) and a `kind="verifier"` event. A `contradicted` verdict rejects the
+step (`rejected`, reason prefixed `verifier:`) and makes the Verify verdict `replan`, which
+becomes the planner's `check_finding_rejected` trigger; `confirmed` and `inconclusive` keep the
+earlier verdict (inconclusive is never reported as confirmed).
+
 ## L2b: isolated verifier agent (off by default)
 
 `dataworker/verification/agent.py`. A second, independent look at a finding: a small agent that
@@ -138,6 +166,36 @@ re-derives the claim from the data instead of judging the investigator's work.
   (role `verifier`, parent: the orchestrator), tags its events with that `agent_run_id`, and maps
   `contradicted` to `Verdict.REPLAN` with an error the planner can read.
 - **Budgets**: tokens, steps and SQL calls are sub-limits of the verifier's own `AgentBudget`.
+  Every model turn re-sends the conversation plus ~5k tokens of tool definitions, so a flat 30k
+  budget bought four turns. `size_verifier_budget(claim)` sizes it from the finding (unless the
+  caller passes `VerificationBrief(budget=...)`): tokens = 30k floor + 3k per claimed number
+  beyond two (analysis parameters such as `95% CI` do not count) + 6k when the claim cites a
+  test result (p, CI, Q, Welch, regression...), clamped to a 60k ceiling; steps `5 + numbers`
+  clamped to 8..12; SQL calls `4 + numbers // 2` clamped to 6..10.
+- **Wrap-up notice**: when the remaining tokens are at most the larger of 20% of the budget and
+  one average turn so far (or one step is left), the verifier gets a `BUDGET NOTICE` message and
+  its next call is made without tools, so the reply is the verdict. A tool call after the notice
+  is a `budget` stop.
+- **Budget stop with the numbers reproduced**: if it still stops on `budget` and every number in
+  the claim (parameters excluded) matches a number in the results of its own computing tool calls
+  (not `describe_artifact` / `preview_artifact`; a p-value bound like `p<0.001` is matched by a
+  smaller p-value), the verdict is `confirmed` with a `caveat:` reason, `salvaged: true` and
+  `stop: budget`. Any number unmatched, a claim without numbers, a timeout: `inconclusive`.
+- **Cost in the event**: the `verifier` event records `tokens_used`, `steps`, `sql_calls`,
+  `call_tokens` (tokens of each model call), `tools_called`, `budget_tokens`, `budget_steps`,
+  `wrapped_up` and `salvaged`. Tool results are shown to the model with lists longer than 12
+  items cut, so a test statistic next to a 60-row group table is not cut off by the 8 KB cap.
+- **Memory veto** (`verification/memory_veto.py`): the verifier never sees memory, so its
+  re-derivation is the fresh check of a claim that rests on a memory (`Finding.memory_ids`
+  non-empty). If that check completes and does not confirm the claim (`contradicted`, or
+  `inconclusive` for lack of reproduced numbers), `apply_memory_veto` makes the verdict
+  `contradicted` with a `memory_veto` reason (the verifier event carries `memory_veto: true`;
+  REPLAN follows as for any contradiction) and `propose_deprecation` emits one
+  `memory_deprecation_proposed` event per memory (node `verifier.memory`, ids only) and, when
+  `make_verifier_node(memory=, memory_workspace_id=)` is given, negative feedback through the
+  Memory Manager, which alone decides when a memory goes stale. A check that did not complete
+  (timeout, budget, error, invalid reply) is no evidence: no veto. It needs the verifier agent;
+  without it nothing re-derives the claim. Findings without memory ids are untouched.
 
 Tests: `tests/verification/test_agent.py` (scripted model, offline). Security view of the same
 agent: `docs/security.md`.
@@ -192,13 +250,14 @@ of an unmatched cell), `direction_consistency` ("fell 12%" beside a positive gro
 `distinct_claim` ("unique" claim, COUNT without DISTINCT) and `duplicate_rows` (repeated rows and
 ids behind a counted claim). A test asserts the benign false-positive count does not rise.
 
-## Not done / follow-ups
+## Verification behavior
 
-- Wiring `make_verify_node` into the real run pipeline and feeding `audit_report` into the Report
-  phase (and its caveats) is left to the pipeline work; `on_result` exposes the per-finding results
-  for that.
+- The verifier receives no memory in its prompt. If an independent calculation contradicts a
+  memory-backed finding, [the veto logic](../dataworker/verification/memory_veto.py) proposes
+  deprecation and records negative feedback through the memory manager. An inconclusive
+  verification leaves the memory unchanged.
 - Static fan-out detection is syntactic; it cannot tell a join on a unique key from a one-to-many
   one. A catalog-aware version (known keys per table) would remove those warnings.
-- Ablation hooks: `critic=None` gives L1-only; passing `checks=[...]` to `verify_deterministic`
+- Ablation hooks: the `verify_step` / `verify_finding` / `verify_report` flags above; `critic=None` gives L1-only; passing `checks=[...]` to `verify_deterministic`
   runs a subset. A whole-node "no verification" baseline is the orchestrator's default
   `pass_verify`.

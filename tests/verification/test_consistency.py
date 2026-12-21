@@ -91,6 +91,13 @@ def test_unbounded_ratio_column_is_exempt() -> None:
     assert sev(rep, CHECK_RATIO) is P
 
 
+def test_count_column_that_mentions_a_rate_is_not_a_share() -> None:
+    # b1_5: 'min_rate_orders' (the order count needed to rate a seller) reached 200 and failed
+    rep = run("Rates were rated over 429 sellers.", {"min_rate_orders": [200, 200], "n": [1, 2]})
+    assert sev(rep, CHECK_RATIO) is P
+    assert sev(run("x", {"late_rate": [250.0]}), CHECK_RATIO) is F
+
+
 # ------------------------------------------------------------------------------ near miss
 
 
@@ -115,6 +122,16 @@ def test_cell_already_matched_by_another_number_is_not_reused() -> None:
     # 2,450 is "derived" next to 2,356, which another claimed number already accounts for
     rep = run("Revenue 2,356 grew to 2,450.", {"a": [2356.0]})
     assert sev(rep, CHECK_NEAR_MISS) is P
+
+
+def test_claimed_entity_count_equal_to_row_count_is_not_a_near_miss() -> None:
+    # b1_5: "429 sellers" is the row count after a HAVING filter, 423 an unrelated cell
+    data = {"seller_id": [f"s{i}" for i in range(429)], "orders_count": [423] + [1] * 428}
+    rep = run("Among 429 sellers, cancellation rates ranged widely.", data)
+    assert sev(rep, CHECK_NEAR_MISS) is P
+    # distinct count of a key column, with more rows than keys
+    data2 = {"k": ["a", "a", "b"] * 150, "orders_count": [423] * 450}
+    assert sev(run("There were 2 or 450 keys, 2,000 sellers.", data2), CHECK_NEAR_MISS) is P
 
 
 def test_small_numbers_never_trigger_near_miss() -> None:

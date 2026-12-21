@@ -14,6 +14,8 @@ stateDiagram-v2
     explore --> plan
     plan --> execute
     execute --> verify
+    execute --> await_clarification: orchestrator question (interactive)
+    await_clarification --> execute: user answer
     verify --> plan: replan (retry)
     verify --> execute: retry_execute (retry)
     verify --> report: pass
@@ -40,7 +42,7 @@ generated from it, and routing asserts each chosen edge is declared.
 | clarify | understand, partial |
 | explore | plan, partial |
 | plan | execute, partial |
-| execute | verify, partial |
+| execute | verify, partial, execute (the pause below) |
 | verify | plan, execute, report, partial |
 | report | reflect |
 | partial | reflect |
@@ -56,6 +58,10 @@ between nodes, so a node is never cut midway; the budget is exceeded by at most 
 paused (clarification) or crashed is not charged. Exhausting any budget, or verify failing after
 its retries, goes to `partial`: findings so far, phases and plan steps not done, and why.
 
+`max_cost_usd` (default none) adds a dollar budget: `BudgetUsage.cost_usd` is charged from the run's
+cost meter after every node and exhaustion is `BudgetReason.COST` (`cost_budget_exhausted`). With no
+dollar budget nothing changes. Details: docs/llm-queue-and-cost.md.
+
 ## Clarify: pause and resume
 
 `clarify` runs the injected node, then `await_clarification` calls LangGraph `interrupt()`. The run
@@ -63,6 +69,13 @@ returns with `__interrupt__`; continue with `graph.invoke(resume_input(answer), 
 same `thread_id`. This works with `MemorySaver` and the Postgres saver (both need a checkpointer;
 `build_graph` falls back to an in-memory one). The pause node is not wrapped by `instrument_node`
 because `interrupt()` raises, which would be logged as a node error.
+
+The same pause node serves a question the orchestrator agent asks during Execute (the edge
+`execute -> execute` of the table, routed through `await_clarification`): the node returns
+`needs_clarification` with the question, `decide_next` counts it as one clarification round
+(`max_clarifications` is per run, Understand's rounds included), and after the answer the pause
+returns to the phase that asked (`state.phase`), so `execute` runs again with the plan, the done
+steps and the findings of the first pass intact. See `docs/orchestrator-fanout.md`.
 
 Known follow-up: `RunManager.run_graph` treats any return from `invoke` as success and resumes
 with `invoke(None)`; it must learn to detect a pending interrupt (`snapshot.next`) and to pass

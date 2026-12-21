@@ -116,9 +116,10 @@ class Harness:
         cancel_check: Callable[[str], bool] | None = None,
         policy: ReplanPolicy | None = None,
         deps: dict[str, list[str]] | None = None,
+        tree: PlanTree | None = None,
     ) -> None:
         self.plans = InMemoryPlanRepository()
-        self.plans.save_revision(RUN, tree_of(*steps, deps=deps))
+        self.plans.save_revision(RUN, tree or tree_of(*steps, deps=deps))
         self.agents = InMemoryAgentRunRepository()
         self.ledger = InMemoryFindingsLedger()
         self.sink = InMemoryEventSink()
@@ -300,16 +301,16 @@ def test_one_failing_investigator_does_not_lose_its_siblings() -> None:
     assert not fanout_threads()
 
 
-def test_a_stopped_early_investigator_keeps_findings_but_the_step_fails() -> None:
+def test_a_stopped_early_investigator_with_a_finding_leaves_the_step_done() -> None:
     def runner(brief: InvestigatorBrief, ctx: AgentContext) -> InvestigatorResult:
         res = finding_for(ctx, sid(brief))
         return res.model_copy(update={"stop_reason": StopReason.STEP_CAP})
 
     h = Harness(("s1",), runner)
     result = h.fan.execute(h.state())
-    assert [f.id for f in result.findings] == ["f-s1"] and result.done_step_ids == []
+    assert [f.id for f in result.findings] == ["f-s1"] and result.done_step_ids == ["s1"]
     assert h.investigators()[0].status is AgentStatus.BUDGET_EXHAUSTED
-    assert h.step_status("s1") is StepStatus.FAILED
+    assert h.step_status("s1") is StepStatus.DONE
 
 
 def test_ref_missing_from_the_ledger_is_dropped_and_reported() -> None:
@@ -427,8 +428,9 @@ def test_sub_budget_reaches_the_brief_and_the_agent_row() -> None:
         ("s1", "s2"), runner, budgets=BudgetConfig(max_tokens=40_000), config=FanOutConfig()
     )
     h.fan.execute(h.state())
-    assert seen and all(b.max_tokens == 15_000 for b in seen)  # 40k * .75 / 2
-    assert all(r.budget.max_tokens == 15_000 for r in h.investigators())
+    # the only wave: no later wave needs the reserve, so it is released (40k / 2)
+    assert seen and all(b.max_tokens == 20_000 for b in seen)
+    assert all(r.budget.max_tokens == 20_000 for r in h.investigators())
 
 
 def test_second_wave_sees_the_tokens_the_first_one_spent() -> None:

@@ -643,6 +643,132 @@
         "execute_sql",
         "preview_artifact"
       ]
+    },
+    {
+      "id": "ts-35",
+      "role": "investigator",
+      "phase": "execute",
+      "situation": "Fit a model predicting whether an order gets a review score of 1-2 from delay, freight, price and item count, and report which factors matter most. Artifact art-50 has all the columns.",
+      "acceptable_first": [
+        "logistic_regression"
+      ],
+      "trajectory": [
+        "logistic_regression"
+      ],
+      "alt_trajectories": [],
+      "forbidden": [
+        "correlation",
+        "linear_regression",
+        "execute_python"
+      ]
+    },
+    {
+      "id": "ts-36",
+      "role": "investigator",
+      "phase": "execute",
+      "situation": "Is the share of late deliveries different between SP and RJ? Artifact art-51 has a 0/1 is_late column and a state column.",
+      "acceptable_first": [
+        "proportion_test"
+      ],
+      "trajectory": [
+        "proportion_test"
+      ],
+      "alt_trajectories": [],
+      "forbidden": [
+        "chi_square",
+        "compare_groups",
+        "execute_python"
+      ]
+    },
+    {
+      "id": "ts-37",
+      "role": "investigator",
+      "phase": "execute",
+      "situation": "Review scores are skewed ordinal 1-5; run a non-parametric rank-sum test of review_score between late and on-time orders in artifact art-52.",
+      "acceptable_first": [
+        "mann_whitney"
+      ],
+      "trajectory": [
+        "mann_whitney"
+      ],
+      "alt_trajectories": [],
+      "forbidden": [
+        "compare_groups",
+        "correlation",
+        "execute_python"
+      ]
+    },
+    {
+      "id": "ts-38",
+      "role": "investigator",
+      "phase": "execute",
+      "situation": "Do payment methods differ in average order value, over all orders? Artifact art-61 has one row per payment_type with order_count, avg_value and stddev_value from a GROUP BY.",
+      "acceptable_first": [
+        "compare_means_summary"
+      ],
+      "trajectory": [
+        "compare_means_summary"
+      ],
+      "alt_trajectories": [],
+      "forbidden": [
+        "compare_groups",
+        "sample_table",
+        "execute_python"
+      ]
+    },
+    {
+      "id": "ts-39",
+      "role": "investigator",
+      "phase": "execute",
+      "situation": "Is the late-delivery rate different across the 5 regions? Artifact art-62 has one row per region with late_orders and total_orders.",
+      "acceptable_first": [
+        "proportion_test"
+      ],
+      "trajectory": [
+        "proportion_test"
+      ],
+      "alt_trajectories": [],
+      "forbidden": [
+        "chi_square",
+        "compare_means_summary",
+        "execute_python"
+      ]
+    },
+    {
+      "id": "ts-40",
+      "role": "investigator",
+      "phase": "execute",
+      "situation": "Does the late-delivery effect on review score differ by product category? Artifact art-63 has one row per category with n, avg_score and stddev_score for late and on-time orders (n_late, avg_late, sd_late, n_ontime, avg_ontime, sd_ontime).",
+      "acceptable_first": [
+        "heterogeneity_test"
+      ],
+      "trajectory": [
+        "heterogeneity_test"
+      ],
+      "alt_trajectories": [],
+      "forbidden": [
+        "compare_means_summary",
+        "compare_groups",
+        "execute_python"
+      ]
+    },
+    {
+      "id": "ts-41",
+      "role": "investigator",
+      "phase": "execute",
+      "situation": "Is the gap in refund rate between mobile and desktop users the same in every country? Artifact art-64 has one row per country with users and refunds for mobile and for desktop.",
+      "acceptable_first": [
+        "heterogeneity_test"
+      ],
+      "trajectory": [
+        "heterogeneity_test"
+      ],
+      "alt_trajectories": [],
+      "forbidden": [
+        "proportion_test",
+        "chi_square",
+        "execute_python"
+      ]
     }
   ]
 }

@@ -173,8 +173,8 @@ def test_run_view_event_page_and_artifact_shapes_match_live_runs(server: Server,
     assert set(detail) == set(live_detail) and set(detail["preview"]) == set(live_detail["preview"])
     assert view["status"] == "succeeded" and view["report_kind"] == "full"
     assert view["report"].startswith("# Report: Which order statuses")
-    assert view["artifact_count"] == 2 and view["last_seq"] == 31
-    assert page["done"] is True and page["next_after"] == 31 and len(page["events"]) == 31
+    assert view["artifact_count"] == 2 and view["last_seq"] == 33
+    assert page["done"] is True and page["next_after"] == 33 and len(page["events"]) == 33
     assert detail["sql"].startswith("SELECT status, COUNT(*)") and detail["tables"] == ["orders"]
     assert detail["preview"]["rows"][0] == ["delivered", 3]
     assert server.calls == []
@@ -187,7 +187,7 @@ def test_view_follows_the_recording_in_real_time(server: Server):
     assert first["status"] == "running" and first["report"] is None and first["last_seq"] == 1
     server.clock.advance(5)
     mid = c.get(f"/runs/{rid}").json()
-    assert 1 < mid["last_seq"] < 31 and mid["phase"] in {"understand", "explore", "plan"}
+    assert 1 < mid["last_seq"] < 33 and mid["phase"] in {"understand", "explore", "plan"}
     server.clock.advance(60)
     done = c.get(f"/runs/{rid}").json()
     assert done["status"] == "succeeded" and done["finished_at"] is not None
@@ -246,9 +246,9 @@ def test_sse_streams_the_whole_run_with_ids_and_an_end_frame(server: Server):
     assert r.headers["cache-control"] == "no-cache"
     fr = frames(r.text)
     ev = run_events(fr)
-    assert [e["seq"] for e in ev] == list(range(1, 32))
-    assert [f["id"] for f in fr if "id" in f] == [str(i) for i in range(1, 32)]
-    assert end_of(fr) == {"status": "succeeded", "reason": "succeeded", "last_seq": 31}
+    assert [e["seq"] for e in ev] == list(range(1, 34))
+    assert [f["id"] for f in fr if "id" in f] == [str(i) for i in range(1, 34)]
+    assert end_of(fr) == {"status": "succeeded", "reason": "succeeded", "last_seq": 33}
     assert r.text.startswith("retry: 3000\n\n")
     assert server.clock.t - 1000 >= 17  # it really took the recording's time
     assert server.calls == []
@@ -258,10 +258,10 @@ def test_sse_resumes_after_last_event_id(server: Server):
     c = server.client()
     rid = start(c, speed="instant")
     fr = frames(c.get(f"/runs/{rid}/events", headers={"Last-Event-ID": "20"}).text)
-    assert [e["seq"] for e in run_events(fr)] == list(range(21, 32))
-    assert frames(c.get(f"/runs/{rid}/events", headers={"Last-Event-ID": "31"}).text)[-1][
+    assert [e["seq"] for e in run_events(fr)] == list(range(21, 34))
+    assert frames(c.get(f"/runs/{rid}/events", headers={"Last-Event-ID": "33"}).text)[-1][
         "data"
-    ] == {"status": "succeeded", "reason": "succeeded", "last_seq": 31}
+    ] == {"status": "succeeded", "reason": "succeeded", "last_seq": 33}
     bad = c.get(f"/runs/{rid}/events", headers={"Last-Event-ID": "abc"})
     assert bad.status_code == 400 and bad.json()["error"]["code"] == "invalid_last_event_id"
 
@@ -293,7 +293,7 @@ def test_clarification_pause_ends_the_stream_then_answer_and_reconnect(server: S
     r = c.post(f"/runs/{rid}/answer", json={"answer": "b"})
     assert r.status_code == 202 and r.json() == {"run_id": rid, "status": "running"}
     fr2 = frames(c.get(f"/runs/{rid}/events", headers={"Last-Event-ID": "6"}).text)
-    assert [e["seq"] for e in run_events(fr2)] == list(range(7, 32))
+    assert [e["seq"] for e in run_events(fr2)] == list(range(7, 34))
     assert end_of(fr2)["status"] == "succeeded"
     view = c.get(f"/runs/{rid}").json()
     assert view["status"] == "succeeded" and view["question"] is None

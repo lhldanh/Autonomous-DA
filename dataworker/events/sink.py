@@ -10,7 +10,7 @@ from typing import Any, Protocol, runtime_checkable
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session, sessionmaker
 
-from dataworker.db.models import AnalysisRun, EventType, RunEvent
+from dataworker.db.models import AnalysisRun, EventType, RunEvent, RunStatus
 from dataworker.events.payload import MAX_PAYLOAD_BYTES, Redactor, default_redact, prepare_payload
 from dataworker.events.tagging import current_agent_run_id
 
@@ -54,6 +54,27 @@ class EventSink(Protocol):
     def list_events(self, run_id: str, *, agent_run_id: str | None = None) -> list[EventRecord]:
         """Events in seq order; with `agent_run_id`, only those tagged with it."""
         ...
+
+
+# After a run is `cancelled` or `failed` its stream is closed: a worker thread that was mid-call
+# when the run ended must not append (`llm_call`, `node_end`, ...) behind the terminal event. Only
+# the `cancelled` event itself may still be written, and a resume reopens a failed run.
+CLOSED_STATUSES = frozenset({RunStatus.CANCELLED, RunStatus.FAILED})
+# The run manager's own cancel events: a run cancelled while still pending commits `cancelled`
+# before it announces `cancel_requested`, and both are idempotent (`run:cancel_requested`).
+ALLOWED_WHEN_CLOSED = frozenset({EventType.CANCELLED, EventType.CANCEL_REQUESTED})
+
+
+def _dropped(run_id: str, event_type: EventType, node: str | None) -> EventRecord:
+    """What `emit` returns for an event refused after the run's terminal status (not stored)."""
+    return EventRecord(
+        run_id=run_id,
+        seq=0,
+        ts=datetime.now(UTC),
+        event_type=event_type,
+        node=node,
+        payload={"after_terminal": True},
+    )
 
 
 def _record(e: RunEvent) -> EventRecord:
@@ -105,10 +126,14 @@ class PostgresEventSink:
         tag = agent_run_id if agent_run_id is not None else current_agent_run_id()
         with self._sf.begin() as s:
             locked = s.execute(
-                select(AnalysisRun.id).where(AnalysisRun.id == run_id).with_for_update()
-            ).scalar_one_or_none()
+                select(AnalysisRun.id, AnalysisRun.status)
+                .where(AnalysisRun.id == run_id)
+                .with_for_update()
+            ).one_or_none()
             if locked is None:
                 raise LookupError(f"unknown run {run_id!r}")
+            if locked.status in CLOSED_STATUSES and event_type not in ALLOWED_WHEN_CLOSED:
+                return _dropped(run_id, event_type, node)
             if idempotency_key is not None:
                 existing = s.execute(
                     select(RunEvent).where(
@@ -156,6 +181,7 @@ class InMemoryEventSink:
         self, *, redactor: Redactor = default_redact, max_payload_bytes: int = MAX_PAYLOAD_BYTES
     ) -> None:
         self._events: dict[str, list[EventRecord]] = {}
+        self._closed: set[str] = set()
         self._lock = threading.Lock()
         self._redactor = redactor
         self._max = max_payload_bytes
@@ -176,6 +202,8 @@ class InMemoryEventSink:
         data, truncated = prepare_payload(payload, self._redactor, self._max)
         tag = agent_run_id if agent_run_id is not None else current_agent_run_id()
         with self._lock:
+            if run_id in self._closed and event_type not in ALLOWED_WHEN_CLOSED:
+                return _dropped(run_id, event_type, node)
             events = self._events.setdefault(run_id, [])
             if idempotency_key is not None:
                 for e in events:
@@ -197,6 +225,15 @@ class InMemoryEventSink:
             )
             events.append(rec)
             return rec
+
+    def close(self, run_id: str) -> None:
+        """Refuse every later event of the run except `cancelled` (the run ended)."""
+        with self._lock:
+            self._closed.add(run_id)
+
+    def reopen(self, run_id: str) -> None:
+        with self._lock:
+            self._closed.discard(run_id)
 
     def list_events(self, run_id: str, *, agent_run_id: str | None = None) -> list[EventRecord]:
         with self._lock:

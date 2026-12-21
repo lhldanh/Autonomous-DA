@@ -20,8 +20,20 @@ class RunOptions(BaseModel):
     max_steps: int | None = Field(default=None, ge=1, le=200)
     max_tokens: int | None = Field(default=None, ge=1_000, le=2_000_000)
     max_seconds: float | None = Field(default=None, gt=0, le=3600)
+    # dollars for the whole run; a model with no price falls back to the token budget alone
+    max_cost_usd: float | None = Field(default=None, gt=0, le=10_000)
     # an uploaded data source (`POST /datasources`); absent = the server's built-in dataset
     datasource_id: str | None = Field(default=None, pattern=r"^ds_[0-9a-f]{12}$")
+
+    def budget_kwargs(self, operator_max_cost_usd: float | None = None) -> dict[str, Any]:
+        """The budget fields of this request for `BudgetConfig`. A client may lower the dollar
+        budget, never raise it above the operator's `PIPELINE_MAX_COST_USD`."""
+        out = self.model_dump(exclude_none=True, exclude={"datasource_id"})
+        if operator_max_cost_usd is not None:
+            out["max_cost_usd"] = min(
+                out.get("max_cost_usd", operator_max_cost_usd), operator_max_cost_usd
+            )
+        return out
 
 
 class CreateRunRequest(BaseModel):
@@ -83,6 +95,7 @@ class RunView(BaseModel):
     report_kind: str | None = None
     error: str | None = None
     artifact_count: int = 0
+    trace_url: str | None = None  # Langfuse trace of the run; null unless configured
 
 
 class CancelResponse(BaseModel):
@@ -173,3 +186,19 @@ class AgentView(BaseModel):
 class AgentList(BaseModel):
     run_id: str
     agents: list[AgentView]  # parents before children, creation order
+
+
+class TierUsageView(BaseModel):
+    tier: str  # orchestrator | verifier | investigator | planner | default
+    calls: int
+    input_tokens: int
+    output_tokens: int
+    cost_usd: float | None  # None: a model used here has no price (see LLM_PRICES)
+    models: list[str]
+
+
+class UsageSummary(BaseModel):
+    run_id: str
+    tiers: list[TierUsageView]
+    total_tokens: int
+    total_cost_usd: float | None

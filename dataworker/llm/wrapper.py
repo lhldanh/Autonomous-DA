@@ -18,10 +18,14 @@ from langchain_core.runnables import Runnable, RunnableBinding
 from langchain_core.tools import BaseTool
 from pydantic import ConfigDict
 
+from dataworker.events.tagging import current_agent_run_id
+from dataworker.execution.cancel import current_token
+from dataworker.llm.cost import CostMeter
 from dataworker.llm.errors import LLMRetryExhausted
 from dataworker.llm.queue import LlmCallQueue, estimate_tokens
 from dataworker.llm.retry import RetryPolicy, call_with_retry
 from dataworker.llm.usage import UsageEvent, UsageRecorder, extract_token_counts
+from dataworker.observability import span
 
 
 class ManagedChatModel(BaseChatModel):
@@ -39,6 +43,9 @@ class ManagedChatModel(BaseChatModel):
     # Optional shared queue (concurrency, rate limits, 429 backoff). None: calls go straight out.
     queue: LlmCallQueue | None = None
     priority: int | None = None  # None: derived from `caller`
+    # Optional dollar meter: refuses a call once the run's dollar budget is used up, and prices
+    # every call it makes. None: no cost accounting (the default).
+    cost_meter: CostMeter | None = None
 
     @property
     def _llm_type(self) -> str:
@@ -61,6 +68,8 @@ class ManagedChatModel(BaseChatModel):
         **kwargs: Any,
     ) -> ChatResult:
         attempts = 0
+        if self.cost_meter is not None:
+            self.cost_meter.admit(self.model_name, self.caller)  # raises CostBudgetExceeded
 
         def mark(n: int) -> None:
             nonlocal attempts
@@ -74,6 +83,15 @@ class ManagedChatModel(BaseChatModel):
         if queue is not None:
             # One slot per attempt: backoff sleeps in call_with_retry happen outside the queue.
             est = estimate_tokens(messages)
+            # An investigator's calls carry its agent run id; when its cancel token is set the
+            # queue drops this agent's waiting calls (and only this agent's).
+            agent_id = current_agent_run_id()
+            token = current_token()
+            if token is not None and agent_id is not None:
+                token.checkpoint()
+                token.on_cancel(
+                    f"llm-queue:{id(queue)}", lambda: queue.cancel_agent(agent_id, self.run_id)
+                )
 
             def send() -> ChatResult:
                 return queue.call(
@@ -83,23 +101,36 @@ class ManagedChatModel(BaseChatModel):
                     priority=self.priority,
                     est_tokens=est,
                     actual_tokens=lambda r: sum(extract_token_counts(r)) or None,
+                    agent_id=agent_id,
                 )
 
         start = self.clock()
-        try:
-            result = call_with_retry(
-                send,
-                self.policy,
-                sleep=self.sleep,
-                rng=self.rng,
-                on_attempt=mark,
+        with span("llm_call", run_id=self.run_id, caller=self.caller, model=self.model_name) as sp:
+            try:
+                result = call_with_retry(
+                    send,
+                    self.policy,
+                    sleep=self.sleep,
+                    rng=self.rng,
+                    on_attempt=mark,
+                )
+            except Exception as exc:
+                self._record(0, 0, self.clock() - start, attempts, False, exc)
+                sp.set(attempts=attempts, duration_s=self.clock() - start)
+                sp.status(False, type(exc).__name__)
+                raise
+            if not (result.llm_output or {}).get("model_name"):  # name the model for event logs
+                result.llm_output = {**(result.llm_output or {}), "model_name": self.model_name}
+            tin, tout = extract_token_counts(result)
+            self._record(tin, tout, self.clock() - start, attempts, True, None)
+            sp.set(
+                input_tokens=tin,
+                output_tokens=tout,
+                attempts=attempts,
+                duration_s=self.clock() - start,
             )
-        except Exception as exc:
-            self._record(0, 0, self.clock() - start, attempts, False, exc)
-            raise
-        tin, tout = extract_token_counts(result)
-        self._record(tin, tout, self.clock() - start, attempts, True, None)
-        return result
+            sp.status(True)
+            return result
 
     def _record(
         self,
@@ -113,19 +144,20 @@ class ManagedChatModel(BaseChatModel):
         error = None
         if exc is not None:
             error = type(exc).__name__ if not isinstance(exc, LLMRetryExhausted) else repr(exc)
-        self.recorder.record(
-            UsageEvent(
-                run_id=self.run_id,
-                caller=self.caller,
-                model=self.model_name,
-                input_tokens=tin,
-                output_tokens=tout,
-                latency_s=latency,
-                attempts=attempts,
-                success=success,
-                error=error,
-            )
+        event = UsageEvent(
+            run_id=self.run_id,
+            caller=self.caller,
+            model=self.model_name,
+            input_tokens=tin,
+            output_tokens=tout,
+            latency_s=latency,
+            attempts=attempts,
+            success=success,
+            error=error,
         )
+        self.recorder.record(event)
+        if self.cost_meter is not None:
+            self.cost_meter.record(event)
 
     def bind_tools(
         self,

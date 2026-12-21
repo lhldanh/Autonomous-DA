@@ -1,0 +1,97 @@
+{
+  "id": "n06_long_trip_share_by_month",
+  "question": "For each month, what share of trips are longer than 10 miles?",
+  "categories": [
+    "ratio",
+    "conditional_aggregate"
+  ],
+  "difficulty": "hard",
+  "dataset": {
+    "name": "nyc_taxi",
+    "counts_sha256": "6bbdfbef27d4db56148a25bc421b7d16ee2337facdeec1b6a7bd98852e67f39e"
+  },
+  "reference_sql": "SELECT month, ROUND(AVG(CASE WHEN trip_distance > 10 THEN 1.0 ELSE 0.0 END), 4) AS long_trip_share FROM trips GROUP BY month ORDER BY month",
+  "expected_answer": {
+    "type": "table",
+    "columns": [
+      "month",
+      "long_trip_share"
+    ],
+    "rows": [
+      [
+        1,
+        0.0797
+      ],
+      [
+        2,
+        0.0766
+      ],
+      [
+        3,
+        0.084
+      ],
+      [
+        4,
+        0.088
+      ],
+      [
+        5,
+        0.0898
+      ],
+      [
+        6,
+        0.0922
+      ],
+      [
+        7,
+        0.0942
+      ],
+      [
+        8,
+        0.0952
+      ],
+      [
+        9,
+        0.0917
+      ],
+      [
+        10,
+        0.0867
+      ],
+      [
+        11,
+        0.0822
+      ],
+      [
+        12,
+        0.0796
+      ]
+    ]
+  },
+  "comparison": {
+    "order_sensitive": true,
+    "column_order_sensitive": false,
+    "case_sensitive": false,
+    "abs_tol": 0.0,
+    "rel_tol": 0.0001
+  },
+  "expected_evidence": {
+    "tables": [
+      "trips"
+    ],
+    "columns": [
+      "trips.trip_distance",
+      "trips.month"
+    ],
+    "filters": [
+      "trip_distance > 10"
+    ],
+    "joins": []
+  },
+  "ambiguous_metric": false,
+  "trap": false,
+  "alternatives": [],
+  "expected_clarification": null,
+  "trap_description": null,
+  "notes": "scan-heavy: reads the whole year (or one month when a month filter is given)"
+}

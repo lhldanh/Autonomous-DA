@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import json
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from fastapi.testclient import TestClient
@@ -46,6 +46,16 @@ def sse_frames(client: TestClient, url: str, headers: dict[str, str] | None = No
                     events.append(data)
                     ids.append(eid or "")
     return events, end, ids
+
+
+def test_budgets_used_survives_restart(env: Env):
+    client = env.client()
+    run_id = post_run(client).json()["run_id"]
+    before = client.get(f"/runs/{run_id}").json()["budgets_used"]
+    cast(Any, client.app).state.service._pipelines.clear()  # a restart: no cached pipeline
+    after = client.get(f"/runs/{run_id}").json()["budgets_used"]
+    assert after is not None and after["steps"] >= before["steps"] > 0
+    assert after["tokens"] >= before["tokens"]
 
 
 # --- happy path -----------------------------------------------------------------------------
@@ -517,3 +527,67 @@ def test_background_thread_run_streams_live(env: Env):
         assert client.get(f"/runs/{run_id}").json()["status"] == "succeeded"
     finally:
         runner.shutdown()
+
+
+def test_a_client_cannot_raise_the_operator_dollar_budget() -> None:
+    from dataworker.api.models import RunOptions
+
+    assert RunOptions(max_cost_usd=9_000).budget_kwargs(2.5)["max_cost_usd"] == 2.5
+    assert RunOptions(max_cost_usd=1.0).budget_kwargs(2.5)["max_cost_usd"] == 1.0
+    assert RunOptions().budget_kwargs(2.5)["max_cost_usd"] == 2.5
+    assert "max_cost_usd" not in RunOptions().budget_kwargs(None)
+    assert RunOptions(max_cost_usd=9_000).budget_kwargs(None)["max_cost_usd"] == 9_000
+    assert "datasource_id" not in RunOptions(datasource_id="ds_0123456789ab").budget_kwargs()
+
+
+def test_artifacts_listed_from_gateway_artifact_ids(env: Env):
+    """The tool gateway records `artifact_ids` (a list) with no `status` key."""
+    import polars as pl
+
+    from dataworker.db.models import EventType
+    from dataworker.execution import Provenance
+
+    client = env.client()
+    run_id = post_run(client).json()["run_id"]
+    frame = pl.DataFrame({"x": [1, 2]})
+    prov = Provenance(
+        normalized_sql="SELECT 1",
+        original_sql_sha256="0" * 64,
+        connector_kind="other",
+        dialect="spark",
+        tables=["t"],
+        columns=frame.columns,
+        started_at="2026-01-01T00:00:00Z",
+        elapsed_ms=1,
+        row_count=2,
+        row_cap=1000,
+        truncated=False,
+        limit_enforced=None,
+        executor_version="t",
+        query_id="q-gw",
+    )
+    ref = env.artifacts.put(frame, prov)
+    env.sink.emit(run_id, EventType.TOOL_RESULT, payload={"artifact_ids": [ref.artifact_id]})
+    env.sink.emit(
+        run_id, EventType.TOOL_RESULT, payload={"status": "error", "artifact_ids": ["art-nope"]}
+    )
+    ids = artifact_ids(client, run_id)
+    assert ref.artifact_id in ids and "art-nope" not in ids
+    assert client.get(f"/runs/{run_id}").json()["artifact_count"] == len(ids)
+
+
+def test_run_view_trace_url_only_when_langfuse_is_configured(env: Env) -> None:
+    from dataworker.observability import trace_id_for_run
+
+    plain = env.client()
+    run_id = post_run(plain).json()["run_id"]
+    assert plain.get(f"/runs/{run_id}").json()["trace_url"] is None
+    half = env.client(langfuse_base_url="http://localhost:3000")
+    assert half.get(f"/runs/{run_id}").json()["trace_url"] is None
+    on = env.client(langfuse_base_url="http://localhost:3000/", langfuse_project_id="proj-1")
+    assert on.get(f"/runs/{run_id}").json()["trace_url"] == (
+        f"http://localhost:3000/project/proj-1/traces/{trace_id_for_run(run_id)}"
+    )
+    for bad in ("javascript:alert(1)", "ftp://x", 'http://x/"><b>'):
+        off = env.client(langfuse_base_url=bad, langfuse_project_id="proj-1")
+        assert off.get(f"/runs/{run_id}").json()["trace_url"] is None

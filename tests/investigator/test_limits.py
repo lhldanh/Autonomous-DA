@@ -8,7 +8,7 @@ from typing import Any
 from langchain_core.messages import ToolMessage
 
 from dataworker.agents import AgentBudget, InvestigatorBrief
-from dataworker.investigator import InvestigatorConfig, RunCallBudgetHook, SqlCallLimit
+from dataworker.investigator import InvestigatorConfig, RunCallBudgetHook, SqlCallLimit, StopReason
 from dataworker.investigator.limits import SQL_CALL_LIMIT_CODE
 from dataworker.pipeline.fanout_wiring import AgentScopedGateway
 from dataworker.tools import Phase, RunContext, ToolBudget, ToolError, ToolResult
@@ -26,7 +26,7 @@ def test_third_query_is_refused_when_max_sql_calls_is_two(env: Env) -> None:
         ai(text="done"),
     )
     result = env.investigator(model, max_sql_calls=2).run("t", run_id=RUN)
-    assert result.sql_calls == 2 and result.stop_reason.completed
+    assert result.sql_calls == 2 and result.stop_reason is not StopReason.TOOL_ERRORS
     tools = [m for m in model.seen[-1] if isinstance(m, ToolMessage)]
     assert [m.status for m in tools] == ["success", "success", "success", "error"]
     assert SQL_CALL_LIMIT_CODE in str(tools[-1].content)

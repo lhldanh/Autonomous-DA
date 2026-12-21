@@ -233,3 +233,4 @@ benchmarks/results/*
 
 # DataWorker local run output
 .dataworker/
+!web/src/lib/

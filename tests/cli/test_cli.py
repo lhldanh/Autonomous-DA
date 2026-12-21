@@ -272,3 +272,62 @@ def test_default_runtime_is_interactive_unless_yes(monkeypatch, argv, interactiv
     default_runtime_factory(build_parser().parse_args(argv))
 
     assert seen["interactive"] is interactive
+
+
+def test_dataset_flags_default_to_olist(monkeypatch):
+    from dataworker.cli.app import build_parser
+
+    monkeypatch.delenv("DATAWORKER_DATASET", raising=False)
+    monkeypatch.delenv("NYC_TAXI_ROOT", raising=False)
+    args = build_parser().parse_args(["run", "x"])
+    assert args.dataset == "olist"
+    assert args.data_root.parts[-3:] == ("nyc_taxi", "trips") or args.data_root.name == "trips"
+
+
+def test_dataset_flags_and_env(monkeypatch):
+    from dataworker.cli.app import build_parser
+
+    args = build_parser().parse_args(["run", "x", "--dataset", "nyc_taxi", "--data-root", "/d/t"])
+    assert (args.dataset, args.data_root) == ("nyc_taxi", Path("/d/t"))
+    assert build_parser().parse_args(["answer", "r", "t", "--dataset", "nyc_taxi"]).dataset == (
+        "nyc_taxi"
+    )
+    monkeypatch.setenv("DATAWORKER_DATASET", "nyc_taxi")
+    monkeypatch.setenv("NYC_TAXI_ROOT", "/env/trips")
+    args = build_parser().parse_args(["run", "x"])
+    assert (args.dataset, args.data_root) == ("nyc_taxi", Path("/env/trips"))
+
+
+def test_unknown_dataset_is_a_usage_error(tmp_runtime, capsys):
+    rt = tmp_runtime(good_model())
+    assert cli(rt, "run", "x", "--yes", "--dataset", "mystery") == USAGE
+    assert "unknown dataset" in capsys.readouterr().err
+
+
+def test_default_runtime_passes_the_dataset(monkeypatch):
+    import dataworker.cli.runtime as runtime_mod
+    from dataworker.cli.app import build_parser, default_runtime_factory
+
+    seen: dict[str, object] = {}
+    monkeypatch.setattr(runtime_mod, "PostgresRuntime", lambda **kw: seen.update(kw))
+    argv = ["run", "x", "-y", "--dataset", "nyc_taxi", "--data-root", "/d/t"]
+    default_runtime_factory(build_parser().parse_args(argv))
+    assert seen["dataset"] == "nyc_taxi"
+    assert seen["data_root"] == Path("/d/t")
+    assert seen["pipeline_config"].scan_budget_bytes == 8 * 1024**3  # type: ignore[attr-defined]
+
+
+def test_scan_budget_defaults_per_dataset(monkeypatch):
+    from dataworker.cli.app import build_parser, config_from_args
+
+    monkeypatch.delenv("PIPELINE_SCAN_BUDGET_BYTES", raising=False)
+    parse = build_parser().parse_args
+    assert config_from_args(parse(["run", "x"])).scan_budget_bytes == 50 * 1024**3
+    assert (
+        config_from_args(parse(["run", "x", "--dataset", "nyc_taxi"])).scan_budget_bytes
+        == 8 * 1024**3
+    )
+    explicit = parse(["run", "x", "--dataset", "nyc_taxi", "--scan-budget-gib", "2"])
+    assert config_from_args(explicit).scan_budget_bytes == 2 * 1024**3
+    monkeypatch.setenv("PIPELINE_SCAN_BUDGET_BYTES", "12345")
+    assert config_from_args(parse(["run", "x", "--dataset", "nyc_taxi"])).scan_budget_bytes == 12345

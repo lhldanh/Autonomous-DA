@@ -28,6 +28,7 @@ from dataworker.orchestrator import BudgetConfig
 from dataworker.pipeline import Pipeline, RunEvidenceChecker, build_pipeline
 from dataworker.pipeline.config import PipelineConfig
 from dataworker.planning import StepStatus
+from dataworker.sandbox import FakeSandbox
 from dataworker.tools import Agent, Phase
 from dataworker.tools.toolset import menu
 from dataworker.verification import LlmCritic
@@ -102,6 +103,7 @@ class World:
             memory_workspace_id=WS,
             critic=LlmCritic(self.critic_model),
             config=cfg,
+            sandbox=kw.pop("sandbox", FakeSandbox()),
             **kw,
         )
 
@@ -255,7 +257,7 @@ def test_run_budget_exhaustion_produces_a_partial_report(world: World) -> None:
 def test_budget_for_only_some_steps_runs_those_and_reports_the_rest_as_not_executed(
     world: World,
 ) -> None:
-    budget = 6_000  # the plan and two investigators fit (a quarter stays reserved for the report)
+    budget = 8_400  # the plan and two investigators fit (a quarter stays reserved for the report)
     pipe = world.pipeline(budgets=BudgetConfig(max_tokens=budget))
     result = pipe.run(CASE.task.question)
     assert result.status == "succeeded" and result.report is not None

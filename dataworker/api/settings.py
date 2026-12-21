@@ -4,10 +4,15 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
+from typing import Literal
 
-from pydantic import Field
+from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from dataworker.observability import trace_id_for_run
+
+_HTTP_ORIGIN = re.compile(r"https?://[A-Za-z0-9.:\[\]-]+(/[A-Za-z0-9._~/-]*)?")
+_PROJECT_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
 _CSP_SOURCE = re.compile(r"(https?|wss?)://[A-Za-z0-9.*:\[\]-]+")
 
 
@@ -32,6 +37,19 @@ class ApiSettings(BaseSettings):
     artifact_preview_rows: int = Field(default=20, ge=1)
     artifact_preview_max_rows: int = Field(default=100, ge=1)
     artifacts_dir: Path = Path(".dataworker/artifacts")
+    # artifact backend: local files, or any S3-compatible bucket (MinIO, `pip install .[s3]`)
+    artifact_backend: Literal["local", "s3"] = "local"
+    s3_endpoint_url: str = ""  # empty = AWS; MinIO: http://minio:9000
+    s3_bucket: str = ""
+    s3_prefix: str = "artifacts/"
+    s3_region: str = "us-east-1"
+    s3_access_key: str = ""
+    s3_secret_key: SecretStr = SecretStr("")
+    s3_create_bucket: bool = False
+    # code execution: "none" leaves execute_python off; "docker" runs each call in a throwaway
+    # container (build the image: docker build -t dataworker-sandbox infra/sandbox)
+    sandbox_backend: Literal["none", "docker"] = "none"
+    sandbox_image: str = "dataworker-sandbox:latest"
     max_concurrent_runs: int = Field(default=4, ge=1)
     # replay demo (DEMO_REPLAY_ONLY=1), see docs/replay.md
     replay_fixtures_dir: Path = Path("demo/fixtures")
@@ -47,7 +65,31 @@ class ApiSettings(BaseSettings):
     datasources_enabled: bool = False
     datasources_token: str = ""
     datasources_dir: Path = Path(".dataworker/datasources")
+    # live read-only connections to PostgreSQL/MySQL. Needs a Fernet key to store the password
+    # encrypted; `DATASOURCES_LIVE_HOSTS` (comma-separated) limits which hosts may be contacted.
+    datasources_live_enabled: bool = False
+    datasources_secret_key: str = ""
+    datasources_live_hosts: str = ""
     datasources_max_upload_bytes: int = Field(default=100 * 1024 * 1024, ge=1024)
+
+    # run page -> Langfuse trace link (docs/observability.md); both set = `trace_url` on a run
+    langfuse_base_url: str = Field(
+        default="",
+        description="Browser-reachable Langfuse origin, e.g. http://localhost:3000; empty = off",
+    )
+    langfuse_project_id: str = Field(
+        default="",
+        description="Langfuse project id used in trace links; empty = no trace link",
+    )
+
+    def trace_url(self, run_id: str) -> str | None:
+        base = self.langfuse_base_url.strip().rstrip("/")
+        project = self.langfuse_project_id.strip()
+        if not (
+            base and project and _HTTP_ORIGIN.fullmatch(base) and _PROJECT_ID.fullmatch(project)
+        ):
+            return None
+        return f"{base}/project/{project}/traces/{trace_id_for_run(run_id)}"
 
     @property
     def csp_connect_src_list(self) -> list[str]:
@@ -55,6 +97,10 @@ class ApiSettings(BaseSettings):
         return [
             o for o in self.csp_connect_src.replace(",", " ").split() if _CSP_SOURCE.fullmatch(o)
         ]
+
+    @property
+    def datasources_live_host_list(self) -> list[str]:
+        return [h.strip() for h in self.datasources_live_hosts.split(",") if h.strip()]
 
     @property
     def cors_origin_list(self) -> list[str]:

@@ -18,6 +18,7 @@ from psycopg import sql
 from psycopg.rows import dict_row
 
 from dataworker.config import get_settings
+from dataworker.orchestrator.serde import checkpoint_serde
 
 DEFAULT_CHECKPOINT_SCHEMA = "app"
 
@@ -50,7 +51,7 @@ def postgres_checkpointer(
     with psycopg.connect(conninfo, autocommit=True) as admin:
         admin.execute(_create_schema_sql(schema))
     with psycopg.connect(conninfo, **_kwargs(schema)) as conn:  # type: ignore[arg-type]
-        saver = PostgresSaver(conn)  # type: ignore[arg-type]
+        saver = PostgresSaver(conn, serde=checkpoint_serde())  # type: ignore[arg-type]
         saver.setup()
         yield saver
 
@@ -66,11 +67,11 @@ async def async_postgres_checkpointer(
         conninfo,
         **_kwargs(schema),  # type: ignore[arg-type]
     ) as conn:
-        saver = AsyncPostgresSaver(conn)  # type: ignore[arg-type]
+        saver = AsyncPostgresSaver(conn, serde=checkpoint_serde())  # type: ignore[arg-type]
         await saver.setup()
         yield saver
 
 
 def memory_checkpointer() -> InMemorySaver:
     """In-process fallback for unit tests (lost on exit, so no cross-process resume)."""
-    return InMemorySaver()
+    return InMemorySaver(serde=checkpoint_serde())

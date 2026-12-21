@@ -7,9 +7,10 @@ the calling run; nothing is resolved from paths.
 
 from __future__ import annotations
 
+from collections.abc import Collection
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from dataworker.investigator.ledger import (
     MAX_CAVEAT,
@@ -18,33 +19,101 @@ from dataworker.investigator.ledger import (
     FindingsLedger,
     finding_id,
 )
+from dataworker.memory.models import MemoryKind
+from dataworker.memory.suggestions import (
+    MAX_MEMORY_IDS,
+    MAX_SUGGESTION_CONTENT,
+    MAX_SUGGESTION_KEY,
+    MAX_SUGGESTIONS,
+    MemoryId,
+    MemorySuggestion,
+    resolve_finding_memory,
+)
 from dataworker.orchestrator.phases import Phase
 from dataworker.orchestrator.state import MAX_CLAIM
 from dataworker.tools.artifact_tools import ArtifactAccess
-from dataworker.tools.common import ArtifactId, StrictArgs
+from dataworker.tools.common import (
+    ArtifactId,
+    StrictArgs,
+    fit_list,
+    fit_text,
+    free_text,
+    shorten_text,
+)
 from dataworker.tools.registry import ToolRegistry
 from dataworker.tools.results import ToolHandlerError
 from dataworker.tools.spec import Agent, CostClass, SideEffect, ToolCallContext, ToolSpec
 
 TOOLBOX = "reporting"
+CLAIM_ACCEPT_MAX = 1200  # accepted; the model is told MAX_CLAIM and a longer claim is shortened
+
+
+def shorten_claim(claim: str, limit: int = MAX_CLAIM) -> str:
+    """The claim cut to `limit` characters at a sentence end (else at a word, with an ellipsis)."""
+    return shorten_text(claim, limit)
+
+
+ACCEPT_LIST_MAX = 50  # ids accepted per list; the model is told the real limit, extras are dropped
+
+
+class SuggestionArg(BaseModel):
+    """`MemorySuggestion` as the model may send it: over-long text is shortened, not refused."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    kind: MemoryKind = Field(description="schema_fact, data_quirk, query_pattern or caveat.")
+    key: str = free_text(
+        MAX_SUGGESTION_KEY,
+        "Short snake_case name, e.g. orders_delivered_date_nullable",
+        min_length=3,
+        accept=400,
+    )
+    content: str = free_text(
+        MAX_SUGGESTION_CONTENT,
+        "One sentence in your own words; never paste query output or data values",
+        min_length=10,
+    )
+    confidence: float = Field(default=0.6, ge=0.0, le=1.0)
+
+    def to_suggestion(self) -> MemorySuggestion:
+        return MemorySuggestion(
+            kind=self.kind,
+            key=self.key.strip()[:MAX_SUGGESTION_KEY],
+            content=shorten_text(self.content, MAX_SUGGESTION_CONTENT),
+            confidence=self.confidence,
+        )
 
 
 class RecordFindingArgs(StrictArgs):
-    claim: str = Field(
+    claim: str = free_text(
+        MAX_CLAIM,
+        "One self-contained sentence stating the result, with its number and scope",
         min_length=10,
-        max_length=MAX_CLAIM,
-        description="One self-contained sentence stating the result, with its number and scope.",
+        accept=CLAIM_ACCEPT_MAX,
     )
     evidence_artifact_ids: list[ArtifactId] = Field(
         min_length=1,
-        max_length=MAX_EVIDENCE,
-        description="Artifact ids from this run that show the result.",
+        max_length=ACCEPT_LIST_MAX,
+        description=f"Artifact ids from this run that show the result (at most {MAX_EVIDENCE}).",
+        json_schema_extra={"maxItems": MAX_EVIDENCE},
     )
     confidence: Literal["low", "medium", "high"] = Field(
         description="How sure you are; high only for checked, uncapped evidence."
     )
-    caveat: str | None = Field(
-        default=None, max_length=MAX_CAVEAT, description="Main limitation of the claim, if any."
+    caveat: str | None = free_text(MAX_CAVEAT, "Main limitation of the claim, if any", default=None)
+    memory_ids: list[MemoryId] = Field(
+        default_factory=list,
+        max_length=ACCEPT_LIST_MAX,
+        description="ids of the memories in your brief that the claim rests on (empty if none; "
+        f"at most {MAX_MEMORY_IDS}).",
+        json_schema_extra={"maxItems": MAX_MEMORY_IDS},
+    )
+    memory_suggestions: list[SuggestionArg] = Field(
+        default_factory=list,
+        max_length=ACCEPT_LIST_MAX,
+        description="Optional structured notes worth remembering (own words, never pasted data; "
+        f"at most {MAX_SUGGESTIONS}).",
+        json_schema_extra={"maxItems": MAX_SUGGESTIONS},
     )
 
 
@@ -58,12 +127,17 @@ class RecordFindingResult(BaseModel):
 
 class CiteEvidenceArgs(StrictArgs):
     artifact_ids: list[ArtifactId] = Field(
-        min_length=1, max_length=MAX_EVIDENCE, description="Artifact ids you want to cite."
+        min_length=1,
+        max_length=ACCEPT_LIST_MAX,
+        description=f"Artifact ids you want to cite (at most {MAX_EVIDENCE}).",
+        json_schema_extra={"maxItems": MAX_EVIDENCE},
     )
     finding_ids: list[str] = Field(
         default_factory=list,
-        max_length=MAX_EVIDENCE,
-        description="Optional finding ids (from record_finding) you want to cite.",
+        max_length=ACCEPT_LIST_MAX,
+        description="Optional finding ids (from record_finding) you want to cite "
+        f"(at most {MAX_EVIDENCE}).",
+        json_schema_extra={"maxItems": MAX_EVIDENCE},
     )
 
 
@@ -81,25 +155,32 @@ class CiteEvidenceResult(BaseModel):
     all_valid: bool
     artifacts: list[EvidenceItem]
     findings: list[EvidenceItem] = Field(default_factory=list)
+    notes: list[str] = Field(default_factory=list)
 
 
 def register_reporting_tools(
-    registry: ToolRegistry, access: ArtifactAccess, ledger: FindingsLedger
+    registry: ToolRegistry,
+    access: ArtifactAccess,
+    ledger: FindingsLedger,
+    *,
+    brief_memory_ids: Collection[str] = (),
 ) -> None:
     def record_finding(args: RecordFindingArgs, ctx: ToolCallContext) -> RecordFindingResult:
-        if len(set(args.evidence_artifact_ids)) != len(args.evidence_artifact_ids):
-            raise ToolHandlerError(
-                "invalid_arguments",
-                "evidence_artifact_ids contains duplicates.",
-                repairable=True,
-                hint="List each artifact id once.",
-            )
+        warnings: list[str] = []
+        evidence = fit_list(
+            args.evidence_artifact_ids, MAX_EVIDENCE, "evidence_artifact_ids", warnings
+        )
         capped = [
             aid
-            for aid in args.evidence_artifact_ids
+            for aid in evidence
             if access.provenance(ctx.run_id, aid).truncated  # raises not_found, repairable
         ]
-        warnings = []
+        claim = fit_text(args.claim, MAX_CLAIM, "claim", warnings)
+        caveat = (
+            fit_text(args.caveat, MAX_CAVEAT, "caveat", warnings)
+            if args.caveat and args.caveat.strip()
+            else None
+        )
         if capped:
             warnings.append(
                 f"{len(capped)} evidence artifact(s) are capped subsets of their query result"
@@ -107,35 +188,44 @@ def register_reporting_tools(
             if args.confidence == "high":
                 raise ToolHandlerError(
                     "invalid_arguments",
-                    "confidence 'high' is not allowed when evidence is a capped subset.",
+                    "confidence 'high' is not allowed when evidence is a capped subset: use "
+                    "medium or low, or re-run without LIMIT (aggregate in SQL so it fits the cap).",
                     repairable=True,
-                    hint="Use 'medium' and state the cap in `caveat`, or re-run the query "
-                    "so that it fits the cap (aggregate in SQL).",
+                    hint="Retry with confidence 'medium' and state the cap in `caveat`.",
                 )
+        memory_ids, suggestions, mem_warnings = resolve_finding_memory(
+            args.memory_ids, [x.to_suggestion() for x in args.memory_suggestions], brief_memory_ids
+        )
+        warnings.extend(mem_warnings)
         fid = finding_id(ctx.run_id, ctx.call_id)
         added = ledger.add(
             Finding(
                 id=fid,
                 run_id=ctx.run_id,
-                claim=args.claim,
-                evidence_artifact_ids=args.evidence_artifact_ids,
-                caveat=args.caveat,
+                claim=claim,
+                evidence_artifact_ids=evidence,
+                caveat=caveat,
                 confidence=args.confidence,
+                memory_ids=memory_ids,
+                memory_suggestions=suggestions,
                 agent=ctx.agent,
                 phase=ctx.phase.value,
             )
         )
         return RecordFindingResult(
             finding_id=fid,
-            claim=args.claim,
+            claim=claim,
             recorded=added,
             findings_in_run=len(ledger.list(ctx.run_id)),
             warnings=warnings,
         )
 
     def cite_evidence(args: CiteEvidenceArgs, ctx: ToolCallContext) -> CiteEvidenceResult:
+        notes: list[str] = []
+        artifact_ids = fit_list(args.artifact_ids, MAX_EVIDENCE, "artifact_ids", notes)
+        finding_ids = fit_list(args.finding_ids, MAX_EVIDENCE, "finding_ids", notes)
         arts: list[EvidenceItem] = []
-        for aid in dict.fromkeys(args.artifact_ids):
+        for aid in artifact_ids:
             try:
                 prov = access.provenance(ctx.run_id, aid)
             except ToolHandlerError:
@@ -153,13 +243,16 @@ def register_reporting_tools(
                 )
             )
         found: list[EvidenceItem] = []
-        for fid in dict.fromkeys(args.finding_ids):
+        for fid in finding_ids:
             ok = ledger.get(ctx.run_id, fid) is not None
             found.append(
                 EvidenceItem(id=fid, valid=ok, reason=None if ok else "no such finding in this run")
             )
         return CiteEvidenceResult(
-            all_valid=all(i.valid for i in [*arts, *found]), artifacts=arts, findings=found
+            all_valid=all(i.valid for i in [*arts, *found]),
+            artifacts=arts,
+            findings=found,
+            notes=notes,
         )
 
     registry.register(

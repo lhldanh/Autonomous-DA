@@ -20,6 +20,7 @@ from dataworker.execution import (
     SafeExecutor,
 )
 from dataworker.execution.errors import from_connector_error
+from dataworker.tools.common import free_text
 from dataworker.tools.registry import ToolRegistry
 from dataworker.tools.results import ToolHandlerError
 from dataworker.tools.spec import (
@@ -77,10 +78,8 @@ class ExecuteSqlArgs(_Args):
         max_length=MAX_SQL_CHARS,
         description="One read-only Spark SQL SELECT (or WITH ... SELECT) over the listed tables.",
     )
-    purpose: str = Field(
-        min_length=5,
-        max_length=300,
-        description="One sentence: what question this query answers (kept in the audit log).",
+    purpose: str = free_text(
+        300, "One sentence: what question this query answers (kept in the audit log)", min_length=5
     )
     preview: bool = Field(
         default=False,
@@ -134,6 +133,7 @@ def register_sql_tools(registry: ToolRegistry, executor: SafeExecutor) -> None:
             limits,
             cost_gate=executor.cost_gate,
             result_cache=executor.result_cache,
+            event_sink=executor.event_sink,
         )
         try:
             return scoped.execute(

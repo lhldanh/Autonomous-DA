@@ -8,11 +8,14 @@ from __future__ import annotations
 
 import threading
 from collections import defaultdict
+from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Protocol, runtime_checkable
 
 from langchain_core.messages import AIMessage
 from langchain_core.outputs import ChatResult
+
+from dataworker.llm.tiers import PriceTable, TierUsage, UsageRow, summarize_by_tier
 
 
 @dataclass(frozen=True, slots=True)
@@ -80,6 +83,14 @@ class InMemoryUsageRecorder:
                 groups[e.caller].append(e)
         return {c: _sum(es) for c, es in groups.items()}
 
+    def by_tier(
+        self, run_id: str | None = None, prices: PriceTable | None = None
+    ) -> dict[str, TierUsage]:
+        """Tokens and cost per tier for one run (or all), using the model each call recorded."""
+        return summarize_by_tier(
+            usage_rows(e for e in self.events if run_id is None or e.run_id == run_id), prices
+        )
+
 
 def _sum(events) -> UsageTotals:
     calls = failed = tin = tout = 0
@@ -112,3 +123,7 @@ def extract_token_counts(result: ChatResult) -> tuple[int, int]:
         tin += int(usage.get("prompt_tokens", 0))
         tout += int(usage.get("completion_tokens", 0))
     return tin, tout
+
+
+def usage_rows(events: Iterable[UsageEvent]) -> list[UsageRow]:
+    return [UsageRow(e.caller, e.model, e.input_tokens, e.output_tokens) for e in events]

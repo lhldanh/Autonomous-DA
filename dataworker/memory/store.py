@@ -21,6 +21,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from dataworker.memory.models import (
     FEEDBACK_KEY,
     LIVE_STATUSES,
+    OCCURRENCES_KEY,
     EvidenceRef,
     Memory,
     MemoryConflict,
@@ -93,14 +94,23 @@ class MemoryStore(MemoryReader, Protocol):
         stale row; no status change, no new version). Raises MemoryNotFound."""
         ...
 
+    def bump_occurrence(self, workspace_id: str, memory_id: str) -> Memory:
+        """Add one to the memory's `structured["occurrences"]` counter (any live row; no status
+        change, no new version). Raises MemoryNotFound."""
+        ...
+
     def delete_lineage(self, workspace_id: str, kind: MemoryKind, key: str) -> int:
         """Hard-delete every version of a key (the user's right to erase). Returns the count."""
         ...
 
 
-def _feedback(structured: Mapping[str, Any]) -> int:
-    v = structured.get(FEEDBACK_KEY, 0)
+def _counter(structured: Mapping[str, Any], key: str) -> int:
+    v = structured.get(key, 0)
     return v if isinstance(v, int) and not isinstance(v, bool) and v > 0 else 0
+
+
+def _feedback(structured: Mapping[str, Any]) -> int:
+    return _counter(structured, FEEDBACK_KEY)
 
 
 def _newest_first(rows: list[Memory]) -> list[Memory]:
@@ -268,6 +278,14 @@ class InMemoryMemoryStore:
             new = m.model_copy(
                 update={"structured": {**m.structured, FEEDBACK_KEY: _feedback(m.structured) + 1}}
             )
+            self._rows[memory_id] = new
+            return new
+
+    def bump_occurrence(self, workspace_id: str, memory_id: str) -> Memory:
+        with self._lock:
+            m = self._require(workspace_id, memory_id)
+            n = _counter(m.structured, OCCURRENCES_KEY) + 1
+            new = m.model_copy(update={"structured": {**m.structured, OCCURRENCES_KEY: n}})
             self._rows[memory_id] = new
             return new
 
@@ -515,6 +533,14 @@ class PostgresMemoryStore:
         with self._sf.begin() as s:
             r = self._row(s, workspace_id, memory_id)
             r.structured = {**r.structured, FEEDBACK_KEY: _feedback(r.structured) + 1}
+            s.flush()
+            return _to_model(r)
+
+    def bump_occurrence(self, workspace_id: str, memory_id: str) -> Memory:
+        with self._sf.begin() as s:
+            r = self._row(s, workspace_id, memory_id)
+            n = _counter(r.structured, OCCURRENCES_KEY) + 1
+            r.structured = {**r.structured, OCCURRENCES_KEY: n}
             s.flush()
             return _to_model(r)
 

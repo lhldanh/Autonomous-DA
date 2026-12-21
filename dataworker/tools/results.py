@@ -6,7 +6,7 @@ import json
 from enum import StrEnum
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 # A tool result is shown to the LLM verbatim; this is the hard cap on its serialized size.
 DEFAULT_MAX_RESULT_BYTES = 8_192
@@ -34,6 +34,15 @@ class ToolError(BaseModel):
     repairable: bool = False  # a changed call may succeed; ``hint`` says how
     hint: str | None = None
 
+    @model_validator(mode="after")
+    def _message_is_never_empty(self) -> ToolError:
+        """The model reads ``message``; an empty one leaves it nothing to act on."""
+        if not self.message.strip():
+            self.message = f"Tool '{self.tool}' failed ({self.code}) and gave no details." + (
+                "" if self.hint else " Change the call or work with the results you have."
+            )
+        return self
+
     def render(self, max_bytes: int = DEFAULT_MAX_RESULT_BYTES) -> str:
         return _fit(self.model_dump_json(exclude_none=True), max_bytes)
 
@@ -42,6 +51,8 @@ class ToolResult(BaseModel):
     ok: Literal[True] = True
     tool: str
     call_id: str
+    # Set when only a few calls of this tool are left. Before ``data`` so a cut never drops it.
+    budget_note: str | None = None
     data: dict[str, Any]
     truncated: bool = False  # ``data`` was replaced by a cut preview (see ``data['note']``)
     artifact_ids: list[str] = Field(default_factory=list)

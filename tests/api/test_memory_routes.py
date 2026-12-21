@@ -422,3 +422,24 @@ def test_responses_redact_secret_looking_values(rig):
 
 def test_unknown_route_and_wrong_method_use_the_error_shape(rig):
     err(rig.client.put(f"/memory/{rig.approved()}", headers=H), 405, "method_not_allowed")
+
+
+# -- ADA-324: which memories a run used ----------------------------------------------------------
+
+
+def test_retrieve_with_a_run_id_emits_memory_used_without_content(rig):
+    rig.approved(key="revenue_definition")
+    got = rig.manager.retrieve(WS, "revenue definition", run_id="run_9")
+    assert got
+    used = [e for e in rig.sink.list_events("run_9") if e.payload.get("kind") == "memory_used"]
+    assert len(used) == 1
+    payload = used[0].payload
+    assert [m["id"] for m in payload["memories"]] == [r.memory.id for r in got]
+    assert set(payload["memories"][0]) == {"id", "kind", "key", "version"}
+
+
+def test_retrieve_without_a_run_id_or_hits_emits_nothing(rig):
+    rig.approved(key="revenue_definition")
+    rig.manager.retrieve(WS, "revenue definition")
+    rig.manager.retrieve(WS, "zzzz nothing matches", run_id="run_9")
+    assert not [e for e in rig.sink.list_events("run_9") if e.payload.get("kind") == "memory_used"]

@@ -35,7 +35,9 @@ from dataworker.execution.artifacts import (
     LocalArtifactStore,
     Provenance,
 )
-from dataworker.sandbox.base import ErrorKind, Sandbox, SandboxLimits
+from dataworker.sandbox.base import ErrorKind, Sandbox, SandboxLimits, SandboxResult
+from dataworker.sandbox.classify import PythonFailure, check_code, gate_class
+from dataworker.tools.common import fit_text, free_text
 from dataworker.tools.context import RunContext
 from dataworker.tools.gateway import CallHook
 from dataworker.tools.registry import ToolRegistry
@@ -104,10 +106,8 @@ class ExecutePythonArgs(_Args):
         description="Map of input name to artifact_id (from execute_sql, sample_table or an "
         "earlier execute_python in this run). The name is how your code reads it.",
     )
-    purpose: str = Field(
-        min_length=5,
-        max_length=300,
-        description="One sentence: what this computation answers (kept in the audit log).",
+    purpose: str = free_text(
+        300, "One sentence: what this computation answers (kept in the audit log)", min_length=5
     )
 
 
@@ -137,6 +137,7 @@ class ExecutePythonResult(BaseModel):
     outputs: list[PythonOutput]
     artifact_ids: list[str]
     skipped: list[str] = Field(default_factory=list)
+    notes: list[str] = Field(default_factory=list)
 
 
 # -- events ----------------------------------------------------------------------------------
@@ -146,6 +147,8 @@ _SYSTEM_AUTHORED = {
     "python_oom",
     "python_output_too_large",
     "python_policy_violation",
+    "python_cancelled",
+    "python_import_not_allowed",
     "sandbox_unavailable",
     "input_too_large",
     "not_found",
@@ -411,6 +414,12 @@ _ERROR_CODES: dict[ErrorKind, tuple[str, bool, bool, str]] = {
         "Only use polars and the standard library on the provided inputs. No network, shell, "
         "subprocesses or files outside save_table/save_json/outputs/.",
     ),
+    ErrorKind.CANCELLED: (
+        "python_cancelled",
+        False,
+        False,
+        "This investigation was cancelled. Stop and give your final answer.",
+    ),
     ErrorKind.BACKEND_UNAVAILABLE: (
         "sandbox_unavailable",
         True,
@@ -418,6 +427,48 @@ _ERROR_CODES: dict[ErrorKind, tuple[str, bool, bool, str]] = {
         "The code sandbox is not available right now.",
     ),
 }
+
+
+def _failure_reason(result: SandboxResult) -> str:
+    """Why a run failed, never empty: the traceback, else what the sandbox said, else stdout."""
+    stderr = elide_middle(result.stderr.strip(), MODEL_STDERR_CHARS)
+    if stderr:
+        return stderr
+    reason = "sandbox returned no error output"
+    detail = (result.error_message or "").strip()[:200]
+    if detail:
+        reason += f" ({detail})"
+    stdout = elide_middle(result.stdout.strip(), 300)
+    if stdout:
+        reason += f"; last stdout: {stdout}"
+    return reason + ". Print intermediate values and simplify the code."
+
+
+def _gate(code: str) -> None:
+    """Raise the tool error for code the AST gate refuses (see ``sandbox/classify.py``)."""
+    violations = check_code(code)
+    worst = gate_class(violations)
+    if worst is None:
+        return
+    detail = "; ".join(v.detail for v in violations if v.failure is worst)[:300]
+    if worst is PythonFailure.SYNTAX_ERROR:
+        raise ToolHandlerError(
+            "python_error",
+            f"Your code failed. {detail}",
+            repairable=True,
+            hint="Fix the error and call again; each call starts from scratch.",
+        )
+    code_name, _, repairable, hint = _ERROR_CODES[ErrorKind.POLICY_VIOLATION]
+    if worst is PythonFailure.IMPORT_NOT_ALLOWED:
+        raise ToolHandlerError(
+            "python_import_not_allowed",
+            f"The code was not run: {detail} (module not available).",
+            repairable=True,
+            hint="Use polars (`pl`) and the standard library only.",
+        )
+    raise ToolHandlerError(
+        code_name, f"The code was not run: {detail}.", repairable=repairable, hint=hint
+    )
 
 
 def register_python_tools(
@@ -429,10 +480,13 @@ def register_python_tools(
     limits: SandboxLimits | None = None,
     max_input_rows: int = MAX_INPUT_ROWS,
     max_output_rows: int = MAX_OUTPUT_ROWS,
+    ast_gate: bool = False,
 ) -> None:
     """Register ``execute_python``. ``store`` is the run's artifact store (the one the SQL tools
     write to). Pass a ``blob_dir`` to keep JSON and PNG outputs; without it they are summarised
-    but not persisted (PNGs are then skipped). Add ``python_call_budget`` to the gateway hooks."""
+    but not persisted (PNGs are then skipped). Add ``python_call_budget`` to the gateway hooks.
+    ``ast_gate`` (``PIPELINE_PYTHON_REPAIR``) statically checks the code before any run and
+    refuses a forbidden module, call or introspection without starting the sandbox."""
     run_limits = limits or SandboxLimits()
     converter = _Converter(store, Path(blob_dir) if blob_dir else None, max_output_rows)
 
@@ -478,6 +532,10 @@ def register_python_tools(
         ), prov
 
     def handler(args: ExecutePythonArgs, ctx: ToolCallContext) -> ExecutePythonResult:
+        notes: list[str] = []
+        fit_text(args.purpose, 300, "purpose", notes)
+        if ast_gate:
+            _gate(args.code)
         refs = {name: resolve(ctx.run_id, aid)[0] for name, aid in args.inputs.items()}
         limits_now = run_limits.model_copy(
             update={"timeout_s": min(run_limits.timeout_s, ctx.timeout_s)}
@@ -496,10 +554,9 @@ def register_python_tools(
             if not result.ok:
                 kind = result.error_kind or ErrorKind.RUNTIME_ERROR
                 if kind is ErrorKind.RUNTIME_ERROR:
-                    tail = elide_middle(result.stderr.strip(), MODEL_STDERR_CHARS)
                     raise ToolHandlerError(
                         "python_error",
-                        f"Your code failed. {tail}",
+                        f"Your code failed (runtime_error). {_failure_reason(result)}",
                         repairable=True,
                         hint="Fix the error and call again; each call starts from scratch.",
                     )
@@ -526,6 +583,7 @@ def register_python_tools(
                 outputs=outputs,
                 artifact_ids=[o.artifact_id for o in outputs if o.artifact_id],
                 skipped=skipped,
+                notes=notes,
             )
 
     def rows(result: ExecutePythonResult) -> int:

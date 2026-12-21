@@ -1,10 +1,13 @@
 """Explicit replan triggers (pure functions) and the adapter from a decision to the Planner.
 
-Three triggers, checked in this order, then two guards:
+Four triggers, checked in this order, then two guards:
 
 1. `step_failed`: the repair loop escalated a step AND the step is out of attempts.
 2. `finding_rejected`: the verifier returned REPLAN (the orchestrator's verdict).
-3. `hypothesis_refuted`: evidence refuted hypotheses and no open hypothesis has work left.
+3. `hypothesis_refuted`: a hypothesis was refuted AND another is left unanswered with no step to
+   run. A refutation alone is a result, not a reason to replan.
+4. `schema_assumption_invalid`: a finding says the schema is not what the plan assumed (its
+   caveat or a follow-up carries the tag `schema_assumption_invalid`).
 
 Guards (a trigger that fires is still not obeyed when): the run is out of replans
 (`max_replans`), or too little step / token budget remains for a new plan to be worth executing.
@@ -25,11 +28,13 @@ from dataworker.events.sink import EventSink
 from dataworker.orchestrator.budget import BudgetConfig, BudgetUsage
 from dataworker.orchestrator.state import FindingRef, Verdict
 from dataworker.planning.models import (
+    Hypothesis,
     HypothesisStatus,
     PlanTree,
     StepStatus,
 )
 from dataworker.planning.planner import PlannerInput
+from dataworker.planning.repository import RevisionInfo
 from dataworker.repair.classify import FailureClass
 from dataworker.repair.loop import RepairOutcome
 
@@ -39,12 +44,17 @@ EVENT_KIND_REPLAN_BLOCKED = "replan_blocked"
 EVENT_KIND_PLAN_SAVED = "plan_saved"
 MAX_REASON = 300
 MAX_AFFECTED = 30
+SCHEMA_ASSUMPTION_TAG = "schema_assumption_invalid"
 
 
 class ReplanTrigger(enum.StrEnum):
     STEP_FAILED = "step_failed"
     FINDING_REJECTED = "finding_rejected"
     HYPOTHESIS_REFUTED = "hypothesis_refuted"
+    SCHEMA_ASSUMPTION_INVALID = "schema_assumption_invalid"
+    # Not an execution trigger: the plan self-critique (PIPELINE_PLAN_CRITIQUE) asks for a better
+    # plan BEFORE Execute. `evaluate_replan` never returns it and `count_replans` ignores it.
+    PLAN_CRITIQUE = "plan_critique"
 
 
 class ReplanDecision(BaseModel):
@@ -75,6 +85,15 @@ class ReplanPolicy:
     max_step_attempts: int = 2  # a failed step is retried until it has run this many times
     min_remaining_steps: int = 4  # orchestrator steps (plan + execute + verify + a spare)
     min_remaining_tokens: int = 20_000
+
+
+@dataclass(frozen=True)
+class SchemaNote:
+    """A finding that reports a wrong schema assumption (built from the finding by the caller)."""
+
+    finding_id: str
+    step_id: str | None
+    text: str
 
 
 @dataclass(frozen=True)
@@ -140,11 +159,30 @@ def check_finding_rejected(
     )
 
 
-def check_hypothesis_refuted(tree: PlanTree) -> ReplanDecision | None:
-    """Refuted hypotheses and nothing left to test: the plan has run out of road.
+def dependents_of(tree: PlanTree, step_ids: Sequence[str]) -> list[str]:
+    """`step_ids` plus every unfinished step that depends on one of them, directly or not, in plan
+    order. A step waiting for a rejected parent can never run (its dependency is not done), so a
+    replan must hand it back to the planner together with the parent."""
+    wanted = set(step_ids)
+    grew = True
+    while grew:
+        grew = False
+        for s in tree.steps:
+            if s.id in wanted or s.status is StepStatus.DONE:
+                continue
+            if any(d in wanted for d in s.depends_on):
+                wanted.add(s.id)
+                grew = True
+    return [s.id for s in tree.steps if s.id in wanted]
 
-    While another open hypothesis still has pending/running steps the plan simply continues
-    (`next_ready_steps` already ignores the refuted hypothesis' steps).
+
+def check_hypothesis_refuted(tree: PlanTree) -> ReplanDecision | None:
+    """A refuted hypothesis is a result, never a reason to replan by itself.
+
+    The plan has run out of road only when a hypothesis is refuted AND another one is left
+    unanswered: open, nothing running or pending for it, and no step of it done (its steps were
+    skipped or cancelled). Hypotheses that have a finished step are answered; failed and
+    rejected steps have their own triggers (`step_failed`, `finding_rejected`).
     """
     refuted = [h for h in tree.hypotheses if h.status is HypothesisStatus.REFUTED]
     if not refuted:
@@ -152,9 +190,16 @@ def check_hypothesis_refuted(tree: PlanTree) -> ReplanDecision | None:
     live = {
         s.hypothesis_id for s in tree.steps if s.status in (StepStatus.PENDING, StepStatus.RUNNING)
     }
-    for h in tree.hypotheses:
-        if h.status is HypothesisStatus.OPEN and h.id in live:
-            return None
+    answered = {s.hypothesis_id for s in tree.steps if s.status is StepStatus.DONE}
+    unanswered = [
+        h
+        for h in tree.hypotheses
+        if h.status is HypothesisStatus.OPEN and h.id not in live and h.id not in answered
+    ]
+    if not unanswered or any(
+        h.status is HypothesisStatus.OPEN and h.id in live for h in tree.hypotheses
+    ):
+        return None
     refuted_ids = {h.id for h in refuted}
     affected = [
         s.id
@@ -162,16 +207,48 @@ def check_hypothesis_refuted(tree: PlanTree) -> ReplanDecision | None:
         if s.hypothesis_id in refuted_ids and s.status in (StepStatus.PENDING, StepStatus.RUNNING)
     ]
     names = "; ".join(f"{h.id}: {h.statement}" for h in refuted)
+    left = "; ".join(f"{h.id}: {h.statement}" for h in unanswered)
     return ReplanDecision(
         trigger=ReplanTrigger.HYPOTHESIS_REFUTED,
-        reason=_clip(f"refuted and no open hypothesis left to test: {names}"),
+        reason=_clip(f"refuted: {names}; still unanswered with no step to run: {left}"),
         affected_step_ids=affected[:MAX_AFFECTED],
     )
 
 
-def count_replans(revisions: int) -> int:
-    """Replans made so far, from the number of saved plan revisions (the first is not a replan)."""
-    return max(0, revisions - 1)
+def has_schema_tag(*texts: str | None) -> bool:
+    """True when any of the texts (a caveat, a follow-up) carries the schema-assumption tag."""
+    return any(t is not None and SCHEMA_ASSUMPTION_TAG in t.lower() for t in texts)
+
+
+def check_schema_assumption_invalid(notes: Sequence[SchemaNote]) -> ReplanDecision | None:
+    """New schema knowledge invalidates an assumption the plan was built on (minimal form: the
+    investigator tagged its finding; there is no schema diffing)."""
+    if not notes:
+        return None
+    first = notes[0]
+    steps = list(dict.fromkeys(n.step_id for n in notes if n.step_id))
+    return ReplanDecision(
+        trigger=ReplanTrigger.SCHEMA_ASSUMPTION_INVALID,
+        reason=_clip(f"schema assumption invalid (finding {first.finding_id}): {first.text}"),
+        affected_step_ids=steps[:MAX_AFFECTED],
+    )
+
+
+def is_critique_revision(info: RevisionInfo) -> bool:
+    """A revision made by the plan self-critique (its reason starts with the trigger)."""
+    return (info.reason or "").startswith(f"Trigger: {ReplanTrigger.PLAN_CRITIQUE.value}")
+
+
+def count_replans(revisions: int | Sequence[RevisionInfo]) -> int:
+    """Replans made so far (the first plan is not a replan).
+
+    Given the saved `RevisionInfo`s, revisions made by the plan self-critique are not counted: they
+    happen before Execute and never use the run's replan budget. Given a plain count (the number
+    of revisions), every revision after the first counts.
+    """
+    if isinstance(revisions, int):
+        return max(0, revisions - 1)
+    return max(0, len([r for r in revisions if not is_critique_revision(r)]) - 1)
 
 
 def evaluate_replan(
@@ -185,11 +262,13 @@ def evaluate_replan(
     verdict: Verdict | None = None,
     rejected_step_ids: Sequence[str] = (),
     verdict_reason: str = "",
+    schema_notes: Sequence[SchemaNote] = (),
 ) -> ReplanVerdict:
     decision = (
         check_step_failed(tree, step_failures, policy.max_step_attempts)
         or check_finding_rejected(verdict, rejected_step_ids, verdict_reason)
         or check_hypothesis_refuted(tree)
+        or check_schema_assumption_invalid(schema_notes)
     )
     if decision is None:
         return ReplanVerdict(choice=ReplanChoice.CONTINUE)
@@ -212,11 +291,64 @@ def _blocked_by(
 
 
 # -- adapter --------------------------------------------------------------------------------
-def describe_reason(decision: ReplanDecision) -> str:
-    """The text the planner sees: trigger, reason and the steps whose approach failed."""
+_ADVICE = {
+    ReplanTrigger.HYPOTHESIS_REFUTED: (
+        "Do not test the refuted hypotheses again: propose different ones."
+    ),
+    ReplanTrigger.SCHEMA_ASSUMPTION_INVALID: (
+        "Re-plan against the real schema: drop steps that rely on the invalid assumption."
+    ),
+    ReplanTrigger.PLAN_CRITIQUE: (
+        "Nothing has run yet. Fix the issues listed below and keep the parts of the plan that "
+        "are sound."
+    ),
+}
+_STATEMENT_SHORT = 80
+
+
+def affected_hypotheses(decision: ReplanDecision, previous: PlanTree | None) -> list[Hypothesis]:
+    """Hypotheses the replan is about: those of the affected steps and, for a refutation, the
+    refuted ones of the previous plan. Empty without a previous plan."""
+    if previous is None:
+        return []
+    ids = {s.hypothesis_id for s in previous.steps if s.id in set(decision.affected_step_ids)}
+    if decision.trigger is ReplanTrigger.HYPOTHESIS_REFUTED:
+        ids |= {h.id for h in previous.hypotheses if h.status is HypothesisStatus.REFUTED}
+    return [h for h in previous.hypotheses if h.id in ids]
+
+
+def settled_results(previous: PlanTree | None) -> str:
+    """The refuted hypotheses of the previous plan as answers, with the evidence of each: the
+    planner must not test them again. Empty when none was refuted."""
+    if previous is None:
+        return ""
+    parts: list[str] = []
+    for h in previous.hypotheses:
+        if h.status is not HypothesisStatus.REFUTED:
+            continue
+        ids = [s.result_summary_id for s in previous.steps_for(h.id) if s.result_summary_id]
+        evidence = f" (evidence {', '.join(ids[:3])})" if ids else ""
+        parts.append(f"refuted {h.id}: {_clip(h.statement, _STATEMENT_SHORT)}{evidence}")
+    if not parts:
+        return ""
+    return "; ".join(parts[:5]) + ". Do not plan steps to test them again."
+
+
+def describe_reason(decision: ReplanDecision, previous: PlanTree | None = None) -> str:
+    """The text the planner sees: trigger, reason, the steps and hypotheses whose approach failed
+    (hypotheses need the previous plan) and what the new plan must do about it."""
     text = f"Trigger: {decision.trigger.value}. {decision.reason}"
     if decision.affected_step_ids:
         text += f" Affected steps: {', '.join(decision.affected_step_ids)}."
+    hyps = affected_hypotheses(decision, previous)
+    if hyps:
+        shown = "; ".join(f"{h.id} ({_clip(h.statement, _STATEMENT_SHORT)})" for h in hyps[:5])
+        text += f" Affected hypotheses: {shown}."
+    settled = settled_results(previous)
+    if settled:
+        text += f" Settled results (verified answers, not failures): {settled}"
+    if decision.trigger in _ADVICE:
+        text += f" {_ADVICE[decision.trigger]}"
     if not decision.keep_findings:
         text += " Findings from the affected steps were rejected: do not rely on them."
     return text
@@ -246,7 +378,7 @@ def to_planner_input(
         schema_slice=schema_slice,
         findings=findings,
         previous=previous,
-        replan_reason=describe_reason(decision),
+        replan_reason=describe_reason(decision, previous),
     )
 
 

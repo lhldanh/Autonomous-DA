@@ -267,6 +267,7 @@ def test_new_checks_close_the_expected_faults(default_run) -> None:
         "direction_flipped_prose",
         "distinct_dropped",
         "duplicate_rows",
+        "percent_scale_x100",
         "truncated_by_limit",
         "wrong_denominator_gt1",
     }

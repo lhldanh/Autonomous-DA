@@ -18,6 +18,7 @@ from pydantic import BaseModel, Field
 from dataworker.text2sql.text import tokenize
 
 METRICS_PATH = Path(__file__).parent / "data" / "metrics.json"
+NYC_TAXI_METRICS_PATH = Path(__file__).parent / "data" / "nyc_taxi_metrics.json"
 
 
 class MetricDef(BaseModel):
@@ -63,8 +64,19 @@ class Ambiguity(BaseModel):
 
 
 class SemanticLayer:
-    def __init__(self, metrics: Iterable[MetricDef], ambiguous: Iterable[AmbiguousTerm] = ()):
+    def __init__(
+        self,
+        metrics: Iterable[MetricDef],
+        ambiguous: Iterable[AmbiguousTerm] = (),
+        population_terms: Iterable[str] = (),
+    ):
         self.metrics = {m.name: m for m in metrics}
+        # words that name a population the user may pin (order statuses, ...); empty = none known
+        self._population = (
+            re.compile(r"\b(" + "|".join(re.escape(t) for t in population_terms) + r")\b", re.I)
+            if population_terms
+            else None
+        )
         self.ambiguous = list(ambiguous)
         for a in self.ambiguous:
             missing = [c for c in a.candidates if c not in self.metrics]
@@ -87,7 +99,12 @@ class SemanticLayer:
         return cls(
             (MetricDef.model_validate(m) for m in data["metrics"]),
             (AmbiguousTerm.model_validate(a) for a in data.get("ambiguous_terms", [])),
+            data.get("population_terms", []),
         )
+
+    @classmethod
+    def nyc_taxi(cls) -> SemanticLayer:
+        return cls.load(NYC_TAXI_METRICS_PATH)
 
     def get(self, name: str) -> MetricDef:
         return self.metrics[name]
@@ -104,12 +121,19 @@ class SemanticLayer:
             if pos >= 0 and (name not in hits or pos < hits[name]):
                 hits[name] = pos
         found = [self.metrics[n] for n, _p in sorted(hits.items(), key=lambda x: (x[1], x[0]))]
-        if _defines_own_measure(question):
+        if self._defines_own_measure(question):
             # The question already spells out the formula ("sum of item prices, freight
             # excluded"); the metric's default population (its order-status filter) must not be
             # imposed on top. Expression and grain stay as guidance.
             found = [m.model_copy(update={"filters": []}) for m in found]
         return found
+
+    def _defines_own_measure(self, question: str) -> bool:
+        """True when the question gives the measure's formula itself, not just a business term,
+        and names none of the layer's population terms (a named population is the user's own)."""
+        if self._population is None or self._population.search(question):
+            return False
+        return _OWN_MEASURE.search(question) is not None
 
     def ambiguity(self, question: str) -> list[Ambiguity]:
         """Ambiguous terms in the question, unless the question already pins a definition.
@@ -139,16 +163,6 @@ class SemanticLayer:
 _OWN_MEASURE = re.compile(
     r"\b(sum of|average of|mean of|count of)\b[^.?]*\b(price|prices|value|values|amount)\b", re.I
 )
-
-
-def _defines_own_measure(question: str) -> bool:
-    """True when the question gives the measure's formula itself, not just a business term,
-    and names no order status (a named status is the user's own population)."""
-    if re.search(
-        r"\b(delivered|canceled|cancelled|shipped|invoiced|approved|unavailable)\b", question, re.I
-    ):
-        return False
-    return _OWN_MEASURE.search(question) is not None
 
 
 def _phrase(text: str) -> tuple[str, ...]:

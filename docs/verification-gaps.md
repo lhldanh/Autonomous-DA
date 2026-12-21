@@ -10,7 +10,7 @@ committed report or this list goes stale.
 ## Closed by new L1 checks
 
 `dataworker/verification/consistency.py`, appended to the default check list (nothing existing
-was loosened). Detection of all faults by L1 goes from 8/26 (`l1_legacy`) to 14/26 (`l1`); benign
+was loosened). Detection of all faults by L1 goes from 7/26 (`l1_legacy`) to 14/26 (`l1`); benign
 false positives stay at 2/65 and unperturbed false positives at 0/9 (asserted in
 `tests/eval/test_fault_ablation.py`).
 
@@ -18,6 +18,7 @@ false positives stay at 2/65 and unperturbed false positives at 0/9 (asserted in
 |---|---|---|
 | `truncated_by_limit` | `limit_truncation` | SQL `LIMIT n` returned exactly n rows and the claim counts/totals them ("top N", "first", "highest" are exempt) |
 | `wrong_denominator_gt1` | `ratio_bounds` | a claimed share/rate above 100% (growth wording exempt), or a share/rate column above 100 |
+| `percent_scale_x100` | `ratio_bounds` | a cancellation rate scaled twice reaches 975.6% |
 | `claim_number_altered` | `near_miss_number` | a claimed figure >= 100 within 15% of a cell no other number accounts for, but matching none |
 | `direction_flipped_prose` | `direction_consistency` | "rose/fell X%" next to a signed change/growth column of the opposite sign |
 | `distinct_dropped` | `distinct_claim` | "unique/distinct" claim, SQL counts but has no DISTINCT and no GROUP BY |
@@ -29,9 +30,7 @@ a false positive; none occurs in the suite, but the suite is small.
 
 ## Still missed by L1 + L3 (10 of 26)
 
-Each of these is also invisible to the L1 warnings (they stay `warn` or `info`). The layers that
-could see them are the question-aware ones (critic, verifier), which this repo can only simulate
-offline; see "what remains" below.
+These cases receive at most a warning. Detecting them may require the original question or a fresh calculation. The offline ablation simulates both model-based layers.
 
 | Fault | Category | Why the deterministic layers cannot see it | Possible deterministic follow-up |
 |---|---|---|---|
@@ -59,15 +58,13 @@ by design (the claim text itself counts as evidence).
 - `off_by_one_date`, `stale_artifact` and `evidence_from_other_run` are robust (period or numbers
   absent from the artifact).
 
-## Existing false positives found (not changed here)
-
-The task rules forbid loosening existing checks, so these are recorded, not fixed.
+## False positives and regression cases
 
 1. `time_window` treats `created_at BETWEEN '2017-01-01' AND '2017-03-31 23:59:59'` as a window
    ending on 2017-03-31, so it "does not cover" Q1 (fail). The equivalent `< '2017-04-01'` is clean.
    Two suite cases hit this: `benign.equivalent_sql.revenue_q1` and
    `benign.equivalent_sql.order_listing`. It is the flip side of the `timezone_shift` behaviour.
-2. (Fixed on master by the pipeline-accuracy PR while this work was open.) `numeric_sanity`
+2. `numeric_sanity`
    used to fail a legitimate signed `pct_change = -12.5` as "outside 0..100%"; signed change
    columns are now exempt. The suite names its growth column `revenue_growth` either way.
 3. `time_window` on `SUM(CASE WHEN created_at < '2017-04-01' ...)` plus an outer
@@ -75,8 +72,7 @@ The task rules forbid loosening existing checks, so these are recorded, not fixe
    filters and reports an empty window for a correct Q1-to-Q2 comparison. Not in the suite as a
    case (the growth scenario states no period); found while building it.
 
-Closing these needs behaviour changes to existing checks and belongs to a follow-up that can
-re-run the suite and show the benign false-positive rate falling.
+Changes to these checks should be evaluated against both the injected faults and benign rewrites.
 
 ## What remains
 

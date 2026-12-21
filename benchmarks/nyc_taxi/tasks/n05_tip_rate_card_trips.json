@@ -1,0 +1,47 @@
+{
+  "id": "n05_tip_rate_card_trips",
+  "question": "What share of fare amount is paid as tip on credit-card trips (payment_type 1) with a positive fare, in June 2023?",
+  "categories": [
+    "ratio",
+    "time_window"
+  ],
+  "difficulty": "hard",
+  "dataset": {
+    "name": "nyc_taxi",
+    "counts_sha256": "6bbdfbef27d4db56148a25bc421b7d16ee2337facdeec1b6a7bd98852e67f39e"
+  },
+  "reference_sql": "SELECT ROUND(SUM(tip_amount) / SUM(fare_amount), 4) AS tip_rate FROM trips WHERE year = 2023 AND month = 6 AND payment_type = 1 AND fare_amount > 0",
+  "expected_answer": {
+    "type": "scalar",
+    "value": 0.2208
+  },
+  "comparison": {
+    "order_sensitive": false,
+    "column_order_sensitive": false,
+    "case_sensitive": false,
+    "abs_tol": 0.0,
+    "rel_tol": 0.0001
+  },
+  "expected_evidence": {
+    "tables": [
+      "trips"
+    ],
+    "columns": [
+      "trips.tip_amount",
+      "trips.fare_amount",
+      "trips.payment_type"
+    ],
+    "filters": [
+      "payment_type = 1",
+      "fare_amount > 0",
+      "month = 6"
+    ],
+    "joins": []
+  },
+  "ambiguous_metric": false,
+  "trap": false,
+  "alternatives": [],
+  "expected_clarification": null,
+  "trap_description": null,
+  "notes": "scan-heavy: reads the whole year (or one month when a month filter is given)"
+}

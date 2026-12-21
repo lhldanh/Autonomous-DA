@@ -20,11 +20,21 @@ dependencies = [
     "langchain-core>=0.3",
     "openpyxl>=3.1.5",
     "python-multipart>=0.0.34",
+    "cryptography>=51.0.1",
+    "pyarrow>=26.0.1",
+    "opentelemetry-api>=1.46.1",
+    "opentelemetry-sdk>=1.46.1",
 ]
 
 [project.optional-dependencies]
 spark = ["pyspark>=3.5"]
 llm = ["langchain-openai>=0.2"]
+s3 = [
+    "boto3>=1.35",
+]
+otel = [
+    "opentelemetry-exporter-otlp-proto-http>=1.46.1",
+]
 
 [dependency-groups]
 dev = [
@@ -34,6 +44,8 @@ dev = [
     "ruff>=0.6",
     "pyright>=1.1.380",
     "pre-commit>=3.8",
+    "moto[s3]>=5.0",
+    "opentelemetry-exporter-otlp-proto-http>=1.46.1",
 ]
 
 [build-system]
@@ -42,7 +54,6 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["dataworker", "apps"]
-exclude = ["dataworker/web/test", "dataworker/web/package.json"]
 
 [tool.ruff]
 line-length = 100
@@ -50,6 +61,10 @@ target-version = "py312"
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP", "SIM", "RUF"]
+
+[tool.ruff.lint.per-file-ignores]
+# hand-written one-line table cells that are generated into docs/core-agent.md
+"dataworker/pipeline/flag_docs.py" = ["E501"]
 
 [tool.pyright]
 include = ["dataworker", "apps", "tests", "benchmarks"]
@@ -61,5 +76,6 @@ testpaths = ["tests"]
 asyncio_mode = "auto"
 markers = [
     "integration: needs Postgres or Spark (deselect with -m 'not integration')",
+    "docker_sandbox: needs a Docker daemon and the dataworker-sandbox image; skipped when absent",
     "olist: needs the full Olist dataset loaded in Postgres and/or the CSVs; local only, CI excludes it",
 ]

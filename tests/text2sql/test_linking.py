@@ -197,3 +197,21 @@ def test_link_for_prompt_slices_a_schema_over_the_column_budget() -> None:
     sl = small.link_for_prompt("average review score", "")
     assert len(sl.tables) < len(small.index.table_names)
     assert "order_reviews" in sl.table_names
+
+
+def test_soft_join_bridges_category_translation_to_order_items_through_products(
+    linker: SchemaLinker,
+) -> None:
+    """products <-> product_category_translation is an undeclared (soft) join; a slice that picks
+    the translation table and order_items must still carry products, or the investigator sees no
+    way to reach a category (the b11_1 run concluded 'no category variable')."""
+    idx = linker.index
+    assert idx.bridge_path("product_category_translation", "order_items") == [
+        "product_category_translation",
+        "products",
+        "order_items",
+    ]
+    cfg = LinkerConfig()
+    assert linker._bridges(["orders", "order_items", "product_category_translation"], cfg) == [
+        "products"
+    ]

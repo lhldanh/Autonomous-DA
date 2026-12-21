@@ -34,6 +34,8 @@ from dataworker.api.models import (
     EventView,
     RunOptions,
     RunView,
+    TierUsageView,
+    UsageSummary,
 )
 from dataworker.api.ratelimit import RateLimiter
 from dataworker.api.replay import ReplayHub
@@ -41,6 +43,7 @@ from dataworker.datasources import DataSourceRegistry
 from dataworker.db.models import AnalysisRun, EventType, RunStatus
 from dataworker.events import EventRecord, EventSink, default_redact
 from dataworker.execution import ArtifactStore
+from dataworker.llm import PriceTable, UsageRow, summarize_by_tier, total_cost
 from dataworker.pipeline import Pipeline, PipelineResult
 from dataworker.runs import RunManager, derive_run_id
 
@@ -80,6 +83,7 @@ class ApiDeps:
     replay: ReplayHub | None = None  # replay-only demo; default: built from settings
     agents: AgentRunRepository | None = None  # agent_run tree for GET /runs/{id}/agents
     datasources: DataSourceRegistry | None = None  # uploaded files; None = feature off
+    prices: PriceTable | None = None  # LLM prices for GET /runs/{id}/usage; default: built-in
     on_shutdown: Callable[[], None] | None = field(default=None, repr=False)
 
 
@@ -159,24 +163,43 @@ class RunService:
             return "paused"
         return run.status.value  # type: ignore[return-value]
 
+    @staticmethod
+    def _budgets(events: list[EventRecord], state: Any | None) -> BudgetsUsed | None:
+        """Budgets used: the persisted events (survive a restart) merged with the graph state.
+
+        Each counter is the larger of the two, so it never drops after a restart or while a
+        resumed run's checkpoint catches up. `None` only for a run with no events at all.
+        """
+        if not events and state is None:
+            return None
+        tokens = sum(
+            (e.input_tokens or 0) + (e.output_tokens or 0)
+            for e in events
+            if e.event_type is EventType.LLM_CALL
+        )
+        steps = sum(1 for e in events if e.event_type is EventType.NODE_START)
+        elapsed = (events[-1].ts - events[0].ts).total_seconds() if events else 0.0
+        return BudgetsUsed(
+            steps=max(steps, getattr(state, "steps", 0)),
+            tokens=max(tokens, getattr(state, "tokens", 0)),
+            elapsed_s=max(elapsed, getattr(state, "elapsed_s", 0.0)),
+            retries_total=getattr(state, "retries_total", 0),
+        )
+
     def view(self, run: AnalysisRun) -> RunView:
         events = self.events_after(run.id)
         status = self.api_status(run, events)
         pipe = self._cached(run.id)
-        budgets = report = report_kind = None
+        report = report_kind = None
+        state_budget = None
         if pipe is not None:
             try:
                 state = pipe.state()
-                u = state.budget
-                budgets = BudgetsUsed(
-                    steps=u.steps,
-                    tokens=u.tokens,
-                    elapsed_s=u.elapsed_s,
-                    retries_total=u.retries_total,
-                )
+                state_budget = state.budget
                 report, report_kind = state.report, state.report_kind
             except Exception:
                 log.debug("no graph state for %s", run.id, exc_info=True)
+        budgets = self._budgets(events, state_budget)
         if report is None and run.status in FINISHED:
             for e in reversed(events):
                 if e.payload.get("kind") == "final_report":
@@ -340,6 +363,37 @@ class RunService:
             done=stopped and len(rows) <= limit,
         )
 
+    # --- usage ----------------------------------------------------------------------------
+    def usage(self, run_id: str) -> UsageSummary:
+        """Tokens and cost per model tier, from the run's persisted `llm_call` events."""
+        rows = [
+            UsageRow(
+                e.node or "",
+                (e.payload or {}).get("model"),
+                e.input_tokens or 0,
+                e.output_tokens or 0,
+            )
+            for e in self.deps.sink.list_events(run_id)
+            if e.event_type is EventType.LLM_CALL
+        ]
+        by_tier = summarize_by_tier(rows, self.deps.prices)
+        return UsageSummary(
+            run_id=run_id,
+            tiers=[
+                TierUsageView(
+                    tier=t,
+                    calls=u.calls,
+                    input_tokens=u.input_tokens,
+                    output_tokens=u.output_tokens,
+                    cost_usd=u.cost_usd,
+                    models=list(u.models),
+                )
+                for t, u in sorted(by_tier.items())
+            ],
+            total_tokens=sum(u.total_tokens for u in by_tier.values()),
+            total_cost_usd=total_cost(by_tier),
+        )
+
     # --- agents ---------------------------------------------------------------------------
     def agents(self, run_id: str) -> AgentList:
         """The agent tree from the repository; `[]` without one (the default single-agent run)."""
@@ -358,8 +412,11 @@ class RunService:
         seen: dict[str, None] = {}
         for e in events:
             p = e.payload
-            if e.event_type is EventType.TOOL_RESULT and p.get("status") == "ok":
-                aid = p.get("artifact_id")
+            if e.event_type is not EventType.TOOL_RESULT or p.get("status", "ok") != "ok":
+                continue
+            # the tool gateway records `artifact_ids`; older events carry one `artifact_id`
+            ids = [p.get("artifact_id"), *(p.get("artifact_ids") or [])]
+            for aid in ids:
                 if isinstance(aid, str):
                     seen.setdefault(aid)
         return list(seen)

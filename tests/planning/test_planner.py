@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import re
 from typing import Any
 
@@ -243,8 +244,8 @@ def test_plan_node_returns_step_ids_and_persists_first_revision():
     cur = repo.get_current("r1")
     assert cur is not None and cur.step_ids == out.plan_step_ids
     assert repo.list_revisions("r1")[0].prompt_version == PROMPT_VERSION
-    [ev] = sink.list_events("r1")
-    assert ev.payload["kind"] == "plan_saved" and ev.payload["rev"] == 1
+    [ev] = [e for e in sink.list_events("r1") if e.payload["kind"] == "plan_saved"]
+    assert ev.payload["rev"] == 1
 
 
 def test_plan_node_replans_when_a_plan_exists_and_keeps_history():
@@ -306,3 +307,85 @@ def test_prompts_state_the_text_length_limit_the_validator_enforces():
     assert res.attempts == 2
     repair = str(m.prompts[1][-1].content)
     assert "at most 300 characters" in repair
+
+
+def test_replan_context_names_the_done_steps_with_their_claims_so_they_are_not_repeated():
+    tree = small_tree()
+    tree = mark_step(tree, "s1", StepStatus.RUNNING)
+    tree = mark_step(
+        tree, "s1", StepStatus.DONE, result_summary_id="f-1", caveat="investigator stopped early"
+    )
+    findings = [FindingRef(id="f-1", claim="late deliveries lower the average score by 1.7")]
+    m = model(draft_json(1))
+    Planner(m).plan(
+        PlannerInput(
+            objective="o",
+            findings=findings,
+            previous=tree,
+            replan_reason="step s3 failed",
+        )
+    )
+    user = str(m.prompts[0][-1].content)
+    assert "Already answered by a finished step" in user
+    assert "- s1 (h1): late deliveries lower the average score by 1.7" in user
+    assert "Do not plan again a step that is done with a finding." in user
+    msgs = build_messages(
+        objective="o",
+        metrics_text="",
+        schema_slice="",
+        findings=findings,
+        previous=tree,
+        replan_reason="step s3 failed",
+        max_steps=6,
+        max_hypotheses=3,
+    )
+    assert msgs[-1].content == m.prompts[0][-1].content  # legacy and Context Builder agree
+
+
+def test_replan_that_repeats_a_recorded_finding_gets_one_revision() -> None:
+    from dataworker.orchestrator.state import FindingRef
+
+    repo = InMemoryPlanRepository()
+    first = json.loads(draft_json(1).removeprefix("```json\n").removesuffix("\n```"))
+    first["hypotheses"][0]["statement"] = "Cancellation rates differ by product category"
+    again = json.loads(json.dumps(first))
+    again["hypotheses"][0]["statement"] = "Seller state explains late deliveries"
+    m = model(draft_json(2), json.dumps(first), json.dumps(again))
+    node = make_plan_node(Planner(m), repo, run_id="r1")
+    node(GraphState(objective="why?"))
+    found = [FindingRef(id="f-1", claim="Supported: cancellation rates vary across categories")]
+    node(GraphState(objective="why?", verdict=Verdict.REPLAN, findings=found))
+    cur = repo.get_current("r1")
+    assert cur is not None and "Seller state" in cur.hypotheses[0].statement
+    assert len(m.prompts) == 3 and "repeats what finding f-1" in str(m.prompts[2][1].content)
+
+
+def test_planner_prompt_lists_statistics_tools_and_allows_models() -> None:
+    from dataworker.planning.prompts import STATS_TOOLS, system_prompt
+
+    text = system_prompt(6, 3)
+    assert "no modelling" not in text.lower() and "logistic_regression" in text
+    assert all(t in text for t in STATS_TOOLS)
+
+
+def test_prompt_stats_tools_exist_in_the_registry() -> None:
+    from dataworker.orchestrator.phases import Phase
+    from dataworker.planning.prompts import STATS_TOOLS
+    from dataworker.tools import Agent
+    from tests.tools.toolset_env import Toolset
+
+    names = {s.name for s in Toolset().registry.list(agent=Agent.INVESTIGATOR, phase=Phase.EXECUTE)}
+    assert set(STATS_TOOLS) <= names
+
+
+def test_planner_prompt_prefers_the_simplest_query_and_forbids_hand_built_statistics() -> None:
+    """plan-v4: b11_1 asked for 'linear_regression with controls' and an interaction model for a
+    'does it differ by category' question and the investigator could not run them."""
+    from dataworker.planning.prompts import PROMPT_VERSION, system_prompt
+
+    text = " ".join(system_prompt(6, 3).split())
+    assert PROMPT_VERSION == "plan-v4"
+    assert "simplest query" in text and "quantify the effect" in text
+    assert "control or adjust" in text and "ONE predictor and no controls" in text
+    assert "one SQL aggregate per group" in text and "compare_means_summary" in text
+    assert "never ask the investigator to build sufficient statistics" in text

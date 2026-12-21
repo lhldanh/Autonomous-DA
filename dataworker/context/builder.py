@@ -118,6 +118,8 @@ class Message:
 class BuiltContext:
     messages: tuple[Message, ...]
     report: ContextReport
+    agent: str | None = None  # set by `build_isolated`
+    excluded: tuple[str, ...] = ()  # sections removed because the agent may not see them
 
     def as_chat_messages(self) -> list[dict[str, str]]:
         """``[{"role", "content"}, ...]``, the shape ``text2sql.prompts.build_messages`` returns."""
@@ -164,13 +166,15 @@ class _State:
             lines = [
                 it.variants[self.level[i]] for i, it in enumerate(s.items) if not self.dropped[i]
             ]
+            if s.preamble:
+                lines.insert(0, s.preamble)
             omitted = sum(self.dropped)
             if omitted:
                 note = f"[{omitted} {s.omitted_noun} omitted]"
                 if s.strategy is Strategy.SHRINK_LOWEST_SCORE_FIRST:
                     lines.append(note)
                 else:
-                    lines.insert(0, note)
+                    lines.insert(1 if s.preamble else 0, note)
             return "\n".join(lines)
         return self._text_body(self.elided_k)
 
@@ -185,6 +189,8 @@ class _State:
     def render(self, k: int | None = -1) -> str:
         body = self._text_body(k) if k != -1 else self.body()
         title = self.section.title
+        if self.section.tag:
+            body = f"<{self.section.tag}>\n{body}\n</{self.section.tag}>"
         return f"## {title}\n{body}" if title else body
 
     def tokens(self) -> int:
@@ -402,8 +408,9 @@ class ContextBuilder:
             if st.dead:
                 continue
             text = st.render()
+            sep = SEPARATOR if st.section.separator is None else st.section.separator
             if out and out[-1].role == st.section.role:
-                out[-1] = Message(st.section.role, out[-1].content + SEPARATOR + text)
+                out[-1] = Message(st.section.role, out[-1].content + sep + text)
             else:
                 out.append(Message(st.section.role, text))
         return out

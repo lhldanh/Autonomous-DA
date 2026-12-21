@@ -56,7 +56,7 @@ def test_execute_node_returns_findings_done_steps_and_tokens(env: Env) -> None:
 @pytest.mark.parametrize(
     ("script", "kw", "reason"),
     [
-        ([ai(text="no idea")], {}, "recorded no findings"),
+        ([ai(text="no idea")], {}, "without recording a finding"),
         ([ai(call("list_tables", {}, "c1"))] * 2, {"max_steps": 2}, StopReason.STEP_CAP.value),
     ],
 )

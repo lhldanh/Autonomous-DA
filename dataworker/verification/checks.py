@@ -26,16 +26,22 @@ from dataworker.verification.models import (
 )
 from dataworker.verification.numbers import (
     CellMatch,
+    DerivedMatch,
     MatchKind,
     ParsedNumber,
+    derive_from_cells,
     extract_numbers,
     match_in_frame,
     numeric_columns,
+    p_columns,
+    p_value_backed,
+    p_value_cue,
 )
 from dataworker.verification.timewindow import (
-    claim_periods,
+    claim_groups,
     compare_windows,
     hull,
+    sql_split_columns,
     sql_windows,
 )
 
@@ -61,14 +67,17 @@ class CheckContext:
 
     @cached_property
     def numbers(self) -> list[ParsedNumber]:
-        return extract_numbers(self.claim)
+        return extract_numbers(self.claim, skip_parameters=True)
 
     @cached_property
     def matches(self) -> list[CellMatch]:
         """Every (claim number, artifact column/row-count) pairing found within tolerance."""
         out: list[CellMatch] = []
         for num in self.numbers:
+            cue = p_value_cue(self.claim, num)
             for art in self.artifacts:
+                if cue is not None and p_value_backed(num, cue, art.table):
+                    out.append(CellMatch(num, MatchKind.DIRECT, None, art.artifact_id))
                 for col, kind in match_in_frame(
                     num,
                     art.table,
@@ -78,6 +87,27 @@ class CheckContext:
                     out.append(CellMatch(num, kind, col, art.artifact_id))
                 if art.table.height > 1 and float(art.table.height) == abs(num.value):
                     out.append(CellMatch(num, MatchKind.ROW_COUNT, None, art.artifact_id))
+        return out
+
+    @cached_property
+    def derived(self) -> list[DerivedMatch]:
+        """Claimed numbers that are no cell but the difference, sum, ratio, percentage change or
+        share of two cells of one artifact (a figure the model computed)."""
+        matched = {id(m.number) for m in self.matches}
+        out: list[DerivedMatch] = []
+        for num in self.numbers:
+            if id(num) in matched:
+                continue
+            for art in self.artifacts:
+                d = derive_from_cells(
+                    num,
+                    art.table,
+                    rel_tol=self.config.number_rel_tol,
+                    artifact_id=art.artifact_id,
+                )
+                if d is not None:
+                    out.append(d)
+                    break
         return out
 
     def result(self, name: str, severity: Severity, message: str) -> CheckResult:
@@ -228,6 +258,68 @@ def _joins_before(select: exp.Select) -> bool:
     )
 
 
+def _join_key_names(select: exp.Select) -> set[str]:
+    """Column names equated in the ON clauses of this SELECT's joins (the join keys)."""
+    keys: set[str] = set()
+    for join in select.args.get("joins") or []:
+        on = join.args.get("on")
+        if on is None:
+            continue
+        for eq in on.find_all(exp.EQ):
+            keys.update(c.name.lower() for c in eq.find_all(exp.Column))
+    return keys
+
+
+def _grouped_by_join_key(select: exp.Select) -> bool:
+    group = select.args.get("group")
+    if group is None:
+        return False
+    keys = _join_key_names(select)
+    return any(c.name.lower() in keys for e in group.expressions for c in e.find_all(exp.Column))
+
+
+def _grouped_relations(select: exp.Select, tree: exp.Expr) -> dict[str, set[str]]:
+    """Relations of `select` that are a subquery or CTE which is itself aggregated with a GROUP
+    BY (one row per group, so joining it repeats nothing): alias or name -> its output columns."""
+    ctes = {
+        c.alias_or_name.lower(): c.this
+        for c in tree.find_all(exp.CTE)
+        if isinstance(c.this, exp.Select) and c.this.args.get("group") is not None
+    }
+    out: dict[str, set[str]] = {}
+    sources: list[exp.Expr] = []
+    src = select.args.get("from_") or select.args.get("from")
+    if src is not None:
+        sources.append(src.this if hasattr(src, "this") else src)
+    sources += [j.this for j in select.args.get("joins") or []]
+    for node in sources:
+        inner: exp.Expr | None = None
+        if isinstance(node, exp.Subquery):
+            inner = node.this
+        elif isinstance(node, exp.Table) and node.name.lower() in ctes:
+            inner = ctes[node.name.lower()]
+        if isinstance(inner, exp.Select) and inner.args.get("group") is not None:
+            out[node.alias_or_name.lower()] = {e.alias_or_name.lower() for e in inner.expressions}
+    return out
+
+
+def _agg_input_is_pre_aggregated(agg: exp.Expr, select: exp.Select, tree: exp.Expr) -> bool:
+    """The aggregate reads only columns of relations that are already grouped (a CTE or subquery
+    with GROUP BY), so the join cannot repeat their rows. An unqualified column counts when it is
+    an output column of a grouped relation."""
+    grouped = _grouped_relations(select, tree)
+    cols = list(agg.find_all(exp.Column))
+    if not grouped or not cols:
+        return False
+    for c in cols:
+        if c.table:
+            if c.table.lower() not in grouped:
+                return False
+        elif not any(c.name.lower() in outs for outs in grouped.values()):
+            return False
+    return True
+
+
 def static_fan_out_risks(sql: str | None, dialect: str | None = None) -> list[str]:
     """Aggregates (SUM/AVG/COUNT without DISTINCT) computed over a join: the fan-out shape."""
     tree = _parse(sql, dialect)
@@ -239,6 +331,12 @@ def static_fan_out_risks(sql: str | None, dialect: str | None = None) -> list[st
             continue
         for agg in _own_aggregates(select):
             if isinstance(agg, exp.Count) and isinstance(agg.this, exp.Distinct):
+                continue
+            # not a fan-out: the input is already aggregated per join key (a CTE / subquery with
+            # GROUP BY), or an AVG per join key (repeated parent rows do not move an average)
+            if _agg_input_is_pre_aggregated(agg, select, tree) or (
+                isinstance(agg, exp.Avg) and _grouped_by_join_key(select)
+            ):
                 continue
             risks.append(agg.sql()[:60])
     return risks
@@ -336,14 +434,54 @@ _NONNEG = re.compile(
     re.I,
 )
 _SIGNED = re.compile(r"(delta|diff|change|growth|net|profit|margin|variance|balance)", re.I)
+# A statistic computed FROM a non-negative measure ("corr_gap_freight") or the reported extreme of a
+# raw column ("min_fare_amount": data-quality questions ask for exactly the impossible value) is not
+# itself a quantity that cannot go below zero, whatever measure its name mentions.
+_SIGNED_STAT = re.compile(
+    r"(corr|pearson|spearman|kendall|coef|slope|zscore|z_score|residual|covar|"
+    r"(^|_)(rho|tau|beta|lift)($|_)|(^|_)(min|max|minimum|maximum|lowest|smallest)($|_))",
+    re.I,
+)
 _PCT = re.compile(r"(pct|percent|percentage|share|proportion|fraction)", re.I)
 # Only a share OF A TOTAL partitions it, so only such columns must sum to at most 100%. A rate per
 # group ("same_state_pct", "late_pct") has its own denominator in every row and may sum to far more.
 _PART_OF_WHOLE = re.compile(r"(share|proportion|fraction|of_total|pct_total|contribution)", re.I)
+# A column named like a per-row rate, a comparison pair or a gap is not a partition even if it
+# says "share" ("late_share", "share_a" / "share_b" of a pairwise table, "share_diff").
+_NOT_PARTITION = re.compile(
+    r"(late|rate|ratio|within|conversion|churn|retention|growth|diff|delta|gap|lift|(^|_)vs(_|$)|per_"
+    r"|cancel|corr|pearson|spearman|kendall|coef|slope|zscore|z_score"
+    r"|(^|_)[ab]($|_)|(^|_)(a|b|first|second|before|after|old|new)_(share|pct|percent))",
+    re.I,
+)
+# A column whose whole name says "share"/"pct": only then are a few out-of-range values an error
+# rather than a sign that the column is something else (a correlation, a z-score, a delta).
+_PLAIN_SHARE = re.compile(
+    r"^(share|pct|percent|percentage|proportion)(_(pct|percent|share))?$"
+    r"|^(pct|percent|percentage)_share$",
+    re.I,
+)
+# The claim speaks of composition: the rows are meant to add up to one whole.
+_COMPOSITION = re.compile(
+    r"(share of (the )?total|of (the )?total|mix\b|breakdown|composition|makes? up|"
+    r"account(s|ed)? for|split (of|across|between)|distribution of|proportion of)",
+    re.I,
+)
 
 
 def _minmax(s: pl.Series) -> tuple[float, float]:
     return float(cast(Any, s.min())), float(cast(Any, s.max()))
+
+
+def _is_partition_table(df: pl.DataFrame, col: str) -> bool:
+    """One key column (or none) and `col` the only share-like column: rows split a single whole."""
+    others = [c for c in numeric_columns(df) if c != col]
+    if any(_PART_OF_WHOLE.search(c) or _PCT.search(c) for c in others):
+        return False
+    keys = [c for c in df.columns if c not in numeric_columns(df)]
+    if len(keys) > 1:
+        return False
+    return not keys or df[keys[0]].n_unique() == df.height
 
 
 def check_numeric_sanity(ctx: CheckContext) -> list[CheckResult]:
@@ -368,7 +506,12 @@ def check_numeric_sanity(ctx: CheckContext) -> list[CheckResult]:
                 )
                 continue
             lo, hi = _minmax(s)
-            if lo < 0 and _NONNEG.search(col) and not _SIGNED.search(col):
+            if (
+                lo < 0
+                and _NONNEG.search(col)
+                and not _SIGNED.search(col)
+                and not _SIGNED_STAT.search(col)
+            ):
                 out.append(
                     CheckResult(
                         name=CHECK_NUMERIC,
@@ -379,31 +522,46 @@ def check_numeric_sanity(ctx: CheckContext) -> list[CheckResult]:
                     )
                 )
             # A signed change in percent (growth, delta, ...) legitimately leaves 0..100.
-            if _PCT.search(col) and not _SIGNED.search(col):
-                if hi > 100 or lo < 0:
-                    out.append(
-                        CheckResult(
-                            name=CHECK_NUMERIC,
-                            severity=Severity.FAIL,
-                            message=(
-                                f"share/percent column {col!r} in {art.artifact_id} is outside "
-                                f"0..100% (min {lo:g}, max {hi:g})"
-                            ),
-                            evidence_refs=ref,
-                        )
-                    )
-                elif s.len() > 1 and df[col].null_count() == 0 and _PART_OF_WHOLE.search(col):
-                    total = float(s.sum())
-                    limit = 1.0 + slack if hi <= 1.0 else 100.0 * (1.0 + slack)
-                    if total > limit:
-                        pct = total * (100.0 if hi <= 1.0 else 1.0)
+            if _PCT.search(col) and not _SIGNED.search(col) and not _NOT_PARTITION.search(col):
+                in_unit, in_hundred = lo >= 0 and hi <= 1.0, lo >= 0 and hi <= 100.0
+                if not in_hundred:
+                    # Negative or >100: this is not a share (a correlation, a lift ...), unless
+                    # the column is plainly named one and nearly every value is in range.
+                    inside = s.filter((s >= 0) & (s <= 100)).len() / s.len()
+                    if _PLAIN_SHARE.search(col) and 0.8 <= inside < 1.0:
                         out.append(
                             CheckResult(
                                 name=CHECK_NUMERIC,
                                 severity=Severity.FAIL,
                                 message=(
+                                    f"share/percent column {col!r} in {art.artifact_id} is "
+                                    f"outside 0..100% (min {lo:g}, max {hi:g})"
+                                ),
+                                evidence_refs=ref,
+                            )
+                        )
+                elif (
+                    (in_unit or in_hundred)
+                    and s.len() > 1
+                    and df[col].null_count() == 0
+                    and _PART_OF_WHOLE.search(col)
+                ):
+                    total = float(s.sum())
+                    limit = 1.0 + slack if in_unit else 100.0 * (1.0 + slack)
+                    if total > limit:
+                        pct = total * (100.0 if in_unit else 1.0)
+                        # Surely a partition only for one dimension of distinct categories, a
+                        # lone share column, and a claim that speaks of composition; anything
+                        # else is a caveat, not a rejection.
+                        sure = _is_partition_table(df, col) and bool(_COMPOSITION.search(ctx.claim))
+                        out.append(
+                            CheckResult(
+                                name=CHECK_NUMERIC,
+                                severity=Severity.FAIL if sure else Severity.WARN,
+                                message=(
                                     f"shares in {col!r} ({art.artifact_id}) sum to {pct:.1f}%, "
                                     "above 100%"
+                                    + ("" if sure else " (not clearly a partition of one whole)")
                                 ),
                                 evidence_refs=ref,
                             )
@@ -414,17 +572,50 @@ def check_numeric_sanity(ctx: CheckContext) -> list[CheckResult]:
 # ---------------------------------------------------------------------- claim vs. artifact
 
 
+def _is_tool_p_value(ctx: CheckContext, num: ParsedNumber) -> bool:
+    cue = p_value_cue(ctx.claim, num)
+    if cue is None:
+        return False
+    return not any(p_columns(a.table) for a in ctx.artifacts)
+
+
 def check_claim_numbers(ctx: CheckContext) -> list[CheckResult]:
     if not ctx.numbers:
         return [ctx.result(CHECK_CLAIM_NUMBER, Severity.INFO, "claim states no numbers")]
     matched = {id(m.number) for m in ctx.matches}
     missing = [n for n in ctx.numbers if id(n) not in matched]
+    derived = ctx.derived
+    got = {id(d.number) for d in derived}
+    missing = [n for n in missing if id(n) not in got]
+    note = f" ({'; '.join(d.describe() for d in derived)})" if derived else ""
     if not missing:
         return [
-            ctx.result(CHECK_CLAIM_NUMBER, Severity.INFO, "every claimed number is in the evidence")
+            ctx.result(
+                CHECK_CLAIM_NUMBER,
+                Severity.INFO,
+                f"every claimed number is in the evidence{note}",
+            )
         ]
+    # a p-value is the output of a stats tool run on the artifact (the artifact holds the group
+    # summaries it was computed from): absent from every cell, it is not a missing number, unless
+    # the artifact has a p-value column of its own that disagrees with it
+    p_missing = [n for n in missing if _is_tool_p_value(ctx, n)]
+    if p_missing:
+        pids = {id(n) for n in p_missing}
+        missing = [n for n in missing if id(n) not in pids]
+        note += f" (p-value(s) {', '.join(n.raw for n in p_missing)} come from a stats tool)"
+        if not missing:
+            return [
+                ctx.result(
+                    CHECK_CLAIM_NUMBER,
+                    Severity.INFO if len(p_missing) < len(ctx.numbers) else Severity.WARN,
+                    f"claimed p-value(s) are not cells of the artifact{note}"
+                    if len(p_missing) == len(ctx.numbers)
+                    else f"every other claimed number is in the evidence{note}",
+                )
+            ]
     names = ", ".join(n.raw for n in missing)
-    if len(missing) == len(ctx.numbers):
+    if len(missing) == len(ctx.numbers) - len(p_missing):
         return [
             ctx.result(
                 CHECK_CLAIM_NUMBER,
@@ -436,7 +627,7 @@ def check_claim_numbers(ctx: CheckContext) -> list[CheckResult]:
         ctx.result(
             CHECK_CLAIM_NUMBER,
             Severity.WARN,
-            f"claimed number(s) not found in the artifact (derived?): {names}",
+            f"claimed number(s) not found in the artifact (derived?): {names}{note}",
         )
     ]
 
@@ -452,8 +643,8 @@ def check_units(ctx: CheckContext) -> list[CheckResult]:
         by_number.setdefault(id(m.number), []).append(m)
     for num in ctx.numbers:
         ms = by_number.get(id(num), [])
-        if not num.is_percent or not ms:
-            continue
+        if not num.is_percent or not ms or num.value == 0:
+            continue  # 0% is 0 in either unit: nothing to confuse
         if any(m.kind is MatchKind.FRACTION for m in ms):
             continue  # consistent: 12.3% against 0.123
         for m in ms:
@@ -487,13 +678,13 @@ def check_units(ctx: CheckContext) -> list[CheckResult]:
 
 
 def check_time_window(ctx: CheckContext) -> list[CheckResult]:
-    claimed = hull(claim_periods(ctx.claim))
+    groups = claim_groups(ctx.claim)
+    claimed = hull(groups)
     if claimed is None:
         return [ctx.result(CHECK_TIME_WINDOW, Severity.INFO, "claim states no period")]
     sql_texts = [(a.sql, a.dialect) for a in ctx.artifacts if a.sql]
     if not sql_texts:
         return [ctx.result(CHECK_TIME_WINDOW, Severity.INFO, "no SQL to compare the period with")]
-    worst_sev = Severity.INFO
     out: list[CheckResult] = []
     any_window = False
     for art in ctx.artifacts:
@@ -501,19 +692,29 @@ def check_time_window(ctx: CheckContext) -> list[CheckResult]:
             continue
         windows = sql_windows(art.sql, art.dialect)
         if not windows:
+            if sql_split_columns(art.sql, art.dialect):
+                any_window = True
+                out.append(
+                    CheckResult(
+                        name=CHECK_TIME_WINDOW,
+                        severity=Severity.INFO,
+                        message="SQL splits rows into periods (CASE/GROUP BY on a date) "
+                        "without restricting the window",
+                        evidence_refs=[art.artifact_id],
+                    )
+                )
             continue
         any_window = True
-        sev, msg = compare_windows(claimed, windows)
-        out.append(
-            CheckResult(
-                name=CHECK_TIME_WINDOW,
-                severity=sev,
-                message=msg,
-                evidence_refs=[art.artifact_id],
+        for group in groups:
+            sev, msg = compare_windows(group, windows, groups)
+            out.append(
+                CheckResult(
+                    name=CHECK_TIME_WINDOW,
+                    severity=sev,
+                    message=msg,
+                    evidence_refs=[art.artifact_id],
+                )
             )
-        )
-        if sev.rank > worst_sev.rank:
-            worst_sev = sev
     if not any_window:
         return [
             ctx.result(

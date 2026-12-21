@@ -27,6 +27,8 @@ from dataworker.tools.common import (
     StrictArgs,
     bad_condition,
     clip,
+    fit_text,
+    free_text,
     polars_predicate,
     redact_values_event,
 )
@@ -288,7 +290,7 @@ class ChartSpecArgs(StrictArgs):
     series: ColumnName | None = Field(
         default=None, description="Optional column that splits the data into coloured series."
     )
-    title: str = Field(min_length=3, max_length=120, description="Chart title.")
+    title: str = free_text(120, "Chart title", min_length=3)
     sort: Literal["none", "x", "y_asc", "y_desc"] = Field(
         default="none", description="Row order the UI should apply."
     )
@@ -614,7 +616,7 @@ def register_artifact_tools(
         spec = ChartSpecModel(
             type=args.type,
             artifact_id=args.artifact_id,
-            title=args.title,
+            title=fit_text(args.title, 120, "title", warnings),
             encoding=ChartEncoding(x=x, x_type=xk, y=y, series=series),  # type: ignore[arg-type]
             sort=args.sort,
             row_count=df.height,

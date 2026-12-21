@@ -1,0 +1,50 @@
+{
+  "id": "n07_busiest_day",
+  "question": "On which date did the most trips start in 2023, and how many?",
+  "categories": [
+    "aggregate",
+    "top_n"
+  ],
+  "difficulty": "medium",
+  "dataset": {
+    "name": "nyc_taxi",
+    "counts_sha256": "6bbdfbef27d4db56148a25bc421b7d16ee2337facdeec1b6a7bd98852e67f39e"
+  },
+  "reference_sql": "SELECT CAST(pickup_at AS DATE) AS pickup_date, COUNT(*) AS trips FROM trips GROUP BY CAST(pickup_at AS DATE) ORDER BY trips DESC, pickup_date LIMIT 1",
+  "expected_answer": {
+    "type": "table",
+    "columns": [
+      "pickup_date",
+      "trips"
+    ],
+    "rows": [
+      [
+        "2023-12-14",
+        144978
+      ]
+    ]
+  },
+  "comparison": {
+    "order_sensitive": true,
+    "column_order_sensitive": false,
+    "case_sensitive": false,
+    "abs_tol": 0.0,
+    "rel_tol": 0.0001
+  },
+  "expected_evidence": {
+    "tables": [
+      "trips"
+    ],
+    "columns": [
+      "trips.pickup_at"
+    ],
+    "filters": [],
+    "joins": []
+  },
+  "ambiguous_metric": false,
+  "trap": false,
+  "alternatives": [],
+  "expected_clarification": null,
+  "trap_description": null,
+  "notes": "scan-heavy: reads the whole year (or one month when a month filter is given)"
+}

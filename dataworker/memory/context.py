@@ -82,6 +82,7 @@ def memory_context_section(
     kinds: Collection[MemoryKind] | None = None,
     counter: TokenCounter = DEFAULT_COUNTER,
     priority: int = 35,
+    run_id: str | None = None,
 ) -> Section:
     """The `workspace_memory` section for `query`, within `budget_tokens` (heading included).
 
@@ -95,6 +96,7 @@ def memory_context_section(
         k=k,
         budget_tokens=budget_tokens,
         counter=counter,
+        run_id=run_id,
     )
     return section_from_retrieved(retrieved, budget_tokens=budget_tokens, priority=priority)
 
@@ -121,9 +123,12 @@ def memory_prompt_block(
     budget_tokens: int,
     *,
     k: int = 5,
+    run_id: str | None = None,
 ) -> str:
     """Retrieve and render in one call (what the planner and text2sql prompts use)."""
-    section = memory_context_section(manager, workspace_id, query, budget_tokens, k=k)
+    section = memory_context_section(
+        manager, workspace_id, query, budget_tokens, k=k, run_id=run_id
+    )
     return render_memory_block(section, budget_tokens)
 
 

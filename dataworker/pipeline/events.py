@@ -16,6 +16,10 @@ EVENT_FINAL_REPORT = "final_report"
 EVENT_SCHEMA_EXPLORED = "schema_explored"
 EVENT_ASSUMPTION = "ambiguity_assumed"
 EVENT_VERIFIED = "verified"
+EVENT_VERIFICATION_SKIPPED = "verification_skipped"
+EVENT_FINDING_DEDUPLICATED = "finding_deduplicated"
+EVENT_SYNTHESIS_BUILT = "synthesis_built"
+EVENT_SYNTHESIS_FALLBACK = "synthesis_fallback"
 TOOL_RUN_SQL = "run_sql"
 MAX_REPORT_IN_EVENT = 12_000  # keeps the payload under the sink's 16 KiB cap
 

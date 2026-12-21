@@ -8,16 +8,17 @@ from __future__ import annotations
 import contextlib
 import math
 import re
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any
 
 from dataworker.execution import ArtifactStore
-from dataworker.planning import PlanStep, PlanTree, StepStatus
+from dataworker.planning import Hypothesis, HypothesisStatus, PlanStep, PlanTree, StepStatus
 from dataworker.verification import FindingEvidence, audit_report
 
 HEAD_ROWS = 5
+FULL_TABLE_ROWS = 15  # a table of up to this many rows is shown whole
 MAX_CELL = 40
 SUMMARY_COLS = 8
 SUMMARY_ROWS = 5
@@ -54,7 +55,8 @@ def load_evidence(
             if aid is None:
                 raise LookupError("no artifact")
             prov = store.read_provenance(aid)
-            frame = store.read_table(aid).head(head_rows)
+            table = store.read_table(aid)
+            frame = table.head(FULL_TABLE_ROWS if table.height <= FULL_TABLE_ROWS else head_rows)
         except Exception:
             missing.append(step.id)
             continue
@@ -152,10 +154,20 @@ def step_caveats(
         if step.status is StepStatus.FAILED:
             why = f": {step.caveat}" if step.caveat else ""
             notes.append(f"Step {step.id} ({step.description}) could not be answered{why}")
+        elif step.status is StepStatus.PENDING and step.attempts > 0 and step.caveat:
+            # run, rejected by verification and put back for a retry that never happened
+            notes.append(
+                f"Step {step.id} ({step.description}) ran {step.attempts} time(s) but its result "
+                f"was rejected by verification and it could not be re-run: {step.caveat}"
+            )
         elif step.status is StepStatus.PENDING:
-            notes.append(f"Step {step.id} ({step.description}) was not executed.")
+            blocked = [d for d in step.depends_on if tree.step(d).status is not StepStatus.DONE]
+            why = f" because step {', '.join(blocked)} has no accepted result" if blocked else ""
+            notes.append(f"Step {step.id} ({step.description}) was not executed{why}.")
         elif step.status is StepStatus.REJECTED:
             notes.append(f"Step {step.id} ({step.description}) was rejected by the verifier.")
+        elif step.status is StepStatus.CANCELLED:
+            notes.append(f"Step {step.id} ({step.description}) was cancelled before it started.")
     for e in evidence:
         if e.step.caveat:
             notes.append(f"Step {e.step.id}: {e.step.caveat}")
@@ -167,9 +179,54 @@ def step_caveats(
     return notes
 
 
-def build_sql_section(evidence: Sequence[StepEvidence]) -> list[str]:
+@dataclass(frozen=True)
+class SqlCall:
+    """A successful data-reading tool call that is not a plan step's own evidence."""
+
+    tool: str
+    artifact_id: str
+    sql: str
+    row_count: int
+    elapsed_ms: int
+
+
+DATA_READING_TOOLS = frozenset({"execute_sql", "materialize_rollup"})
+
+
+def load_sql_calls(
+    events: Sequence[Any], store: ArtifactStore, *, skip: Collection[str] = ()
+) -> list[SqlCall]:
+    """Every successful data-reading call recorded in the run's events (execute_sql,
+    materialize_rollup), one per artifact and in call order, whether or not a plan step finished."""
+    seen = set(skip)
+    out: list[SqlCall] = []
+    for ev in events:
+        payload = getattr(ev, "payload", None) or {}
+        if payload.get("tool") not in DATA_READING_TOOLS:
+            continue
+        if str(getattr(ev.event_type, "value", ev.event_type)) != "tool_result":
+            continue
+        for aid in payload.get("artifact_ids") or []:
+            if aid in seen:
+                continue
+            seen.add(aid)
+            with contextlib.suppress(Exception):
+                prov = store.read_provenance(aid)
+                out.append(
+                    SqlCall(
+                        str(payload["tool"]),
+                        aid,
+                        prov.normalized_sql,
+                        prov.row_count,
+                        prov.elapsed_ms,
+                    )
+                )
+    return out
+
+
+def build_sql_section(evidence: Sequence[StepEvidence], calls: Sequence[SqlCall] = ()) -> list[str]:
     lines = ["## SQL used", ""]
-    if not evidence:
+    if not evidence and not calls:
         return [*lines, "No SQL was executed successfully.", ""]
     for e in evidence:
         lines += [
@@ -181,7 +238,31 @@ def build_sql_section(evidence: Sequence[StepEvidence]) -> list[str]:
             f"_{e.row_count} row(s), {e.elapsed_ms} ms, artifact `{e.artifact_id}`_",
             "",
         ]
+    for c in calls:
+        lines += [
+            f"### {c.tool}",
+            "",
+            "```sql",
+            c.sql,
+            "```",
+            f"_{c.row_count} row(s), {c.elapsed_ms} ms, artifact `{c.artifact_id}`_",
+            "",
+        ]
     return lines
+
+
+def refuted_line(tree: PlanTree, h: Hypothesis) -> str:
+    """`Refuted: <hypothesis> (evidence f-...)`: the finding ids of the hypothesis' steps."""
+    ids = [s.result_summary_id for s in tree.steps_for(h.id) if s.result_summary_id]
+    evidence = f" (evidence {', '.join(ids[:3])})" if ids else ""
+    return f"Refuted: {h.statement}{evidence}"
+
+
+def refuted_lines(tree: PlanTree | None) -> list[str]:
+    """One `Refuted: ...` line per refuted hypothesis (for the partial report)."""
+    if tree is None:
+        return []
+    return [refuted_line(tree, h) for h in tree.hypotheses if h.status is HypothesisStatus.REFUTED]
 
 
 def build_markdown_report(
@@ -193,12 +274,13 @@ def build_markdown_report(
     assumptions: Sequence[str] = (),
     extra_caveats: Sequence[str] = (),
     footer: Sequence[str] = (),
+    answer: Sequence[str] = (),
 ) -> str:
     lines = [f"# Report: {objective}", ""]
     if tree is None:
         return "\n".join([*lines, "No plan was produced, so no analysis was run.", ""])
 
-    lines += ["## Findings", ""]
+    lines += [*answer, "## Findings", ""]
     if not evidence:
         lines += ["No step produced a result.", ""]
     for n, e in enumerate(evidence, 1):
@@ -210,12 +292,15 @@ def build_markdown_report(
         if e.head:
             lines += ["Key results:", "", markdown_table(e.columns, e.head), ""]
             if e.row_count > len(e.head):
-                lines += [f"_{e.row_count} rows in total; the table shows the first ones._", ""]
+                lines += [f"_(showing {len(e.head)} of {e.row_count} rows)_", ""]
 
     lines += ["## Hypotheses investigated", ""]
     for h in tree.hypotheses:
         steps = ", ".join(f"{s.id} ({s.status.value})" for s in tree.steps_for(h.id))
-        lines.append(f"- {h.statement} [{steps}]")
+        if h.status is HypothesisStatus.REFUTED:  # an answer the data gave, not a failure
+            lines.append(f"- {refuted_line(tree, h)} [{steps}]")
+        else:
+            lines.append(f"- {h.statement} [{steps}]")
     lines.append("")
 
     lines += build_sql_section(evidence)
@@ -246,7 +331,7 @@ def safe_evidence(
 # -- audit helpers ------------------------------------------------------------------------
 
 # Sections that restate plan text, SQL or run metadata rather than claim anything about the data.
-_NOT_CLAIMS = frozenset({"Hypotheses investigated", "SQL used", "Caveats", "Run"})
+_NOT_CLAIMS = frozenset({"Answer", "Hypotheses investigated", "SQL used", "Caveats", "Run"})
 _BOLD = re.compile(r"\*\*.*?\*\*")
 
 

@@ -43,6 +43,7 @@ from dataworker.memory.gate import (
 from dataworker.memory.models import (
     FEEDBACK_KEY,
     LIVE_STATUSES,
+    OCCURRENCES_KEY,
     Candidate,
     Decision,
     IllegalMemoryTransition,
@@ -57,7 +58,7 @@ from dataworker.memory.models import (
     content_sha256,
     normalize_key,
 )
-from dataworker.memory.retrieval import RetrievedMemory, retrieve
+from dataworker.memory.retrieval import RetrievedMemory, SemanticRanker, retrieve
 from dataworker.memory.staleness import (
     DEFAULT_NEGATIVE_THRESHOLD,
     StalenessContext,
@@ -73,6 +74,7 @@ log = logging.getLogger(__name__)
 ActorArg = MemoryActor | str
 NODE = "memory_manager"
 EVENT_KIND = "memory_decision"
+USED_KIND = "memory_used"
 _GATE_STATUSES = (*sorted(LIVE_STATUSES, key=str), MemoryStatus.REJECTED)
 
 
@@ -89,7 +91,9 @@ class MemoryManager:
         policy: MemoryAccessPolicy = DEFAULT_POLICY,
         staleness_context: Callable[[str], StalenessContext | None] | None = None,
         negative_threshold: int = DEFAULT_NEGATIVE_THRESHOLD,
+        hybrid: SemanticRanker | None = None,
     ) -> None:
+        self._hybrid = hybrid  # vector ranking fused into `retrieve` (off when None)
         self._store = store
         self._evidence = evidence or StaticEvidenceChecker()
         self._sink = sink
@@ -518,6 +522,40 @@ class MemoryManager:
                 self._review_event("mark_stale", out, Reason.NEGATIVE_FEEDBACK, who.name, run_id)
         return out
 
+    def record_recurrence(
+        self,
+        workspace_id: str,
+        memory_id: str,
+        *,
+        actor: ActorArg,
+        run_id: str | None = None,
+    ) -> Memory:
+        """A later run proposed the same lesson again: count it on the live row instead of storing
+        a duplicate. No status change, no new version; a rejected, stale-and-gone or superseded
+        row is not counted. The caller needs the right to PROPOSE that kind."""
+        with self._lock:
+            m = self._get(workspace_id, memory_id)
+            who = self._authorize(
+                actor, MemoryAction.PROPOSE, workspace_id, kind=m.kind, run_id=run_id
+            )
+            if m.status not in LIVE_STATUSES:
+                raise IllegalMemoryTransition(f"recurrence on a {m.status.value} memory")
+            out = self._store.bump_occurrence(workspace_id, memory_id)
+        self._emit(
+            run_id,
+            workspace_id,
+            "recur",
+            out.status.value,
+            Reason.DUPLICATE,
+            key=out.key,
+            kind=out.kind,
+            sha=out.content_sha256,
+            memory_id=out.id,
+            actor=who.role.value,
+            agent_run_id=who.agent_run_id,
+        )
+        return out
+
     def revalidate(
         self,
         workspace_id: str,
@@ -730,6 +768,7 @@ class MemoryManager:
         budget_tokens: int = 600,
         counter: TokenCounter = DEFAULT_COUNTER,
         actor: MemoryActor | None = None,
+        run_id: str | None = None,
     ) -> list[RetrievedMemory]:
         """Approved, unexpired memories ranked for `query` within `budget_tokens`; bumps the hit
         counters of what is returned (the one write on the read path, owned by the manager).
@@ -759,8 +798,29 @@ class MemoryManager:
                 k=k,
                 budget_tokens=budget_tokens,
                 counter=counter,
+                hybrid=self._hybrid,
             )
             self._store.record_hits(workspace_id, [r.memory.id for r in got], now)
+        if run_id is not None and got and self._sink is not None:
+            # which memories this run was shown (ids and keys only, never content): ADA-324
+            self._sink.emit(
+                run_id,
+                EventType.TOOL_RESULT,
+                node=NODE,
+                payload={
+                    "kind": USED_KIND,
+                    "workspace_id": workspace_id,
+                    "memories": [
+                        {
+                            "id": r.memory.id,
+                            "kind": r.memory.kind.value,
+                            "key": r.memory.key,
+                            "version": r.memory.version,
+                        }
+                        for r in got
+                    ],
+                },
+            )
         return got
 
     # -- review queue --------------------------------------------------------------------------
@@ -791,4 +851,4 @@ class MemoryManager:
 
 def _clean(structured: Mapping[str, Any]) -> dict[str, Any]:
     """Drop the manager-owned counter key: proposals and edits cannot set or carry it."""
-    return {k: v for k, v in structured.items() if k != FEEDBACK_KEY}
+    return {k: v for k, v in structured.items() if k not in (FEEDBACK_KEY, OCCURRENCES_KEY)}

@@ -49,3 +49,22 @@ def test_uploaded_sqlite_is_queryable_and_linkable(tmp_path: Path) -> None:
         assert {t.name.lower() for t in sl.tables} >= {"orders", "customers"}
     finally:
         connector.close()
+
+
+def test_joins_are_inferred_when_no_foreign_keys_are_declared(tmp_path: Path) -> None:
+    pytest.importorskip("pyspark")
+    from dataworker.connectors.files import SparkFilesConnector
+    from dataworker.datasources.relations import infer, views
+
+    samples = Path(__file__).resolve().parents[2] / "samples"
+    reg = DataSourceRegistry(tmp_path / "ds")
+    ds = reg.add(samples / "no_fk_demo.sqlite", "no_fk.sqlite")
+    connector = SparkFilesConnector(reg.file_sources(ds.id))
+    try:
+        rel = infer(connector, reg.base_descriptions(ds.id))
+    finally:
+        connector.close()
+    pairs = {(v.left.split(".")[0], v.right.split(".")[0]) for v in views(rel, {}) if v.used}
+    assert ("ord", "cust") in pairs or ("cust", "ord") in pairs
+    assert ("ord_line", "ord") in pairs or ("ord", "ord_line") in pairs
+    assert ("ord_line", "prod") in pairs or ("prod", "ord_line") in pairs

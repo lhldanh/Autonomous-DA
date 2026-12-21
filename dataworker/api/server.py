@@ -28,6 +28,7 @@ from dataworker.api.models import (
     EventsPage,
     RunAccepted,
     RunView,
+    UsageSummary,
 )
 from dataworker.api.ratelimit import InMemoryRateLimiter
 from dataworker.api.replay import CreateReplayRequest, ReplayAccepted, ReplayHub
@@ -37,6 +38,7 @@ from dataworker.api.static import mount_web
 from dataworker.api.streams import StreamSlots, guard
 from dataworker.db.models import AnalysisRun
 from dataworker.memory import MemoryManager
+from dataworker.observability import init_tracing_from_env, shutdown_tracing
 from dataworker.replay import BodyLimitMiddleware, SecurityHeadersMiddleware, console_csp
 
 _RUN_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
@@ -58,7 +60,10 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+        traced = init_tracing_from_env()  # OTEL_ENABLED (+ LANGFUSE_* keys): docs/observability.md
         yield
+        if traced:
+            shutdown_tracing()
         if isinstance(runner, ThreadRunner):
             runner.shutdown()
         if deps.on_shutdown is not None:
@@ -163,8 +168,9 @@ def create_app(
     @app.get("/runs/{run_id}", response_model=RunView)
     def get_run(run_id: str) -> RunView:
         if hub is not None and hub.owns(run_id):
-            return hub.view(run_id)
-        return service.view(load(run_id))
+            return hub.view(run_id)  # a replayed fixture has no trace
+        view = service.view(load(run_id))
+        return view.model_copy(update={"trace_url": cfg.trace_url(view.run_id)})
 
     @app.post(
         "/runs/{run_id}/cancel", response_model=CancelResponse, dependencies=[Depends(writable)]
@@ -315,6 +321,10 @@ def create_app(
         if hub is not None and hub.owns(run_id):
             return hub.agents(run_id)
         return service.agents(load(run_id).id)
+
+    @app.get("/runs/{run_id}/usage", response_model=UsageSummary)
+    def run_usage(run_id: str) -> UsageSummary:
+        return service.usage(load(run_id).id)
 
     # --- artifacts ---
     @app.get("/runs/{run_id}/artifacts", response_model=ArtifactList)

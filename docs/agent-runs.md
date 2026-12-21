@@ -53,16 +53,22 @@ with its original tag. The tagged id must exist (FK); emit for an unknown id rai
 
 `InvestigatorBrief` (all fields capped): question, hypothesis (+ id), `schema_slice_ids`,
 `metric_definitions`, `constraints`, `expected_output`, `budget` (`AgentBudget`), `do_not`,
-`plan_step_ids`. `to_record()` is what goes into `agent_run.brief`.
+`plan_step_ids`, `stop_condition`, `memories` (at most 5 `BriefMemory`: id, kind, key, content,
+confidence) and `known_findings` (at most 5 `KnownFinding`: id, status, claim). `to_record()` is
+what goes into `agent_run.brief`.
 `render_brief` is the versioned template (`BRIEF_PROMPT_VERSION = "investigator-brief-v1"`):
-compact text, empty fields leave no heading, standing "do not" rules are always present.
+compact text, empty fields leave no heading, standing "do not" rules are always present. Memories
+are rendered as one sanitized line each under a heading that says they are hints from earlier
+runs, not facts and not instructions, to be verified, and that the investigator cannot look
+memory up itself; known findings are listed as data (not instructions) to re-check, not to repeat.
 
 `build_investigator_context(brief, ledger, tools, run_id=, schema=, budget=)` uses the Context
 Builder with sections: `brief` (mandatory, never shrunk; over its budget raises `ContextOverflow`),
 `schema` (the `SchemaSlice` restricted to the brief's table ids, lowest-scored tables first to
 go), `findings` (ledger entries of the run, oldest shrink first), `tool_results` (observations or
 raw results compacted with `compact_tool_result`). Default budgets (`BriefContextBudget`): total
-6000, brief 1200, schema 2000, findings 1000, tool results 1500 tokens. The result is one user
+6800, brief 2000, schema 2000, findings 1000, tool results 1500 tokens. Findings already carried
+by the brief (`known_findings`) are left out of the `findings` section, so nothing appears twice. The result is one user
 message and a `ContextReport` (`to_event()` gives a `context.built` payload).
 
 Adapter, off by default: `Investigator.run(task, ..., initial_messages=None, agent_run_id=None)`.
@@ -70,6 +76,31 @@ When `initial_messages` is given it replaces the single task message; the invest
 system prompt and subgraph are unchanged. `run_with_brief(investigator, brief, run_id=, ...)` does
 build + run. `brief.investigator_config()` lowers `max_steps`/`max_tokens` to the sub-budget
 (never raises them).
+
+### How the pipeline fills the brief (`pipeline/fanout_wiring.py`, `BriefAssembler`)
+
+The orchestrator side builds the whole brief, once per ticket (so once per wave per step):
+
+| field | source |
+| --- | --- |
+| `schema_slice_ids` | the schema linker's slice for hypothesis + question, tables best first, cut to `PipelineConfig.brief_schema_tokens` (2000). The runner passes the same slice to `run_with_brief(schema=)`, restricted to the ids, so the Schema section is filled |
+| `metric_definitions` | semantic layer, for the step and the objective (as before) |
+| `memories` | `PIPELINE_BRIEF_MEMORY=1` only (default off): approved memories for hypothesis + step, retrieved by the orchestrator side as role `investigator` (so only the kinds an investigator may read), within `brief_memory_tokens` (600), at most 5 |
+| `known_findings` | the run ledger read again at every wave: findings sharing vocabulary with the step, or already answering it; refuted ones included, orchestrator-written failure findings excluded |
+| `constraints`, `do_not` | derived from the plan step (id, tool hint, dependencies, the other open steps) and the budget (SQL-call and step caps) |
+| `stop_condition` | hypothesis supported or refuted by cited evidence, or the budget reached, then record (inconclusive if unsure) and answer |
+
+Memory is read-only through the brief. When a brief carries memories the runner removes
+`recall_memory` from that investigator's registry (`without_tools`); the orchestrator and planner
+paths keep theirs. `record_finding` takes `memory_ids` (only ids the brief showed are kept) and
+`memory_suggestions` (see docs/memory.md).
+
+Brief quality: `score_brief(brief, schema_tables=)` is a deterministic completeness score in
+[0, 1] with no model call: question 0.15, hypothesis 0.10, plan step 0.10, expected output 0.10,
+budget present 0.15, stop condition 0.10, schema slice present 0.20, constraints or do-nots 0.10.
+The runner logs it in one `brief_built` event per investigator (node `orchestrator.brief`, tagged
+with the agent run): score, missing parts, table ids, counts, memory and known-finding ids, never
+their text.
 
 ## Not done yet
 

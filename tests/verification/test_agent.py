@@ -122,6 +122,47 @@ def test_tolerance_accepts_rounding_but_not_a_real_gap(venv: VEnv) -> None:
     assert compare_values("Share fell 12.3%", {"s": -0.123}, rel_tol=0.01)[1] == []
 
 
+def test_confidence_level_is_not_a_claimed_result(venv: VEnv) -> None:
+    claim = "The interaction is -0.129 points; its 95% confidence interval is (-0.401, 0.144)."
+    values = {"interaction": -0.129, "ci_lower": -0.401, "ci_upper": 0.144}
+    _, diffs = compare_values(claim, values, rel_tol=0.01)
+    assert diffs == []
+    # a real mismatch next to the parameter is still reported, the 95 is not
+    _, diffs = compare_values(claim, {**values, "ci_upper": 0.5}, rel_tol=0.01)
+    assert [d.claimed for d in diffs] == [0.144]
+
+
+def test_a_p_value_written_as_times_ten_to_the_power_is_reproduced(venv: VEnv) -> None:
+    claim = "Welch ANOVA F=134.5, p=9.50\u00d710^-83; credit card mean 165.30."
+    values = {"p_value": 9.497e-83, "credit_card_mean": 165.30}
+    matched, diffs = compare_values(claim, values, rel_tol=0.01)
+    assert diffs == [] and matched == 2
+
+
+def test_model_contradicted_without_a_real_difference_is_inconclusive(venv: VEnv) -> None:
+    claim = "The interaction is -0.129 points (95% confidence interval -0.401 to 0.144)."
+    model = script_model(
+        ai(call("execute_sql", SQL, "c1")),
+        reply(
+            verdict="contradicted",
+            rederived_values={"i": -0.129, "lo": -0.401, "hi": 0.144},
+            reasons=["reproduces the claimed interaction and interval within tolerance"],
+        ),
+    )
+    v = venv.verify(model, vinput(claim))
+    assert v.verdict == "inconclusive" and v.differences == []
+    assert any("no claimed number differs" in r for r in v.reasons)
+
+
+def test_model_confirmed_with_only_a_parameter_mismatch_stays_confirmed(venv: VEnv) -> None:
+    claim = "The interaction is -0.129 points (95% confidence interval -0.401 to 0.144)."
+    model = script_model(
+        ai(call("execute_sql", SQL, "c1")),
+        reply(verdict="confirmed", rederived_values={"i": -0.129, "lo": -0.401, "hi": 0.144}),
+    )
+    assert venv.verify(model, vinput(claim)).verdict == "confirmed"
+
+
 def test_numeric_contradiction_is_detected_even_if_the_model_says_confirmed(venv: VEnv) -> None:
     model = script_model(
         ai(call("execute_sql", SQL, "c1")),
@@ -170,12 +211,13 @@ def test_confirmed_without_values_to_compare_is_inconclusive(venv: VEnv) -> None
 # -- isolation -------------------------------------------------------------------------------
 
 
-def test_input_forbids_extras_and_has_exactly_four_fields() -> None:
+def test_input_forbids_extras_and_has_exactly_five_fields() -> None:
     assert set(VerifierInput.model_fields) == {
         "question",
         "claim",
         "evidence_artifact_ids",
         "brief",
+        "schema_text",
     }
     for extra in ("investigator_reasoning", "sql", "plan", "memory", "history", "caveat"):
         with pytest.raises(ValidationError):
@@ -201,7 +243,7 @@ def test_first_prompt_is_exactly_system_plus_rendered_input(venv: VEnv) -> None:
     assert first[1].content == render_user_message(inp)
     assert first == build_verifier_messages(inp)
     text = str(first[1].content)
-    assert text.splitlines()[0] == "[verification brief verifier-v1]"
+    assert text.splitlines()[0] == "[verification brief verifier-v3]"
     assert "art-claimed-1" in text and "check the period" in text and "relative 0.02" in text
     assert "SQL:" not in text and "PREVIEW" not in text
 
@@ -510,6 +552,19 @@ def test_confirmed_keeps_pass_and_inconclusive_is_never_reported_as_confirmed(
     assert ev.payload["verdict"] == "inconclusive" and ev.payload["severity"] == "warn"
 
 
+def test_verifier_budget_stop_is_unverified_not_a_retry(tmp_path: Path) -> None:
+    # b1_5: "the verifier's step or token budget was used up" must not retry a finished step
+    env = NodeEnv(tmp_path)
+    env.add("There were 5 orders", {"n": [5]})
+    stopped = VerifierVerdict(
+        verdict="inconclusive",
+        reasons=["the verifier's step or token budget was used up"],
+        stop="budget",
+    )
+    res = _node_with(env, StubVerifier(stopped))(env.state())
+    assert res.verdict is Verdict.PASS and not res.errors
+
+
 def test_l1_failure_is_not_upgraded_and_not_re_derived(tmp_path: Path) -> None:
     env = NodeEnv(tmp_path)
     env.add("There were 500 orders", {"n": [5]})  # claim number missing from the evidence
@@ -535,3 +590,41 @@ def test_a_crashing_verifier_is_inconclusive_not_a_crash(tmp_path: Path) -> None
     assert seen[0].verifier.stop == "error"
     ver = next(r for r in repo.list(RUN) if r.role is AgentRole.VERIFIER)
     assert ver.status is AgentStatus.FAILED  # never silently marked succeeded
+
+
+def test_only_a_p_value_that_differs_beside_reproduced_means_is_unverified_not_contradicted(
+    venv: VEnv,
+) -> None:
+    claim = "Mean order value is 165.30 for credit cards (Welch ANOVA p=9.50\u00d710^-83)."
+    values = {"credit_card_mean": 165.30, "anova_p": 2.15e-53}
+    for verdict in ("confirmed", "contradicted"):
+        model = script_model(
+            ai(call("execute_sql", SQL, "c1")),
+            reply(verdict=verdict, rederived_values=values, reasons=["classical F=82.6"]),
+        )
+        v = venv.verify(model, vinput(claim))
+        assert v.verdict == "inconclusive" and v.severity is not Severity.FAIL
+        assert any("only the test output" in r for r in v.reasons)
+
+
+def test_a_p_value_alone_that_differs_is_still_contradicted(venv: VEnv) -> None:
+    model = script_model(
+        ai(call("execute_sql", SQL, "c1")),
+        reply(verdict="contradicted", rederived_values={"anova_p": 2.15e-53}, reasons=["differs"]),
+    )
+    assert venv.verify(model, vinput("ANOVA gives p=9.50\u00d710^-83.")).verdict == "contradicted"
+
+
+def test_a_descriptive_number_that_differs_beside_a_p_value_is_still_contradicted(
+    venv: VEnv,
+) -> None:
+    model = script_model(
+        ai(call("execute_sql", SQL, "c1")),
+        reply(
+            verdict="contradicted",
+            rederived_values={"mean": 150.0, "anova_p": 9.5e-83},
+            reasons=["mean differs"],
+        ),
+    )
+    v = venv.verify(model, vinput("Mean is 165.30 (ANOVA p=9.50\u00d710^-83)."))
+    assert v.verdict == "contradicted"

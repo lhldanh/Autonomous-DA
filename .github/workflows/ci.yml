@@ -39,6 +39,25 @@ jobs:
         env:
           DATABASE_URL: postgresql+psycopg://dataworker:dataworker@localhost:5432/dataworker
 
+  web:
+    # The run console (web/): Vite + React + TypeScript. Independent of the Python jobs.
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci --ignore-scripts
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm test
+      - run: npm run build
+
   integration:
     # Spark + JDBC contract tests (need Java and a real Postgres); slower, so a separate job.
     runs-on: ubuntu-latest

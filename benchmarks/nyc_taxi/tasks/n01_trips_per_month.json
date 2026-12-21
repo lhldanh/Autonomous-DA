@@ -1,0 +1,94 @@
+{
+  "id": "n01_trips_per_month",
+  "question": "How many trips were there in each month of 2023?",
+  "categories": [
+    "aggregate",
+    "time_window"
+  ],
+  "difficulty": "easy",
+  "dataset": {
+    "name": "nyc_taxi",
+    "counts_sha256": "6bbdfbef27d4db56148a25bc421b7d16ee2337facdeec1b6a7bd98852e67f39e"
+  },
+  "reference_sql": "SELECT month, COUNT(*) AS trips FROM trips GROUP BY month ORDER BY month",
+  "expected_answer": {
+    "type": "table",
+    "columns": [
+      "month",
+      "trips"
+    ],
+    "rows": [
+      [
+        1,
+        3066718
+      ],
+      [
+        2,
+        2913900
+      ],
+      [
+        3,
+        3403577
+      ],
+      [
+        4,
+        3288155
+      ],
+      [
+        5,
+        3513599
+      ],
+      [
+        6,
+        3307193
+      ],
+      [
+        7,
+        2907049
+      ],
+      [
+        8,
+        2824175
+      ],
+      [
+        9,
+        2846690
+      ],
+      [
+        10,
+        3522232
+      ],
+      [
+        11,
+        3339684
+      ],
+      [
+        12,
+        3376524
+      ]
+    ]
+  },
+  "comparison": {
+    "order_sensitive": true,
+    "column_order_sensitive": false,
+    "case_sensitive": false,
+    "abs_tol": 0.0,
+    "rel_tol": 0.0001
+  },
+  "expected_evidence": {
+    "tables": [
+      "trips"
+    ],
+    "columns": [
+      "trips.month"
+    ],
+    "filters": [],
+    "joins": []
+  },
+  "ambiguous_metric": false,
+  "trap": false,
+  "alternatives": [],
+  "expected_clarification": null,
+  "trap_description": null,
+  "notes": "scan-heavy: reads the whole year (or one month when a month filter is given)"
+}

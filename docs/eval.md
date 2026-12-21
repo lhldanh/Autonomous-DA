@@ -1,6 +1,23 @@
 # Eval: gold task set and runner
 
-The eval comes first: every later component (schema context, agent, verifier, memory) must beat the numbers in `benchmarks/results/`.
+## Reported results
+
+[PR #48](https://github.com/lhldanh/Autonomous-DA/pull/48) reports **121/129 correct (93.8%)**
+for the pipeline and **113/129 (87.6%)** for the single-prompt solver on Olist. Both ran
+43 tasks three times using the same comparator. The 6.2 percentage point difference is a
+comparison of the two solvers within that experiment. Repeated trials share the same 43 tasks.
+
+The [change set](https://github.com/lhldanh/Autonomous-DA/commit/bb88ada4458c69024829a6e1067519a5da925c19)
+updated the planner, prompt, metric definitions, time-window checks and numeric comparison.
+For example, the comparator accepts a month key such as `"201701"` against a numeric answer
+while preserving leading zeros in identifiers such as `"01310"`. The PR publishes aggregate
+and per-run scores. It does not isolate the effect of any single feature or include per-task records.
+
+Earlier snapshots use different revisions and trial counts. The [v0 report](../benchmarks/results/baseline_v0.md)
+covers 15 tasks. The first 43-task comparison has a [three-run baseline](../benchmarks/results/baseline_v1_naive.md)
+and [one pipeline run](../benchmarks/results/baseline_v1_pipeline.md). The [follow-up](../benchmarks/results/baseline_v1_pipeline_fixed.md)
+covers one pipeline run after the [initial fixes](pipeline-failure-analysis.md).
+Use the [evaluation commands](../README.md#run-the-olist-evaluation) to collect paired results for the current revision.
 
 ## Gold task set (`benchmarks/olist/`)
 
@@ -19,7 +36,7 @@ Maintain answers: `uv run python -m dataworker.eval.gold fill` runs every refere
 uv run python -m dataworker.eval --solver naive --runs 3     # or: make eval
 ```
 
-Needs Postgres with Olist loaded, Java 17 (`JAVA_HOME`) and `.env` with `LLM_MODEL`/`LLM_API_KEY`. Generated SQL runs through `SparkJdbcConnector` as `analyst_ro` (`EVAL_JDBC_URL`, `EVAL_JDBC_USER`, `EVAL_JDBC_PASSWORD` override the dev defaults). Per-run records go to `benchmarks/results/<name>.jsonl` (git-ignored); `<name>.json` and `<name>.md` hold the summary. Only `baseline_v0.{md,json}` are committed.
+Needs Postgres with Olist loaded, Java 17 (`JAVA_HOME`) and `.env` with `LLM_MODEL`/`LLM_API_KEY`. Generated SQL runs through `SparkJdbcConnector` as `analyst_ro` (`EVAL_JDBC_URL`, `EVAL_JDBC_USER`, `EVAL_JDBC_PASSWORD` override the dev defaults). Per-run records go to `benchmarks/results/<name>.jsonl` (git-ignored); `<name>.json` and `<name>.md` hold the summary. See [reported results](#reported-results) for the available snapshots.
 
 Flags: `--solver naive|pipeline`, `--runs N` (default 3), `--tasks GLOB...` (task-id globs such as `t0*` or `t12_*`; plain ids still work), `--seed S` (shuffles task order inside each run, reproducibly, and is recorded in the result), `--judge` (see below), `--answer-source artifact|report` and `--clarification assume|ask|off` (pipeline solver). Offline commands: `python -m dataworker.eval compare a.json b.json` and `python -m dataworker.eval calibrate run.jsonl`.
 
@@ -47,10 +64,19 @@ New summaries carry `schema_version: 2` and a `statistics` block (the existing k
 ### Statistics caveats
 
 - Small N: with 15 to 50 tasks, intervals are wide and a McNemar test has little power. Treat a non-significant result as "unknown", not "no difference".
-- Task correlation: repeated runs of one task are not independent samples, and tasks share tables and failure modes. The Wilson interval over runs ignores this and is too narrow; the majority-outcome interval and the task-level bootstrap are the more honest ones, and even they assume tasks are a random sample of the questions you care about (they are hand-written).
+- Task correlation: repeated runs of one task are not independent samples, and tasks share tables and failure modes. The Wilson interval over runs ignores this and is too narrow; the majority-outcome interval and the task-level bootstrap are more informative for repeated trials, and even they assume tasks are a random sample of the questions you care about (they are hand-written).
 - Few runs (N = 3) make pass rates coarse (0, 1/3, 2/3, 1) and the majority rule discards information.
 - Do not compare files with different `task_set_sha256`, dataset hash or model settings without reading the warnings `compare` prints. Multiple comparisons across many variants inflate false positives.
 
 ## LLM judge (`--judge`, off by default)
 
 An optional judge scores the pipeline's report quality with a versioned prompt (`judge-v1`). It is separate from execution accuracy: it is never used for `correct`, pass@1, the paired comparison or the headline number, and every output labels it as "llm_judge (report quality; not used for pass/fail)". The rubric has four true/false criteria: answers the question, numbers match the evidence, caveats stated, no unsupported claims. The judge sees only the question, the final report and the evidence table (the extracted result), in an isolated call with no gold answer, SQL, task metadata or other runs. Its reply must be one JSON object with exactly those keys and real booleans; one repair attempt is made, then the verdict is recorded as `invalid`. A failing judge never fails a run. `python -m dataworker.eval calibrate <name>.jsonl` (and the `judge` block of the summary) reports agreement and Cohen's kappa between "all four criteria good" and the execution-accuracy label on runs where both exist. Spot-check by hand before trusting it for anything.
+
+## Learning-curve eval (ADA-316, `dataworker/eval/learning_curve.py`)
+
+Library only (no CLI, no real runs yet). `run_learning_curve(env, train, held_out, rungs=, held_out_runs=)` trains each ablation rung on a fresh memory, then scores held-out tasks; the environment (`RungEnvironment.open(rung) -> RungRuntime`) supplies the solver, event sink, connector and manager, so it runs offline on fakes (`tests/eval/test_learning_curve.py`).
+
+- Train (ADA-317): memory-train tasks run sequentially through `run_eval`, one run each; after each run the candidates it proposed are approved (human-review stand-in), so memory accumulates. Skipped for `none`.
+- Held-out (ADA-318): a solver that must not write memory; the store is snapshotted before and after and any change is reported as `held_out_memory_writes` (hit counters are ignored). Train and held-out ids must not overlap.
+- Metrics (ADA-319), held-out, paired with the `none` rung: `success_lift`, `mean_tokens` and `token_delta`, `repair_attempts_saved` (non-success `repair_attempt` events), `memory_hit_rate` (runs with a `memory_used` event), `harmful_memory_rate` (memory shown, run wrong, same task right without memory, over runs that saw memory). `curves` holds cumulative train accuracy, tokens and repairs per task.
+- Rungs (ADA-320), nested kinds served: `none` (no memory), `semantic` (metric_definition, schema_fact, data_quirk, user_preference), `semantic+lessons` (+ caveat), `semantic+lessons+episodic` (+ query_pattern). `KindScopedManager` applies the filter.

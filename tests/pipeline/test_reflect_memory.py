@@ -206,3 +206,17 @@ def test_memory_and_reflection_are_off_by_default(make_pipeline):
     assert result.status == "succeeded" and model.seen == ["plan", "generate"]
     assert all(OPEN_TAG not in text for _, text in model.prompts)
     assert not [e for e in pipe.sink.list_events("run_d") if e.payload.get("kind") == "reflection"]
+
+
+def test_real_run_emits_memory_used_for_the_planner_and_the_sql_prompt(make_pipeline):
+    world = World()
+    world.store.insert(
+        approved("mem_a", "revenue", "Revenue of orders per status means item price.", ws=WS)
+    )
+    model = new_model(plan=[ONE_STEP], generate=[sql_reply(COUNT_SQL)])
+    run_once(make_pipeline, world, "run_used", model, interactive=False)
+    used = [e for e in world.sink.list_events("run_used") if e.payload.get("kind") == "memory_used"]
+    assert len(used) == 2  # planner + the step's SQL prompt
+    for e in used:
+        assert [m["id"] for m in e.payload["memories"]] == ["mem_a"]
+        assert "item price" not in str(e.payload)  # ids and keys only, never content

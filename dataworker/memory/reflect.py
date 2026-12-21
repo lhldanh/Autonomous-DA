@@ -1,6 +1,8 @@
 """The Reflect phase (ADA-282): propose candidate memories after a run.
 
-`Reflector.reflect(ReflectInput)` PROPOSES; it never writes. Every candidate goes through
+`Reflector.reflect(ReflectInput)` PROPOSES; it never writes (the one exception is bookkeeping the
+Manager owns: a recurrence counter on a stored duplicate, and negative feedback for a memory the
+verifier vetoed). Every candidate goes through
 `MemoryManager.propose`, so the deterministic write gate decides and (by default) the result is a
 `candidate` that waits for a human. Two sources, in this order:
 
@@ -10,7 +12,11 @@
    - an L1 `fan_out` warning on a join                    -> `data_quirk` (`join_fan_out_risk`)
    - a metric the user chose in a clarification           -> `metric_definition` (the term)
    - a finding rejected by verification                   -> `caveat` (`rejected_<check>`)
-2. An optional LLM pass (prompt `reflect-v1`, strict JSON, one repair turn) for lessons the rules
+2. Signal extractors (`memory/signals.py`): python repairs, stuck patterns, refuted hypotheses,
+   schema assumptions and cost-exhausted runs become structured lessons, each with provenance and
+   capped per run; verifier memory vetoes become negative feedback. They run after the rules and
+   do nothing when the run produced none of these signals.
+3. An optional LLM pass (prompt `reflect-v1`, strict JSON, one repair turn) for lessons the rules
    cannot see. Its evidence ids must be ids of THIS run (findings, artifacts, clarification
    questions); unknown ids are dropped and a candidate left without evidence is discarded.
 
@@ -33,6 +39,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from dataworker.db.models import EventType
 from dataworker.events.sink import EventSink
+from dataworker.memory.access import MemoryActor, MemoryRole
 from dataworker.memory.manager import MemoryManager
 from dataworker.memory.models import (
     MAX_CONTENT_CHARS,
@@ -47,6 +54,14 @@ from dataworker.memory.models import (
     WriteContext,
     normalize_key,
 )
+from dataworker.memory.signals import (
+    MAX_SIGNAL_CANDIDATES,
+    MAX_VETOES,
+    SignalFacts,
+    VetoFact,
+    extract_signal_candidates,
+)
+from dataworker.memory.suggestions import MemorySuggestion, suggestion_candidate
 from dataworker.planning.planner import extract_json
 
 PROMPT_VERSION = "reflect-v1"
@@ -68,6 +83,10 @@ class FindingFact:
     claim: str
     evidence_artifact_ids: tuple[str, ...] = ()
     caveat: str | None = None
+    step_id: str | None = None
+    status: str = "supported"  # supported | refuted | inconclusive
+    # what the investigator suggested (already structured; re-screened before it is proposed)
+    memory_suggestions: tuple[MemorySuggestion, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -114,6 +133,7 @@ class ReflectInput:
     clarifications: tuple[ClarificationFact, ...] = ()
     errors: tuple[str, ...] = ()
     dataset_hash: str | None = None
+    signals: SignalFacts = field(default_factory=SignalFacts)  # empty: only the rules above run
 
     def evidence_index(self) -> dict[str, tuple[str, str]]:
         """id -> (kind, id) of every id this run may cite."""
@@ -133,8 +153,9 @@ class ReflectInput:
 
 @dataclass(frozen=True)
 class Proposal:
-    source: str  # "rule:<name>" | "llm"
+    source: str  # "rule:<name>" | "signal:<name>" | "llm"
     candidate: Candidate
+    agent_run_id: str | None = None  # the investigator that produced the signal, if any
 
 
 @dataclass(frozen=True)
@@ -144,6 +165,7 @@ class ProposalResult:
     key: str
     decision: Decision | None  # None when proposing itself raised
     error: str | None = None
+    merged: bool = False  # a duplicate of a stored memory: its recurrence counter was bumped
 
 
 @dataclass
@@ -154,6 +176,8 @@ class ReflectResult:
     llm_used: bool = False
     dropped_evidence: int = 0
     llm_candidates_dropped: int = 0
+    vetoes_recorded: int = 0  # memories that got negative feedback from a verifier veto
+    merged: int = 0  # signal candidates merged into a stored memory instead of duplicated
 
     def by_outcome(self, outcome: Outcome) -> list[ProposalResult]:
         return [r for r in self.results if r.decision and r.decision.outcome is outcome]
@@ -332,6 +356,23 @@ def extract_deterministic(inp: ReflectInput) -> list[Proposal]:
                 finding_id=ids[0],
             ),
         )
+
+    # 5. suggestions investigators attached to their findings (not from rejected findings)
+    failed = {v.finding_id for v in inp.verifications if v.severity == "fail"}
+    for f in inp.findings:
+        if f.id in failed:
+            continue
+        for sug in f.memory_suggestions:
+            cand = suggestion_candidate(
+                sug,
+                workspace_id=inp.workspace_id,
+                run_id=inp.run_id,
+                finding_id=f.id,
+                step_id=f.step_id,
+                dataset_hash=inp.dataset_hash,
+            )
+            if cand is not None:
+                add("rule:finding_suggestion", cand)
     return out
 
 
@@ -597,6 +638,10 @@ class Reflector:
         except Exception as exc:
             result.errors.append(f"rules: {type(exc).__name__}: {_clip(str(exc), 200)}")
 
+        if not inp.signals.is_empty():
+            proposals += self._signal_proposals(inp, result, taken=len(proposals))
+            self._apply_vetoes(inp, result)
+
         room = self.max_candidates - len(proposals)
         if self._model is not None and room > 0:
             try:
@@ -615,12 +660,18 @@ class Reflector:
             except Exception as exc:
                 result.errors.append(f"llm: {type(exc).__name__}: {_clip(str(exc), 200)}")
 
-        ctx = WriteContext(workspace_id=inp.workspace_id, run_id=inp.run_id)
         for p in proposals[: self.max_candidates]:
+            ctx = WriteContext(
+                workspace_id=inp.workspace_id, run_id=inp.run_id, agent_run_id=p.agent_run_id
+            )
             try:
                 decision = self._manager.propose(p.candidate, ctx)
+                merged = p.source.startswith("signal:") and self._merge(inp, decision)
+                result.merged += int(merged)
                 result.results.append(
-                    ProposalResult(p.source, p.candidate.kind, p.candidate.key, decision)
+                    ProposalResult(
+                        p.source, p.candidate.kind, p.candidate.key, decision, merged=merged
+                    )
                 )
             except Exception as exc:
                 msg = f"{type(exc).__name__}: {_clip(str(exc), 200)}"
@@ -630,6 +681,69 @@ class Reflector:
                 )
         self._record(inp, result)
         return result
+
+    def _signal_proposals(
+        self, inp: ReflectInput, result: ReflectResult, *, taken: int
+    ) -> list[Proposal]:
+        try:
+            found = extract_signal_candidates(
+                inp.signals,
+                workspace_id=inp.workspace_id,
+                run_id=inp.run_id,
+                dataset_hash=inp.dataset_hash,
+                evidence_ids=[f.id for f in inp.findings],
+                limit=min(MAX_SIGNAL_CANDIDATES, max(0, self.max_candidates - taken)),
+            )
+        except Exception as exc:
+            result.errors.append(f"signals: {type(exc).__name__}: {_clip(str(exc), 200)}")
+            return []
+        return [Proposal(p.source, p.candidate, p.agent_run_id) for p in found]
+
+    def _apply_vetoes(self, inp: ReflectInput, result: ReflectResult) -> None:
+        """Negative feedback through the Manager for each vetoed memory the verifier has not
+        counted already. The Manager alone decides when a memory goes stale."""
+        once: dict[str, VetoFact] = {}
+        for v in inp.signals.vetoes:
+            once.setdefault(v.memory_id, v)
+        for fact in list(once.values())[:MAX_VETOES]:
+            if fact.feedback_recorded:
+                continue
+            try:
+                self._manager.record_negative_feedback(
+                    inp.workspace_id,
+                    fact.memory_id,
+                    actor=MemoryActor(
+                        role=MemoryRole.SYSTEM,
+                        workspace_id=inp.workspace_id,
+                        run_id=inp.run_id,
+                        agent_run_id=fact.agent_run_id,
+                    ),
+                    run_id=inp.run_id,
+                )
+                result.vetoes_recorded += 1
+            except Exception as exc:  # unknown, stale or foreign memory: skipped, never fatal
+                result.errors.append(f"veto: {type(exc).__name__}")
+
+    def _merge(self, inp: ReflectInput, decision: Decision) -> bool:
+        """A signal lesson the gate found already stored counts as a recurrence of it."""
+        if (
+            decision.outcome is not Outcome.REJECTED
+            or decision.reason not in (Reason.DUPLICATE, Reason.NEAR_DUPLICATE)
+            or not decision.memory_id
+        ):
+            return False
+        try:
+            self._manager.record_recurrence(
+                inp.workspace_id,
+                decision.memory_id,
+                actor=MemoryActor(
+                    role=MemoryRole.REFLECTOR, workspace_id=inp.workspace_id, run_id=inp.run_id
+                ),
+                run_id=inp.run_id,
+            )
+            return True
+        except Exception:  # a rejected or superseded row is not counted
+            return False
 
     def _record(self, inp: ReflectInput, result: ReflectResult) -> None:
         if self._sink is None:
@@ -643,6 +757,11 @@ class Reflector:
             "proposed": result.proposed,
             "dropped_evidence_ids": result.dropped_evidence,
             "dropped_llm_candidates": result.llm_candidates_dropped,
+            **(
+                {"vetoes_recorded": result.vetoes_recorded, "merged": result.merged}
+                if not inp.signals.is_empty()
+                else {}
+            ),
             "errors": result.errors[:10],
             "decisions": [
                 {
@@ -652,6 +771,7 @@ class Reflector:
                     "outcome": r.decision.outcome.value if r.decision else "error",
                     "reason": r.decision.reason.value if r.decision else Reason.OK.value,
                     "memory_id": r.decision.memory_id if r.decision else None,
+                    **({"merged": True} if r.merged else {}),
                 }
                 for r in result.results
             ],

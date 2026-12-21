@@ -82,13 +82,15 @@ def test_flags_map_to_config_fields(monkeypatch: pytest.MonkeyPatch) -> None:
             "0",
             "--memory",
             "--reflect",
+            "--synthesis",
             "--verifier-agent",
         )
     )
     assert c.fanout and c.max_parallel_investigators == 6 and c.max_sql_calls == 4
     assert not c.shared_cache and not c.toolset
     assert c.scan_budget_bytes == 2 * GIB and c.llm_max_concurrency == 0
-    assert c.memory and c.reflect and c.verifier_agent
+    assert c.memory and c.reflect and c.verifier_agent and c.synthesis
+    assert not config_from_args(args_for("--synthesis", "--no-synthesis")).synthesis
     monkeypatch.setenv("PIPELINE_FANOUT", "1")
     assert config_from_args(args_for()).fanout  # env applies when the flag is absent
     assert not config_from_args(args_for("--no-fanout")).fanout  # and the flag beats it

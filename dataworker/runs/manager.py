@@ -113,6 +113,9 @@ class RunManager:
             self._sink.emit(
                 run_id, EventType.CANCEL_REQUESTED, idempotency_key="run:cancel_requested"
             )
+            if status is RunStatus.CANCELLED:  # never started: nothing else will say it ended
+                self._close(run_id)
+                self._sink.emit(run_id, EventType.CANCELLED, idempotency_key="run:cancelled")
         return status
 
     def is_cancel_requested(self, run_id: str) -> bool:
@@ -137,6 +140,9 @@ class RunManager:
         if status is RunStatus.CANCELLING:
             return self._finish_cancelled(run_id)
         self._mark(run_id, RunStatus.RUNNING)
+        if self.get_run(run_id).status in (RunStatus.CANCELLING, RunStatus.CANCELLED):
+            return self._finish_cancelled(run_id)  # a cancel landed between the read and the mark
+        self._reopen(run_id)
         try:
             if has_checkpoint and not snapshot.next:
                 pass  # every node already ran; only the final status write was lost
@@ -151,6 +157,7 @@ class RunManager:
         except RunCancelled:
             return self._finish_cancelled(run_id)
         except Exception as exc:
+            self._close(run_id)
             self._mark(run_id, RunStatus.FAILED, error=f"{type(exc).__name__}: {exc}")
             raise
         self._mark(run_id, RunStatus.SUCCEEDED)
@@ -192,13 +199,23 @@ class RunManager:
                     .values(started_at=now)
                 )
                 values: dict[str, Any] = {"status": status, "error": error}
-                guard = AnalysisRun.status != RunStatus.CANCELLING
+                guard = AnalysisRun.status.not_in((RunStatus.CANCELLING, RunStatus.CANCELLED))
             else:
                 values = {"status": status, "error": error, "finished_at": now}
                 guard = AnalysisRun.status != RunStatus.CANCELLED
             s.execute(update(AnalysisRun).where(AnalysisRun.id == run_id, guard).values(**values))
 
+    def _close(self, run_id: str) -> None:
+        """Stop the run's event stream (sinks without the hook decide from the run status)."""
+        if (close := getattr(self._sink, "close", None)) is not None:
+            close(run_id)
+
+    def _reopen(self, run_id: str) -> None:
+        if (reopen := getattr(self._sink, "reopen", None)) is not None:
+            reopen(run_id)
+
     def _finish_cancelled(self, run_id: str) -> RunStatus:
+        self._close(run_id)
         self._mark(run_id, RunStatus.CANCELLED)
         self._sink.emit(run_id, EventType.CANCELLED, idempotency_key="run:cancelled")
         return RunStatus.CANCELLED
